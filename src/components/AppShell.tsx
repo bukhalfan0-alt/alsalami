@@ -56,7 +56,7 @@ export function AppShell({
       <main className="main">{children}</main>
       <footer className="footer">
         <p>
-          Glucose AI V9.4 — تحليل محلي بالعربية. لا يغيّر الجرعات ولا يصف علاجاً.
+          Glucose AI V9.5 — تحليل محلي بالعربية. لا يغيّر الجرعات ولا يصف علاجاً.
           لا يغني عن تنبيهات الحساس الأصلية.
         </p>
       </footer>

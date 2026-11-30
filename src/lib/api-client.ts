@@ -6,6 +6,7 @@ export async function api<T>(
 ): Promise<T> {
   const res = await fetch(path, {
     ...init,
+    credentials: "same-origin",
     headers: {
       "content-type": "application/json",
       ...(init?.headers || {}),

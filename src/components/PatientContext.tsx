@@ -51,13 +51,31 @@ export function PatientProvider({ children }: { children: React.ReactNode }) {
         });
       });
     } catch (e) {
-      setError(e instanceof Error ? e.message : "تعذر التحميل");
+      const message = e instanceof Error ? e.message : "تعذر التحميل";
+      if (
+        message.includes("family_key_required") ||
+        message.includes('"status":401') ||
+        message.includes("unauthorized")
+      ) {
+        if (typeof window !== "undefined" && !window.location.pathname.startsWith("/login")) {
+          window.location.href = "/login";
+          return;
+        }
+      }
+      setError(message);
     } finally {
       setLoading(false);
     }
   }, []);
 
   useEffect(() => {
+    if (
+      typeof window !== "undefined" &&
+      window.location.pathname.startsWith("/login")
+    ) {
+      setLoading(false);
+      return;
+    }
     void refresh();
   }, [refresh]);
 

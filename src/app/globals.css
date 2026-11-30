@@ -674,6 +674,36 @@ code {
   border-radius: 6px;
 }
 
+.code-block {
+  display: block;
+  margin: 0.55rem 0 0;
+  padding: 0.85rem 1rem;
+  border-radius: 12px;
+  background: #0b2a2f;
+  color: #e8f4f2;
+  overflow-x: auto;
+  font-size: 0.85rem;
+  line-height: 1.55;
+  white-space: pre-wrap;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+.home-alerts {
+  display: grid;
+  gap: 0.55rem;
+  margin-bottom: 1rem;
+}
+
+.alert-banner {
+  display: grid;
+  gap: 0.2rem;
+  text-decoration: none;
+}
+
+.login-page {
+  max-width: 28rem;
+}
+
 @keyframes rise {
   from {
     opacity: 0;

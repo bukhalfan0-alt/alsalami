@@ -1,0 +1,45 @@
+services:
+  db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: glucose
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-glucose_change_me}
+      POSTGRES_DB: glucose
+    volumes:
+      - glucose_pg:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U glucose -d glucose"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  app:
+    build: .
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgres://glucose:${POSTGRES_PASSWORD:-glucose_change_me}@db:5432/glucose
+      FAMILY_ACCESS_KEY: ${FAMILY_ACCESS_KEY:-}
+      PORT: "3000"
+    ports:
+      - "${APP_PORT:-3000}:3000"
+
+  # Optional reverse proxy for HTTPS later (e.g. glucose.uaehi.me)
+  # Uncomment and point DNS CNAME to this host when ready.
+  # caddy:
+  #   image: caddy:2-alpine
+  #   restart: unless-stopped
+  #   ports:
+  #     - "80:80"
+  #     - "443:443"
+  #   volumes:
+  #     - ./Caddyfile:/etc/caddy/Caddyfile:ro
+  #     - caddy_data:/data
+  #   depends_on:
+  #     - app
+
+volumes:
+  glucose_pg:

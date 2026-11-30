@@ -10,6 +10,7 @@ import {
   trendLabel,
   type Reading,
 } from "@/lib/types";
+import { AlertBanner } from "./AlertBanner";
 import { PatientPicker } from "./PatientPicker";
 import { usePatients } from "./PatientContext";
 
@@ -95,6 +96,7 @@ export function HomeDashboard() {
       </section>
 
       <PatientPicker />
+      <AlertBanner />
 
       {error && <p className="banner error">{error}</p>}
       {(loading || busy) && !latest && (
