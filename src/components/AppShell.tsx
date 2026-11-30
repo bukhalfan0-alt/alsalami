@@ -6,12 +6,15 @@ import { usePathname } from "next/navigation";
 const links = [
   { href: "/", label: "الرئيسية" },
   { href: "/log", label: "تسجيل" },
+  { href: "/devices", label: "أجهزة" },
   { href: "/meals", label: "وجبات" },
   { href: "/labs", label: "تحاليل" },
+  { href: "/alerts", label: "تنبيهات" },
   { href: "/ai", label: "المساعد" },
   { href: "/family", label: "العائلة" },
   { href: "/kids", label: "أطفال" },
   { href: "/backup", label: "نسخ" },
+  { href: "/deploy", label: "نشر" },
 ];
 
 export function AppShell({

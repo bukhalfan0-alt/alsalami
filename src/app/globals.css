@@ -633,6 +633,47 @@ textarea {
   text-align: center;
 }
 
+.check {
+  display: flex !important;
+  flex-direction: row !important;
+  align-items: center;
+  gap: 0.55rem;
+  color: var(--ink) !important;
+}
+
+.check input {
+  width: auto;
+}
+
+.alert-item.sev-high {
+  border-color: color-mix(in srgb, var(--trend-up) 35%, var(--line));
+}
+
+.alert-item.sev-low {
+  border-color: color-mix(in srgb, var(--trend-down) 35%, var(--line));
+}
+
+.alert-item.sev-warn {
+  border-color: color-mix(in srgb, var(--accent) 35%, var(--line));
+}
+
+.plain-list.numbered {
+  list-style: decimal;
+  padding-inline-start: 1.3rem;
+}
+
+.plain-list.numbered li {
+  margin-bottom: 0.55rem;
+}
+
+code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 0.9em;
+  background: rgba(255, 255, 255, 0.65);
+  padding: 0.1rem 0.35rem;
+  border-radius: 6px;
+}
+
 @keyframes rise {
   from {
     opacity: 0;

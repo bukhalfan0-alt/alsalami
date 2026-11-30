@@ -1,6 +1,7 @@
+import { evaluateAlertsForPatient } from "@/lib/alerts";
 import { requireOwner } from "@/lib/auth";
 import { sql } from "@/lib/db";
-import type { Reading } from "@/lib/types";
+import type { Patient, Reading } from "@/lib/types";
 
 export async function GET(request: Request) {
   const owner = await requireOwner(request);
@@ -55,8 +56,8 @@ export async function POST(request: Request) {
     return Response.json({ error: "قيمة غير صالحة" }, { status: 400 });
   }
 
-  const owned = await sql<{ id: string }>(
-    `select id from patients where id = $1 and owner_id = $2`,
+  const owned = await sql<Patient>(
+    `select * from patients where id = $1 and owner_id = $2`,
     [body.patient_id, owner.ownerId],
   );
   if (!owned[0]) {
@@ -76,8 +77,13 @@ export async function POST(request: Request) {
       body.recorded_at || null,
     ],
   );
+  const alerts = await evaluateAlertsForPatient(
+    owner.ownerId,
+    body.patient_id,
+    owned[0].name,
+  );
   return Response.json(
-    { reading: rows[0] },
+    { reading: rows[0], alerts_created: alerts.length },
     { status: 201, headers: { "cache-control": "private, no-store" } },
   );
 }
