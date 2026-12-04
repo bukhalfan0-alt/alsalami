@@ -1,12 +1,12 @@
 {
-  "name": "glucose-ai",
+  "name": "muthakker",
   "version": "0.1.0",
   "private": true,
   "scripts": {
     "dev": "next dev",
     "build": "next build --webpack && node scripts/migrate.mjs",
     "start": "next start",
-    "lint": "next lint"
+    "lint": "eslint src --max-warnings 0"
   },
   "dependencies": {
     "@electric-sql/pglite": "^0.6.1",
