@@ -4,6 +4,7 @@ import path from "node:path";
 const nextConfig: NextConfig = {
   output: "standalone",
   serverExternalPackages: ["@electric-sql/pglite", "pg"],
+  allowedDevOrigins: ["127.0.0.1", "localhost"],
   turbopack: {
     resolveAlias: {
       "./identity.dev.js": "./identity.dev.ts",

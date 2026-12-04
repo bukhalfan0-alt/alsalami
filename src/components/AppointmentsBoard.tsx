@@ -7,9 +7,23 @@ import type { Appointment } from "@/lib/types";
 import { LiveClock } from "./LiveClock";
 import { VoiceButton } from "./VoiceButton";
 
-function toLocalInputValue(date: Date) {
-  const pad = (n: number) => String(n).padStart(2, "0");
-  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
+function toDubaiInputValue(date: Date) {
+  const parts = new Intl.DateTimeFormat("en-GB", {
+    timeZone: "Asia/Dubai",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    hour12: false,
+  }).formatToParts(date);
+  const get = (type: string) => parts.find((p) => p.type === type)?.value || "00";
+  return `${get("year")}-${get("month")}-${get("day")}T${get("hour")}:${get("minute")}`;
+}
+
+function dubaiInputToIso(value: string) {
+  // datetime-local value interpreted as Asia/Dubai (+04:00)
+  return new Date(`${value}:00+04:00`).toISOString();
 }
 
 export function AppointmentsBoard() {
@@ -17,7 +31,7 @@ export function AppointmentsBoard() {
   const [title, setTitle] = useState("");
   const [details, setDetails] = useState("");
   const [startsAt, setStartsAt] = useState(() =>
-    toLocalInputValue(new Date(Date.now() + 60 * 60_000)),
+    toDubaiInputValue(new Date(Date.now() + 60 * 60_000)),
   );
   const [remindMinutes, setRemindMinutes] = useState(15);
   const [message, setMessage] = useState("");
@@ -41,13 +55,12 @@ export function AppointmentsBoard() {
     setError("");
     setMessage("");
     try {
-      const iso = new Date(startsAt).toISOString();
       await api("/api/appointments", {
         method: "POST",
         body: JSON.stringify({
           title,
           details,
-          starts_at: iso,
+          starts_at: dubaiInputToIso(startsAt),
           remind_minutes: remindMinutes,
         }),
       });
