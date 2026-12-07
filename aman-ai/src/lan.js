@@ -48,9 +48,43 @@ function nameOf(ip) {
   return c ? { name: c.name, child_name: null, child_id: null } : { name: null, child_name: null, child_id: null };
 }
 
+// Devices this computer can see on the home network, from the kernel's neighbour (ARP) table.
+// Read-only, no privileges, nothing is sent to the devices.
+const fs = require('node:fs');
+function gateway() {
+  try {
+    for (const line of fs.readFileSync(process.env.AMAN_ROUTE_FILE || '/proc/net/route', 'utf8').split('\n').slice(1)) {
+      const f = line.trim().split(/\s+/);
+      if (f[1] === '00000000' && f[2] && f[2] !== '00000000') return f[2].match(/../g).reverse().map((h) => parseInt(h, 16)).join('.');
+    }
+  } catch {}
+  return null;
+}
+function neighbours() {
+  const self = process.env.AMAN_SERVER_IP || '';
+  const net = self.split('.').slice(0, 3).join('.') + '.';
+  try {
+    return fs.readFileSync(process.env.AMAN_ARP_FILE || '/proc/net/arp', 'utf8').split('\n').slice(1).map((l) => l.trim().split(/\s+/))
+      .filter((f) => f.length >= 6 && f[2] !== '0x0' && /^([0-9a-f]{2}:){5}[0-9a-f]{2}$/i.test(f[3]) && f[3] !== '00:00:00:00:00:00')
+      .filter((f) => /^192\.168\.|^10\.|^172\.(1[6-9]|2\d|3[01])\./.test(f[0]) && f[0] !== self && (!self || f[0].startsWith(net)))
+      .map((f) => ({ ip: f[0], mac: f[3].toLowerCase() }));
+  } catch { return []; }
+}
+// Phones/tablets/new laptops use a private (random) Wi-Fi address: 2nd hex digit is 2, 6, A or E.
+const randomMac = (mac) => /^.[26ae]/i.test(mac || '');
+
 function clients(sinceMs = 7 * 86400000) {
-  return db.all('SELECT ip, first_seen, last_seen, queries FROM lan_clients WHERE last_seen > ? ORDER BY last_seen DESC LIMIT 200', Date.now() - sinceMs)
-    .map((c) => ({ ...c, ...nameOf(c.ip) }));
+  const gw = gateway();
+  const near = new Map(neighbours().map((n) => [n.ip, n.mac]));
+  const out = db.all('SELECT ip, first_seen, last_seen, queries FROM lan_clients WHERE last_seen > ? ORDER BY last_seen DESC LIMIT 200', Date.now() - sinceMs)
+    .map((c) => ({ ...c, ...nameOf(c.ip), mac: near.get(c.ip) || null, protected: c.queries > 0 && Date.now() - c.last_seen < 86400000 }));
+  const known = new Set(out.map((c) => c.ip));
+  for (const [ip, mac] of near) {
+    if (known.has(ip) || ip === gw) continue;
+    out.push({ ip, mac, first_seen: null, last_seen: null, queries: 0, ...nameOf(ip), protected: false });
+  }
+  return out.map((c) => ({ ...c, private_mac: randomMac(c.mac) }))
+    .sort((a, b) => (b.protected - a.protected) || ((b.last_seen || 0) - (a.last_seen || 0)) || a.ip.localeCompare(b.ip, undefined, { numeric: true }));
 }
 
-module.exports = { SAFE, BYPASS, protectVerdict, isPrivate, noteClient, nameOf, clients };
+module.exports = { SAFE, BYPASS, protectVerdict, isPrivate, noteClient, nameOf, clients, neighbours, gateway };

@@ -646,13 +646,13 @@
 
     // home devices: name + child
     const devRow = (cl) => {
-      const nm = el('input', { value: cl.name || '', placeholder: t('unknown_device'), maxlength: 60, class: 'input-sm' });
+      const nm = el('input', { value: cl.name || '', placeholder: cl.private_mac ? t('maybe_phone') : t('unknown_device'), maxlength: 60, class: 'input-sm' });
       const sel = el('select', { class: 'input-sm' }, el('option', { value: '' }, '—'), c.children.map((k) => el('option', { value: k.id, selected: cl.child_id === k.id }, k.name)));
       const save = async () => { try { await api('PATCH', '/api/lan/' + encodeURIComponent(cl.ip), { name: nm.value.trim() || null, child_id: sel.value ? Number(sel.value) : null }); toast(t('saved'), 'ok'); } catch (e) { toast(errMsg(e), 'warn'); } };
       nm.addEventListener('change', save); sel.addEventListener('change', save);
       const ud = u.devices.find((d) => d.ip === cl.ip);
       const top = ud ? Object.entries(ud.apps_today).sort((a, b) => b[1] - a[1])[0] : null;
-      return el('tr', {}, el('td', {}, nm), el('td', {}, sel), el('td', { dir: 'ltr' }, cl.ip), el('td', {}, ud ? mins(ud.today) : '—'), el('td', {}, top ? `${appName(top[0])} (${mins(top[1])})` : '—'), el('td', {}, ago(cl.last_seen)));
+      return el('tr', {}, el('td', {}, nm), el('td', {}, protBadge(cl)), el('td', {}, sel), el('td', { dir: 'ltr' }, cl.ip), el('td', {}, ud ? mins(ud.today) : '—'), el('td', {}, top ? `${appName(top[0])} (${mins(top[1])})` : '—'), el('td', {}, cl.last_seen ? ago(cl.last_seen) : '—'));
     };
 
     // rules editor
@@ -691,10 +691,12 @@
         k.apps.length ? el('div', {}, k.apps.slice(0, 8).map(([a, m]) => bar(appName(a), m))) : el('p', { class: 'muted small' }, k.devices ? t('no_usage_yet') : t('assign_devices_hint'))))) : el('p', { class: 'muted' }, '—'),
         el('p', { class: 'muted small' }, t('usage_note'))),
       icard('devices', t('home_devices'), el('p', { class: 'muted' }, t('home_devices_help')), n.protect.clients.length ? el('div', { class: 'table-wrap' }, el('table', { class: 'table' },
-        el('thead', {}, el('tr', {}, el('th', {}, t('device')), el('th', {}, t('child')), el('th', {}, 'IP'), el('th', {}, t('online_today')), el('th', {}, t('top_app')), el('th', {}, t('last_seen')))),
+        el('thead', {}, el('tr', {}, el('th', {}, t('device')), el('th', {}, t('status')), el('th', {}, t('child')), el('th', {}, 'IP'), el('th', {}, t('online_today')), el('th', {}, t('top_app')), el('th', {}, t('last_seen')))),
         el('tbody', {}, n.protect.clients.map(devRow)))) : el('p', { class: 'muted' }, t('no_home_devices'))),
       icard('shield', t('rules_title'), el('p', { class: 'muted' }, t('rules_help')), el('div', { class: 'row gap center' }, el('span', {}, t('rules_for')), target), box));
   }
+
+  const protBadge = (c) => c.protected ? el('span', { class: 'badge sev-none' }, '✓ ', t('dev_protected')) : el('span', { class: 'badge sev-medium', title: t('dev_unprotected_tip') }, t('dev_unprotected'));
 
   // Whole-home protection: every device that uses the home Wi-Fi goes through AMAN's filter (via the router's DNS)
   function protectCard(p) {
@@ -722,8 +724,8 @@
       el('details', { class: 'how', open: !p.dns_on_53 || !p.active_last_hour }, el('summary', {}, t('protect_steps')),
         el('ol', {}, [1, 2, 3, 4, 5].map((i) => el('li', {}, t('protect_step_' + i).replaceAll('{ip}', p.server_ip))))),
       p.clients.length ? el('div', {}, el('h4', {}, ic('devices', 15), ' ', t('home_devices')), el('div', { class: 'table-wrap' }, el('table', { class: 'table' },
-        el('thead', {}, el('tr', {}, el('th', {}, t('device')), el('th', {}, t('child')), el('th', {}, 'IP'), el('th', {}, t('last_seen')))),
-        el('tbody', {}, p.clients.map((c) => el('tr', {}, el('td', {}, c.name || t('unknown_device')), el('td', {}, c.child_name || '—'), el('td', { dir: 'ltr' }, c.ip), el('td', {}, ago(c.last_seen)))))))) : null);
+        el('thead', {}, el('tr', {}, el('th', {}, t('device')), el('th', {}, t('status')), el('th', {}, t('child')), el('th', {}, 'IP'), el('th', {}, t('last_seen')))),
+        el('tbody', {}, p.clients.map((c) => el('tr', {}, el('td', {}, c.name || (c.private_mac ? t('maybe_phone') : t('unknown_device'))), el('td', {}, protBadge(c)), el('td', {}, c.child_name || '—'), el('td', { dir: 'ltr' }, c.ip), el('td', {}, c.last_seen ? ago(c.last_seen) : '—'))))))) : null);
   }
 
   // Router security checklist (protection against break-ins from outside happens on the router)

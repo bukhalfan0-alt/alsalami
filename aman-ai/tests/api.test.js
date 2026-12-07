@@ -56,11 +56,20 @@ before(async () => {
   const whisper = path.join(TMP, 'fake-whisper.sh');
   fs.writeFileSync(whisper, '#!/bin/sh\ntest -f "$1" || exit 3\necho "[00:00:00.000 --> 00:00:03.000]  اذا ما ترسل صور ثانية بنشر صورك لاهلك"\n', { mode: 0o755 });
 
+  // Synthetic neighbour + route tables (what Linux shows in /proc/net/arp and /proc/net/route)
+  fs.writeFileSync(path.join(TMP, 'arp'), 'IP address       HW type     Flags       HW address            Mask     Device\n' +
+    '10.77.0.254      0x1         0x2         30:c5:99:02:af:d0     *        eth0\n' +
+    '10.77.0.50       0x1         0x2         da:5a:56:31:00:e3     *        eth0\n' +
+    '10.77.0.51       0x1         0x2         3c:7c:3f:d8:6d:e1     *        eth0\n' +
+    '10.77.0.52       0x1         0x0         00:00:00:00:00:00     *        eth0\n' +
+    '172.17.0.2       0x1         0x2         fe:a7:53:d6:24:d8     *        docker0\n');
+  fs.writeFileSync(path.join(TMP, 'route'), 'Iface\tDestination\tGateway \tFlags\nall\t00000000\tFE004D0A\t0003\n');
   dnsPort = 20000 + Math.floor(Math.random() * 20000);
   Object.assign(process.env, {
     AMAN_DATA_DIR: path.join(TMP, 'data'), OLLAMA_URL: `http://127.0.0.1:${op}`, OLLAMA_MODE: 'flagged',
     AMAN_DNS_HOST: '127.0.0.1', AMAN_DNS_PORT: String(dnsPort), AMAN_DNS_UPSTREAM: '127.0.0.1', AMAN_DNS_UPSTREAM_PORT: String(upstreamDns.address().port),
     AMAN_WHISPER_CMD: `${whisper} {wav}`, AMAN_LOGIN_RATE: '40', AMAN_SERVER_IP: '10.77.0.1',
+    AMAN_ARP_FILE: path.join(TMP, 'arp'), AMAN_ROUTE_FILE: path.join(TMP, 'route'),
   });
   app = await require('../server.js').start({ port: 0, host: '127.0.0.1', portalPort: 0 });
   base = `http://127.0.0.1:${app.port}`;
@@ -572,6 +581,20 @@ test('audio: requires consent; transcribes locally (fake whisper) and analyses',
   assert.match(r.data.transcript, /بنشر صورك/);
   assert.equal(r.data.results[0].category, 'sextortion');
   assert.ok(!fs.readdirSync(os.tmpdir()).some((f) => f.startsWith('aman-audio-')), 'temp audio deleted');
+});
+
+test('home network: devices seen on the network are listed as not protected until they use AMAN', async () => {
+  const lanMod = require('../src/lan');
+  assert.equal(lanMod.gateway(), '10.77.0.254');
+  assert.deepEqual(lanMod.neighbours().map((n) => n.ip), ['10.77.0.254', '10.77.0.50', '10.77.0.51']);
+  const r = await req('GET', '/api/network', { jar: 'p1' });
+  assert.equal(r.status, 200);
+  const cl = r.data.protect.clients;
+  const a = cl.find((c) => c.ip === '10.77.0.50');
+  assert.ok(a && a.protected === false && a.private_mac === true, 'phone-like device listed, not protected');
+  assert.equal(cl.find((c) => c.ip === '10.77.0.51').private_mac, false);
+  assert.ok(!cl.some((c) => c.ip === '10.77.0.254' || c.ip === '10.77.0.52' || c.ip === '172.17.0.2'), 'router, incomplete and docker entries hidden');
+  assert.ok(r.data.protect.unprotected >= 2);
 });
 
 test('live listen: browser 16 kHz WAV chunk is transcribed without ffmpeg; silence hallucinations dropped', async () => {

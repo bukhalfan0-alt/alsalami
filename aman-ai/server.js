@@ -17,7 +17,7 @@ const { startDnsServer } = require('./src/dns');
 const portal = require('./src/portal');
 const crypto = require('node:crypto');
 
-const VERSION = '1.5.0';
+const VERSION = '1.5.1';
 const MAX_JSON = 1024 * 1024;
 const MAX_AUDIO = 25 * 1024 * 1024;
 
@@ -512,7 +512,8 @@ route('GET', '/api/network', { auth: 'parent' }, (req, res, ctx) => {
       return {
         safe_search: st.safe_search, block_bypass: st.block_bypass, new_device_alerts: st.new_device_alerts, protect_since: st.protect_since, portal_enabled: st.enabled,
         server_ip: portal.SERVER_IP, public_port: config.dns.publicPort, dns_on_53: config.dns.publicPort === 53 && Boolean(dnsState.running),
-        active_last_hour: list.filter((c) => Date.now() - c.last_seen < 3600000).length,
+        active_last_hour: list.filter((c) => c.last_seen && Date.now() - c.last_seen < 3600000).length,
+        unprotected: list.filter((c) => !c.protected).length,
         clients: list,
       };
     })(),
