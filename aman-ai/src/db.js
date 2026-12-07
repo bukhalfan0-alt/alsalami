@@ -130,6 +130,13 @@ CREATE TABLE IF NOT EXISTS consents (
   revoked_at INTEGER
 );
 CREATE INDEX IF NOT EXISTS idx_consents_ip ON consents(ip, revoked_at, expires_at);
+-- Devices seen on the home network by the DNS filter (address only; no browsing history)
+CREATE TABLE IF NOT EXISTS lan_clients (
+  ip TEXT PRIMARY KEY,
+  first_seen INTEGER NOT NULL,
+  last_seen INTEGER NOT NULL,
+  queries INTEGER NOT NULL DEFAULT 0
+);
 -- One-time device pairing codes issued by a parent (consent on behalf of a minor)
 CREATE TABLE IF NOT EXISTS pairing_codes (
   id INTEGER PRIMARY KEY,

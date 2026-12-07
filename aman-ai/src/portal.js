@@ -25,7 +25,7 @@ const SERVER_IP = detectServerIp();
 const LOCAL_IPS = new Set(['127.0.0.1', '::1', SERVER_IP, ...Object.values(os.networkInterfaces()).flat().map((a) => a && a.address).filter(Boolean)]);
 
 // ─── settings (global, stored in DB) ───────────────────────────────
-const DEFAULTS = { enabled: false, consent_days: 30, offline_hours: 24 };
+const DEFAULTS = { enabled: false, consent_days: 30, offline_hours: 24, safe_search: false, block_bypass: false, new_device_alerts: false, protect_since: null };
 let cache = null;
 function settings() {
   if (cache) return cache;
@@ -36,6 +36,8 @@ function settings() {
 function updateSettings(patch) {
   const next = { ...settings() };
   if (patch.enabled !== undefined) next.enabled = Boolean(patch.enabled);
+  for (const k of ['safe_search', 'block_bypass', 'new_device_alerts']) if (patch[k] !== undefined) next[k] = Boolean(patch[k]);
+  if (next.new_device_alerts && !settings().new_device_alerts) next.protect_since = Date.now(); // learning period starts
   if (patch.consent_days !== undefined) {
     const d = Number(patch.consent_days);
     if (!Number.isInteger(d) || d < 1 || d > 365) throw Object.assign(new Error('invalid_consent_days'), { status: 400, code: 'invalid_consent_days' });

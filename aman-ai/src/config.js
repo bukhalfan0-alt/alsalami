@@ -36,6 +36,8 @@ module.exports = {
     enabled: bool(env.AMAN_DNS_ENABLED, true),
     host: env.AMAN_DNS_HOST || '0.0.0.0',
     port: int(env.AMAN_DNS_PORT, 5354),
+    // port the home network reaches the filter on (53 when the firewall redirects 53 → port, see deploy/enable-home-dns.sh)
+    publicPort: int(env.AMAN_DNS_PUBLIC_PORT, int(env.AMAN_DNS_PORT, 5354)),
     upstream: env.AMAN_DNS_UPSTREAM || '1.1.1.3', // Cloudflare "for families" resolver
     upstreamPort: int(env.AMAN_DNS_UPSTREAM_PORT, 53),
     blocklistFile: env.AMAN_BLOCKLIST || path.join(ROOT, 'config', 'blocklist.txt'),

@@ -24,6 +24,7 @@ const CATEGORIES = {
   drugs:      { ar: 'مخدرات وتعاطي', en: 'Drugs / substance use', icon: '💊' },
   adult:      { ar: 'محتوى إباحي', en: 'Pornography / adult content', icon: '🔞' },
   imitation:  { ar: 'تقليد وتحديات خطرة', en: 'Dangerous imitation / challenges', icon: '🎭' },
+  security:   { ar: 'أمان الشبكة', en: 'Network security', icon: '🔐' },
   tamper:     { ar: 'توقف الحماية على جهاز', en: 'Protection stopped on a device', icon: '🛑' },
 };
 

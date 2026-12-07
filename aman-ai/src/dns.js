@@ -49,6 +49,15 @@ function buildBlockedResponse(query, buf, ipv4 = null, ttl = 60) {
   return Buffer.concat([header, question, answer]);
 }
 
+function buildEmptyResponse(query, buf, rcode = 0) {
+  const question = buf.subarray(12, query.questionEnd);
+  const header = Buffer.alloc(12);
+  header.writeUInt16BE(query.id, 0);
+  header.writeUInt16BE(0x8000 | (query.flags & 0x0100) | 0x0080 | rcode, 2);
+  header.writeUInt16BE(1, 4);
+  return Buffer.concat([header, question]);
+}
+
 function buildServfail(buf) {
   const out = Buffer.from(buf.subarray(0, Math.min(buf.length, 512)));
   if (out.length >= 4) out.writeUInt16BE(0x8000 | (out.readUInt16BE(2) & 0x0100) | 0x0080 | 2, 2);
@@ -87,7 +96,15 @@ function startDnsServer(opts) {
     }
     opts.onEvent?.({ type: verdict.blocked ? 'blocked' : 'allowed', domain: q.name, qtype: q.qtype, clientIp: rinfo.address, category: verdict.category || null });
     if (verdict.blocked) {
-      server.send(buildBlockedResponse(q, msg), rinfo.port, rinfo.address);
+      // empty: NXDOMAIN (switches off browser encrypted DNS / iCloud Private Relay, which would skip the filter)
+      server.send(verdict.empty ? buildEmptyResponse(q, msg, 3) : buildBlockedResponse(q, msg), rinfo.port, rinfo.address);
+      return;
+    }
+    if (verdict.rewrite) {
+      // SafeSearch: answer with the address of the search engine's "safe" host (IPv4 only)
+      Promise.resolve(opts.resolveName ? opts.resolveName(verdict.rewrite) : null).then((ip) => {
+        server.send(ip && q.qtype === 1 ? buildBlockedResponse(q, msg, ip, 300) : buildEmptyResponse(q, msg), rinfo.port, rinfo.address);
+      }, () => server.send(buildServfail(msg), rinfo.port, rinfo.address));
       return;
     }
     let newId;
@@ -121,4 +138,4 @@ function buildQuery(name, qtype = 1, id = crypto.randomInt(0, 65536)) {
   return Buffer.concat([header, ...parts, Buffer.from([0]), tail]);
 }
 
-module.exports = { startDnsServer, parseQuery, buildBlockedResponse, buildQuery };
+module.exports = { startDnsServer, parseQuery, buildBlockedResponse, buildEmptyResponse, buildQuery };

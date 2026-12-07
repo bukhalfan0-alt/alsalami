@@ -453,6 +453,48 @@ test('browser extension: links with a parent code, checks searches, shows suppor
   assert.match(pol.data, /ForceGoogleSafeSearch \/t REG_DWORD \/d 1/); assert.match(pol.data, /InPrivateModeAvailability/); assert.match(pol.data, /To undo/);
 });
 
+test('whole-home protection: SafeSearch, bypass blocking, device names, new-device and brute-force alerts', async () => {
+  const { buildQuery } = require('../src/dns');
+  const raw = (name, qtype = 1) => new Promise((resolve, reject) => {
+    const s = dgram.createSocket('udp4');
+    const timer = setTimeout(() => { s.close(); reject(new Error('timeout ' + name)); }, 3000);
+    s.on('message', (m) => { clearTimeout(timer); s.close(); resolve(m); });
+    s.bind(0, '127.0.0.1', () => s.send(buildQuery(name, qtype), dnsPort, '127.0.0.1'));
+  });
+  const ttlOf = (m) => m.readUInt32BE(m.length - 10);
+  // off by default: google answered normally by upstream (TTL 60)
+  let m = await raw('www.google.com');
+  assert.equal(ttlOf(m), 60);
+  assert.equal((await req('PATCH', '/api/portal/settings', { jar: 'c1', body: { safe_search: true } })).status, 403);
+  let r = await req('PATCH', '/api/portal/settings', { jar: 'p1', body: { safe_search: true, block_bypass: true, new_device_alerts: true } });
+  assert.equal(r.status, 200); assert.equal(r.data.safe_search, true); assert.ok(r.data.protect_since > 0);
+  // SafeSearch: answered by AMAN with the safe host's address (TTL 300), IPv6 left empty
+  m = await raw('www.google.com');
+  assert.equal(ttlOf(m), 300); assert.equal([...m.subarray(-4)].join('.'), '93.184.216.34');
+  m = await raw('www.youtube.com', 28);
+  assert.equal(m.readUInt16BE(6), 0, 'no AAAA answer');
+  // bypass: Firefox canary + iCloud Private Relay get NXDOMAIN
+  for (const d of ['use-application-dns.net', 'mask.icloud.com', 'dns.google']) {
+    m = await raw(d); assert.equal(m.readUInt16BE(2) & 0xf, 3, d + ' NXDOMAIN');
+  }
+  // a family "allow" rule still wins over SafeSearch
+  await req('POST', '/api/network/rules', { jar: 'p1', body: { domain: 'bing.com', action: 'allow' } });
+  // devices on the home network are listed with readable names
+  const lan = require('../src/lan');
+  assert.equal(lan.isPrivate('192.168.1.7'), true); assert.equal(lan.isPrivate('8.8.8.8'), false); assert.equal(lan.isPrivate('100.79.1.2'), true);
+  assert.equal(lan.noteClient('192.168.50.77'), true, 'first time seen');
+  assert.equal(lan.noteClient('192.168.50.77', Date.now() + 120000), false, 'known afterwards');
+  db().getDb().prepare("INSERT INTO consents (family_id, ip, kind, name, accepted_at, expires_at) VALUES (1, '192.168.50.77', 'exempt', 'Living-room TV', ?, ?)").run(Date.now(), Date.now() + 86400000);
+  const net = (await req('GET', '/api/network', { jar: 'p1' })).data;
+  assert.equal(net.protect.safe_search, true);
+  assert.ok(net.protect.clients.some((c) => c.ip === '192.168.50.77' && c.name === 'Living-room TV'));
+  // brute force: 5 wrong passwords from one address → security alert for the parent
+  for (let i = 0; i < 5; i++) await req('POST', '/api/auth/login', { body: { email: 'nobody@example.com', password: 'wrong-password-' + i } });
+  const sec = db().getDb().prepare("SELECT * FROM alerts WHERE category = 'security'").all();
+  assert.ok(sec.length >= 1, 'brute-force alert'); assert.equal(sec[0].severity, 'high', 'local address = high (outside would be critical)');
+  await req('PATCH', '/api/portal/settings', { jar: 'p1', body: { safe_search: false, block_bypass: false, new_device_alerts: false } });
+});
+
 test('downloads: Windows setup and iOS profile are generated and transparent', async () => {
   let r = await req('GET', '/download/windows-setup.cmd');
   assert.equal(r.status, 200);

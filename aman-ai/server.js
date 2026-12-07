@@ -126,6 +126,7 @@ const intIn = (v, field, min, max) => {
 };
 const oneOf = (v, field, list) => { if (!list.includes(v)) throw bad('invalid_' + field); return v; };
 const validEmail = (e) => /^[^\s@]{1,64}@[^\s@]{1,190}\.[^\s@]{2,}$/.test(e);
+const lan = require('./src/lan');
 const PLATFORMS = ['roblox', 'minecraft', 'fortnite', 'discord', 'pubg', 'browser', 'other', 'manual', 'audio', 'child_report'];
 
 function childOfFamily(familyId, childId) {
@@ -182,7 +183,24 @@ route('POST', '/api/setup', {}, async (req, res, ctx) => {
 function checkLock(user) {
   if (user && user.locked_until > Date.now()) throw new HttpError(423, 'locked', 'Account temporarily locked');
 }
+// Security alerts: repeated wrong passwords / pairing codes from one address (possible break-in attempt)
+const failWindow = new Map();
+function noteFailure(kind, ctx, familyId) {
+  const now = Date.now(); const key = kind + '|' + ctx.ip;
+  const w = (failWindow.get(key) || []).filter((t) => now - t < 15 * 60000); w.push(now); failWindow.set(key, w);
+  if (failWindow.size > 10000) failWindow.clear();
+  if (w.length % 5 !== 0) return;
+  const fid = familyId || db.get('SELECT id FROM families ORDER BY id LIMIT 1')?.id;
+  if (!fid) return;
+  const outside = !lan.isPrivate(ctx.ip);
+  S.createAlert({
+    familyId: fid, childId: null, source: 'device', platform: 'security', category: 'security', severity: outside ? 'critical' : 'high', score: outside ? 0.9 : 0.75,
+    reasons: [{ id: 'bruteforce', ar: `${w.length} محاولات ${kind === 'login' ? 'دخول بكلمة سر خاطئة' : 'بكود ربط خاطئ'} خلال 15 دقيقة من العنوان ${ctx.ip}${outside ? ' (من خارج البيت!)' : ''}.`, en: `${w.length} failed ${kind === 'login' ? 'logins' : 'pairing codes'} in 15 minutes from ${ctx.ip}${outside ? ' (from outside the home!)' : ''}.` }],
+    excerpt: { device: ctx.ip, kind, ip: ctx.ip, last_seen: now },
+  }).catch((e) => console.error('[aman] security alert', e));
+}
 function loginFailed(user, ctx, action) {
+  noteFailure('login', ctx, user?.family_id);
   if (user) {
     const fails = user.failed_logins + 1;
     db.run('UPDATE users SET failed_logins = ?, locked_until = ? WHERE id = ?', fails >= 5 ? 0 : fails, fails >= 5 ? Date.now() + 15 * 60000 : 0, user.id);
@@ -480,7 +498,18 @@ route('GET', '/api/network', { auth: 'parent' }, (req, res, ctx) => {
   return {
     dns: { ...dnsState, upstream: config.dns.upstream, blocklist_size: blocklist.size, categories: counts },
     rules: db.all('SELECT id, domain, action, created_at FROM dns_rules WHERE family_id = ? ORDER BY id DESC', fid),
-    recent: db.all('SELECT e.domain, e.category, e.client_ip, e.child_id, e.created_at, u.name AS child_name FROM dns_events e LEFT JOIN users u ON u.id = e.child_id WHERE e.family_id = ? ORDER BY e.created_at DESC LIMIT 50', fid),
+    recent: db.all('SELECT e.domain, e.category, e.client_ip, e.child_id, e.created_at, u.name AS child_name FROM dns_events e LEFT JOIN users u ON u.id = e.child_id WHERE e.family_id = ? ORDER BY e.created_at DESC LIMIT 50', fid)
+      .map((r) => ({ ...r, device_name: lan.nameOf(r.client_ip).name })),
+    protect: (() => {
+      const st = portal.settings();
+      const list = lan.clients();
+      return {
+        safe_search: st.safe_search, block_bypass: st.block_bypass, new_device_alerts: st.new_device_alerts, protect_since: st.protect_since,
+        server_ip: portal.SERVER_IP, public_port: config.dns.publicPort, dns_on_53: config.dns.publicPort === 53 && Boolean(dnsState.running),
+        active_last_hour: list.filter((c) => Date.now() - c.last_seen < 3600000).length,
+        clients: list,
+      };
+    })(),
   };
 });
 route('POST', '/api/network/rules', { auth: 'parent' }, async (req, res, ctx) => {
@@ -681,7 +710,7 @@ route('POST', '/api/portal/pair', {}, async (req, res, ctx) => {
   if (code.length !== 6) throw bad('invalid_code');
   const now = Date.now();
   const row = db.get('SELECT * FROM pairing_codes WHERE code_hash = ? AND used_at IS NULL AND expires_at > ?', pairHash(code), now);
-  if (!row) { S.audit(null, null, 'pairing_failed', null, ctx.ip); throw new HttpError(401, 'invalid_code'); }
+  if (!row) { S.audit(null, null, 'pairing_failed', null, ctx.ip); noteFailure('pairing', ctx); throw new HttpError(401, 'invalid_code'); }
   const child = db.get("SELECT * FROM users WHERE id = ? AND role = 'child'", row.child_id);
   const name = b.name ? String(b.name).slice(0, 60) : null;
   const dev = db.tx(() => {
@@ -710,14 +739,14 @@ route('POST', '/api/portal/pair', {}, async (req, res, ctx) => {
 });
 
 route('GET', '/api/consents', { auth: 'parent' }, (req, res, ctx) => ({
-  settings: portal.settings(), server_ip: portal.SERVER_IP, portal_url: portalUrl(), portal_port: config.portal.port, dns_port: config.dns.port,
+  settings: portal.settings(), server_ip: portal.SERVER_IP, portal_url: portalUrl(), portal_port: config.portal.port, dns_port: config.dns.publicPort,
   consents: db.all('SELECT c.*, u.name AS child_name FROM consents c LEFT JOIN users u ON u.id = c.child_id WHERE c.family_id = ? ORDER BY c.id DESC LIMIT 200', ctx.user.family_id)
     .map((c) => ({ id: c.id, ip: c.ip, kind: c.kind, name: c.name, role: c.role, child_name: c.child_name, user_agent: c.user_agent, accepted_at: c.accepted_at, expires_at: c.expires_at, revoked_at: c.revoked_at, active: !c.revoked_at && c.expires_at > Date.now() })),
   pending: portal.pendingList(),
 }));
 route('PATCH', '/api/portal/settings', { auth: 'parent' }, async (req, res, ctx) => {
   const b = await readJson(req);
-  const st = portal.updateSettings({ enabled: b.enabled, consent_days: b.consent_days, offline_hours: b.offline_hours });
+  const st = portal.updateSettings({ enabled: b.enabled, consent_days: b.consent_days, offline_hours: b.offline_hours, safe_search: b.safe_search, block_bypass: b.block_bypass, new_device_alerts: b.new_device_alerts });
   S.audit(ctx.user.family_id, ctx.user.id, 'portal_settings', JSON.stringify(st), ctx.ip);
   return st;
 });
@@ -737,10 +766,10 @@ route('DELETE', '/api/consents/:id', { auth: 'parent' }, (req, res, ctx) => {
 
 // ─── Downloads (public: setup files contain only the server address) ──
 route('GET', '/api/download/info', {}, (req) => ({
-  app_url: appUrl(req), server_ip: portal.SERVER_IP, dns_port: config.dns.port, portal_url: portalUrl(), version: VERSION,
+  app_url: appUrl(req), server_ip: portal.SERVER_IP, dns_port: config.dns.publicPort, portal_url: portalUrl(), version: VERSION,
 }));
 route('GET', '/download/windows-setup.cmd', {}, (req, res) => {
-  const url = appUrl(req); const ip = portal.SERVER_IP; const dns53 = config.dns.port === 53;
+  const url = appUrl(req); const ip = portal.SERVER_IP; const dns53 = config.dns.publicPort === 53;
   const lines = [
     '@echo off', 'title AMAN AI - Windows setup', 'echo ==================================================', 'echo   AMAN AI - Family online-safety setup for Windows', 'echo ==================================================', 'echo.',
     'echo This setup is visible and reversible. It will:',
@@ -913,7 +942,12 @@ function serveStatic(req, res, pathname) {
 }
 
 // ─── request handler ──────────────────────────────────────────────
+// Home-network only: AMAN refuses connections from public internet addresses (defence in depth behind the
+// router). Set AMAN_ALLOW_PUBLIC=true only if you deliberately publish it behind your own secure proxy.
+const lanOnly = process.env.AMAN_ALLOW_PUBLIC !== 'true';
+function outsider(req) { return lanOnly && !lan.isPrivate(req.socket.remoteAddress); }
 async function handle(req, res) {
+  if (outsider(req)) { req.socket.destroy(); return; }
   const ctx = { ip: clientIp(req), url: new URL(req.url, 'http://local') };
   try {
     if (!ctx.url.pathname.startsWith('/api/') && !ctx.url.pathname.startsWith('/download/')) {
@@ -976,6 +1010,7 @@ async function start(opts = {}) {
   if (opts.portal !== false) {
     const PORTAL_ASSETS = new Set(['/portal.js', '/portal.css', '/icons.js', '/icon.svg', '/icon-192.png', '/icon-512.png']);
     portalServer = http.createServer((req, res) => {
+      if (outsider(req)) { req.socket.destroy(); return; }
       const p = new URL(req.url, 'http://x').pathname;
       if (p.startsWith('/api/portal/') || p.startsWith('/download/') || PORTAL_ASSETS.has(p)) return handle(req, res);
       if (req.method !== 'GET' && req.method !== 'HEAD') return send(res, 405, 'method not allowed');
@@ -987,18 +1022,45 @@ async function start(opts = {}) {
     } catch (e) { console.error('[aman] consent portal could not start:', e.message); portalServer = null; }
   }
 
+  // SafeSearch hosts resolved through the upstream filter (cached 10 min)
+  const resolver = new (require('node:dns').promises.Resolver)({ timeout: 3000, tries: 2 });
+  resolver.setServers([`${config.dns.upstream}:${config.dns.upstreamPort}`]);
+  const safeCache = new Map();
+  async function resolveName(host) {
+    const c = safeCache.get(host);
+    if (c && Date.now() - c.at < 600000) return c.ip;
+    const [ip] = await resolver.resolve4(host);
+    safeCache.set(host, { ip, at: Date.now() });
+    return ip;
+  }
+  // A device the home network has never seen before (after a 24 h learning period)
+  function newDevice(ip) {
+    const st = portal.settings();
+    if (!st.new_device_alerts || !st.protect_since || Date.now() - st.protect_since < 86400000) return;
+    const fid = db.get('SELECT id FROM families ORDER BY id LIMIT 1')?.id;
+    if (!fid) return;
+    S.createAlert({
+      familyId: fid, childId: null, source: 'device', platform: 'network', category: 'security', severity: 'medium', score: 0.55,
+      reasons: [{ id: 'new_device', ar: `جهاز جديد دخل شبكة البيت (${ip}). إذا لم تعرفه: غيّر كلمة سر الواي فاي من الراوتر.`, en: `A new device joined the home network (${ip}). If you do not recognise it, change the Wi-Fi password on the router.` }],
+      excerpt: { device: ip, kind: 'new', ip, last_seen: Date.now() },
+    }).catch((e) => console.error('[aman] new device alert', e));
+  }
   let dnsHandle = null;
   if (dns) {
     try {
       dnsHandle = await startDnsServer({
         host: config.dns.host, port: config.dns.port, upstream: config.dns.upstream, upstreamPort: config.dns.upstreamPort,
         decide: (domain, ip) => {
+          if (lan.noteClient(ip)) newDevice(ip);
           if (!portal.isAllowed(ip)) { portal.notePending(ip); return { portal: portal.SERVER_IP }; }
           const dev = S.deviceByIp(ip);
           if (dev) S.touchDevice(dev);
           const fid = dev?.family_id || db.get('SELECT id FROM families ORDER BY id LIMIT 1')?.id;
-          return decide(blocklist, familyRules(fid), domain);
+          const v = decide(blocklist, familyRules(fid), domain);
+          if (v.blocked || v.reason === 'allow') return v;
+          return lan.protectVerdict(domain, portal.settings()) || v;
         },
+        resolveName,
         onEvent: (e) => {
           if (e.type === 'error') { dnsState.error = e.error; return; }
           dnsState.queries++;
@@ -1027,7 +1089,7 @@ async function start(opts = {}) {
   const jobs = setInterval(() => S.scheduledJobs().catch((e) => console.error('[aman] jobs', e)), 3600000);
   // The offline/tamper watch needs the home network to use AMAN's DNS (port 53 + router setting);
   // otherwise devices never show up and every paired device would raise a false alarm.
-  const watchOn = process.env.AMAN_OFFLINE_WATCH ? process.env.AMAN_OFFLINE_WATCH === 'true' : config.dns.enabled && config.dns.port === 53;
+  const watchOn = process.env.AMAN_OFFLINE_WATCH ? process.env.AMAN_OFFLINE_WATCH === 'true' : config.dns.enabled && config.dns.publicPort === 53;
   if (!watchOn) console.log('[aman] offline watch off: network DNS is not on port 53 (set AMAN_OFFLINE_WATCH=true to force)');
   const watch = setInterval(() => watchOn && S.checkOfflineDevices(Date.now(), portal.settings().offline_hours).catch((e) => console.error('[aman] watch', e)), 10 * 60000);
   watch.unref();

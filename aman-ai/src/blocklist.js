@@ -7,6 +7,7 @@ const fs = require('node:fs');
 
 const CATEGORY_LABELS = {
   adult: { ar: 'محتوى للبالغين', en: 'Adult content' },
+  bypass: { ar: 'محاولة تجاوز الحماية (DNS مشفّر / Private Relay)', en: 'Filter bypass (encrypted DNS / Private Relay)' },
   gambling: { ar: 'قمار', en: 'Gambling' },
   phishing: { ar: 'تصيّد واحتيال', en: 'Phishing / scam' },
   malware: { ar: 'برمجيات خبيثة', en: 'Malware' },

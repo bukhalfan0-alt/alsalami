@@ -482,6 +482,8 @@
     const ruleAction = el('select', {}, el('option', { value: 'block' }, t('block')), el('option', { value: 'allow' }, t('allow')));
     const kv = (k, v) => el('div', { class: 'kv' }, el('span', { class: 'muted' }, k), el('strong', {}, v));
     return el('div', { class: 'stack' },
+      protectCard(n.protect),
+      routerCard(n.protect),
       portalCard(cons),
       icard('wifi', t('net_title'),
         el('div', { class: 'kv-grid' },
@@ -501,9 +503,43 @@
         el('ul', { class: 'rules' }, n.rules.map((r) => el('li', {}, el('span', { class: 'badge ' + (r.action === 'block' ? 'sev-high' : 'sev-none') }, t(r.action)), ' ', el('code', {}, r.domain), ' ', btn('', async () => { await api('DELETE', '/api/network/rules/' + r.id); render(); }, 'btn btn-sm btn-ghost btn-icon', 'x')))))),
       icard('octagon', t('recent_blocks'), n.recent.length ? el('div', { class: 'table-wrap' }, el('table', { class: 'table' },
         el('thead', {}, el('tr', {}, el('th', {}, t('when')), el('th', {}, t('domain')), el('th', {}, t('category')), el('th', {}, t('child')), el('th', {}, t('device_ip')))),
-        el('tbody', {}, n.recent.map((r) => el('tr', {}, el('td', {}, ago(r.created_at)), el('td', { dir: 'ltr' }, r.domain), el('td', {}, L(S.meta.dns_categories[r.category]) || r.category), el('td', {}, r.child_name || t('unknown_device')), el('td', { dir: 'ltr' }, r.client_ip)))))) : el('p', { class: 'muted' }, '—')));
+        el('tbody', {}, n.recent.map((r) => el('tr', {}, el('td', {}, ago(r.created_at)), el('td', { dir: 'ltr' }, r.domain), el('td', {}, L(S.meta.dns_categories[r.category]) || r.category), el('td', {}, r.child_name || r.device_name || t('unknown_device')), el('td', { dir: 'ltr' }, r.client_ip)))))) : el('p', { class: 'muted' }, '—')));
   }
 
+
+  // Whole-home protection: every device that uses the home Wi-Fi goes through AMAN's filter (via the router's DNS)
+  function protectCard(p) {
+    const all = p.safe_search && p.block_bypass && p.new_device_alerts;
+    const sw = el('input', { type: 'checkbox', checked: all, class: 'switch' });
+    sw.addEventListener('change', async () => {
+      try { await api('PATCH', '/api/portal/settings', { safe_search: sw.checked, block_bypass: sw.checked, new_device_alerts: sw.checked }); toast(t('saved'), 'ok'); render(); } catch (e) { toast(errMsg(e), 'warn'); }
+    });
+    const ok = (b, yes, no) => el('li', { class: b ? 'ok' : 'todo' }, ic(b ? 'check' : 'clock', 16), ' ', b ? yes : no);
+    const learning = p.new_device_alerts && p.protect_since && Date.now() - p.protect_since < 86400000;
+    return el('section', { class: 'card portal-card' + (all ? ' on' : '') },
+      el('div', { class: 'portal-head' },
+        el('div', { class: 'portal-badge' }, ic('home', 28)),
+        el('div', { class: 'portal-title' }, el('h2', { class: 'card-title' }, t('protect_title')), el('p', { class: 'muted' }, t('protect_help'))),
+        el('label', { class: 'toggle' }, sw, el('span', { class: 'toggle-ui', 'aria-hidden': 'true' }), el('span', {}, all ? t('layer_on') : t('layer_off')))),
+      el('ul', { class: 'check-list' },
+        ok(p.safe_search, t('protect_safe_on'), t('protect_safe_off')),
+        ok(p.block_bypass, t('protect_bypass_on'), t('protect_bypass_off')),
+        ok(p.new_device_alerts, learning ? t('protect_newdev_learning') : t('protect_newdev_on'), t('protect_newdev_off')),
+        ok(p.dns_on_53, t('protect_dns_on'), t('protect_dns_off')),
+        ok(p.active_last_hour > 0 && p.dns_on_53, t('protect_using').replace('{n}', p.active_last_hour), t('protect_router_todo').replace('{ip}', p.server_ip))),
+      el('details', { class: 'how', open: !p.dns_on_53 || !p.active_last_hour }, el('summary', {}, t('protect_steps')),
+        el('ol', {}, [1, 2, 3, 4, 5].map((i) => el('li', {}, t('protect_step_' + i).replaceAll('{ip}', p.server_ip))))),
+      p.clients.length ? el('div', {}, el('h4', {}, ic('devices', 15), ' ', t('home_devices')), el('div', { class: 'table-wrap' }, el('table', { class: 'table' },
+        el('thead', {}, el('tr', {}, el('th', {}, t('device')), el('th', {}, t('child')), el('th', {}, 'IP'), el('th', {}, t('last_seen')))),
+        el('tbody', {}, p.clients.map((c) => el('tr', {}, el('td', {}, c.name || t('unknown_device')), el('td', {}, c.child_name || '—'), el('td', { dir: 'ltr' }, c.ip), el('td', {}, ago(c.last_seen)))))))) : null);
+  }
+
+  // Router security checklist (protection against break-ins from outside happens on the router)
+  function routerCard() {
+    return icard('shieldCheck', t('router_title'), el('p', { class: 'muted' }, t('router_help')),
+      el('ol', { class: 'steps' }, [1, 2, 3, 4, 5, 6, 7, 8].map((i) => el('li', {}, t('router_' + i)))),
+      el('p', { class: 'notice' }, ic('lock', 16), t('router_aman')));
+  }
 
   function portalCard(c) {
     const enabled = el('input', { type: 'checkbox', checked: c.settings.enabled, class: 'switch' });
