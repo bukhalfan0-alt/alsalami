@@ -1,0 +1,46 @@
+# AMAN AI - starter blocklist (domain blocks the domain and all of its sub-domains)
+# Import large public lists with:  node scripts/import-blocklist.js <url|file> <category>
+# e.g. StevenBlack porn-only / gambling-only lists, OISD, URLhaus (malware), PhishTank (phishing).
+
+[anonchat]
+ome.tv
+chatroulette.com
+emeraldchat.com
+chatrandom.com
+camsurf.com
+monkey.app
+azarlive.com
+yubo.live
+
+[gambling]
+stake.com
+roobet.com
+bloxflip.com
+rbxflip.com
+csgoempire.com
+gamdom.com
+rollbit.com
+1xbet.com
+
+[phishing]
+# Typical "free currency" bait patterns (synthetic examples for testing)
+free-robux-claim.test
+robux-generator.test
+vbucks-free.test
+discord-nitro-gift.test
+steamcommunnity.test
+
+[malware]
+malware-sample.test
+
+[adult]
+adult-site.test
+
+[drugs]
+drug-market.test
+
+[extremism]
+extremist-recruit.test
+
+[selfharm]
+selfharm-forum.test

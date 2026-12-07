@@ -1,0 +1,858 @@
+'use strict';
+// AMAN AI – أمان : home pilot server. Zero external dependencies (Node.js >= 22).
+const http = require('node:http');
+const fs = require('node:fs');
+const path = require('node:path');
+const config = require('./src/config');
+const db = require('./src/db');
+const C = require('./src/crypto');
+const S = require('./src/service');
+const engine = require('./src/detector/engine');
+const ollama = require('./src/detector/ollama');
+const notify = require('./src/notify');
+const audio = require('./src/audio');
+const integrations = require('./src/integrations');
+const { Blocklist, decide, CATEGORY_LABELS, ALERT_CATEGORIES } = require('./src/blocklist');
+const { startDnsServer } = require('./src/dns');
+const portal = require('./src/portal');
+
+const VERSION = '1.1.0';
+const MAX_JSON = 1024 * 1024;
+const MAX_AUDIO = 25 * 1024 * 1024;
+
+// ─── helpers ──────────────────────────────────────────────────────
+class HttpError extends Error { constructor(status, code, msg) { super(msg || code); this.status = status; this.code = code; } }
+const bad = (code, msg) => new HttpError(400, code, msg);
+
+function clientIp(req) {
+  if (config.trustProxy && req.headers['x-forwarded-for']) return String(req.headers['x-forwarded-for']).split(',')[0].trim();
+  return String(req.socket.remoteAddress || '').replace(/^::ffff:/, '');
+}
+
+const SECURITY_HEADERS = {
+  'Content-Security-Policy': "default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'; object-src 'none'",
+  'X-Content-Type-Options': 'nosniff',
+  'X-Frame-Options': 'DENY',
+  'Referrer-Policy': 'no-referrer',
+  'Permissions-Policy': 'geolocation=(self), microphone=(), camera=(), payment=()',
+  'Cross-Origin-Opener-Policy': 'same-origin',
+  'Cross-Origin-Resource-Policy': 'same-origin',
+};
+
+function send(res, status, body, headers = {}) {
+  const isBuf = Buffer.isBuffer(body);
+  const payload = isBuf || typeof body === 'string' ? body : JSON.stringify(body);
+  res.writeHead(status, {
+    ...SECURITY_HEADERS,
+    'Cache-Control': 'no-store',
+    'Content-Type': isBuf || typeof body === 'string' ? (headers['Content-Type'] || 'text/plain; charset=utf-8') : 'application/json; charset=utf-8',
+    ...headers,
+  });
+  res.end(payload);
+}
+
+function readBody(req, limit) {
+  return new Promise((resolve, reject) => {
+    const chunks = []; let size = 0;
+    req.on('data', (c) => {
+      size += c.length;
+      if (size > limit) { reject(new HttpError(413, 'too_large')); req.destroy(); return; }
+      chunks.push(c);
+    });
+    req.on('end', () => resolve(Buffer.concat(chunks)));
+    req.on('error', reject);
+  });
+}
+async function readJson(req) {
+  if (!String(req.headers['content-type'] || '').includes('application/json')) throw new HttpError(415, 'json_required');
+  const buf = await readBody(req, MAX_JSON);
+  try { return buf.length ? JSON.parse(buf.toString('utf8')) : {}; } catch { throw bad('invalid_json'); }
+}
+
+// ─── rate limiting (fixed window, in memory) ──────────────────────
+const buckets = new Map();
+function rateLimit(key, max, windowMs) {
+  const now = Date.now();
+  let b = buckets.get(key);
+  if (!b || now > b.reset) { b = { n: 0, reset: now + windowMs }; buckets.set(key, b); }
+  b.n++;
+  if (b.n > max) throw new HttpError(429, 'rate_limited', 'Too many requests');
+}
+setInterval(() => { const now = Date.now(); for (const [k, b] of buckets) if (now > b.reset) buckets.delete(k); }, 60000).unref();
+
+// ─── sessions ─────────────────────────────────────────────────────
+function parseCookies(req) {
+  const out = {};
+  for (const part of String(req.headers.cookie || '').split(';')) {
+    const i = part.indexOf('=');
+    if (i > 0) out[part.slice(0, i).trim()] = decodeURIComponent(part.slice(i + 1).trim());
+  }
+  return out;
+}
+function createSession(res, user, ip) {
+  const token = C.randomToken(32);
+  const hours = config.sessionHours[user.role];
+  db.run('INSERT INTO sessions (token_hash, user_id, expires_at, created_at, ip) VALUES (?,?,?,?,?)', C.sha256(token), user.id, Date.now() + hours * 3600000, Date.now(), ip);
+  res.setHeader('Set-Cookie', `aman_sid=${token}; Path=/; HttpOnly; SameSite=Strict; Max-Age=${hours * 3600}${config.secureCookies ? '; Secure' : ''}`);
+}
+function sessionUser(req) {
+  const tok = parseCookies(req).aman_sid;
+  if (!tok || tok.length > 100) return null;
+  const row = db.get(`SELECT u.*, s.expires_at FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token_hash = ?`, C.sha256(tok));
+  if (!row || row.expires_at < Date.now()) return null;
+  return row;
+}
+function deviceFromBearer(req) {
+  const h = String(req.headers.authorization || '');
+  const m = h.match(/^Bearer ([A-Za-z0-9_-]{20,100})$/);
+  if (!m) return null;
+  return db.get('SELECT d.*, u.age, u.sensitivity, u.name AS child_name FROM devices d JOIN users u ON u.id = d.child_id WHERE d.token_hash = ?', C.sha256(m[1]));
+}
+
+const publicUser = (u) => ({ id: u.id, role: u.role, name: u.name, email: u.email || undefined, username: u.username || undefined, age: u.age ?? undefined, avatar: u.avatar, lang: u.lang, sensitivity: u.role === 'child' ? u.sensitivity : undefined, family_id: u.family_id });
+
+// ─── validation ───────────────────────────────────────────────────
+const str = (v, field, { min = 1, max = 200 } = {}) => {
+  if (typeof v !== 'string') throw bad('invalid_' + field);
+  const s = v.trim();
+  if (s.length < min || s.length > max) throw bad('invalid_' + field);
+  return s;
+};
+const intIn = (v, field, min, max) => {
+  const n = Number(v);
+  if (!Number.isInteger(n) || n < min || n > max) throw bad('invalid_' + field);
+  return n;
+};
+const oneOf = (v, field, list) => { if (!list.includes(v)) throw bad('invalid_' + field); return v; };
+const validEmail = (e) => /^[^\s@]{1,64}@[^\s@]{1,190}\.[^\s@]{2,}$/.test(e);
+const PLATFORMS = ['roblox', 'minecraft', 'fortnite', 'discord', 'pubg', 'other', 'manual', 'audio', 'child_report'];
+
+function childOfFamily(familyId, childId) {
+  const c = db.get("SELECT * FROM users WHERE id = ? AND family_id = ? AND role = 'child'", Number(childId), familyId);
+  if (!c) throw new HttpError(404, 'child_not_found');
+  return c;
+}
+
+// ─── DNS state ────────────────────────────────────────────────────
+const blocklist = new Blocklist();
+const dnsState = { running: false, error: null, port: config.dns.port, started_at: null, queries: 0, blocked: 0, portal: 0 };
+const familyRulesCache = new Map();
+function familyRules(familyId) {
+  if (!familyId) return null;
+  if (!familyRulesCache.has(familyId)) {
+    familyRulesCache.set(familyId, new Map(db.all('SELECT domain, action FROM dns_rules WHERE family_id = ?', familyId).map((r) => [r.domain, r.action])));
+  }
+  return familyRulesCache.get(familyId);
+}
+S.setDomainChecker((host) => blocklist.lookup(host));
+
+// ─── route table ──────────────────────────────────────────────────
+const routes = [];
+const route = (method, pattern, opts, handler) => {
+  const keys = [];
+  const re = new RegExp('^' + pattern.replace(/:(\w+)/g, (_, k) => { keys.push(k); return '([^/]+)'; }) + '$');
+  routes.push({ method, re, keys, auth: opts.auth, handler });
+};
+
+// Public
+route('GET', '/api/health', {}, () => ({ ok: true, name: 'AMAN AI', version: VERSION }));
+route('GET', '/api/setup/status', {}, () => ({ needsSetup: !db.get('SELECT 1 FROM users LIMIT 1') }));
+route('GET', '/api/meta', {}, () => ({
+  categories: engine.CATEGORIES, stages: engine.STAGES, dns_categories: CATEGORY_LABELS, helplines: config.helplines, platforms: PLATFORMS,
+}));
+
+route('POST', '/api/setup', {}, async (req, res, ctx) => {
+  rateLimit('setup:' + ctx.ip, 5, 600000);
+  const b = await readJson(req);
+  if (db.get('SELECT 1 FROM users LIMIT 1')) throw new HttpError(409, 'already_setup');
+  const familyName = str(b.family_name, 'family_name', { max: 80 });
+  const name = str(b.name, 'name', { max: 80 });
+  const email = str(b.email, 'email', { max: 254 }).toLowerCase();
+  if (!validEmail(email)) throw bad('invalid_email');
+  const password = str(b.password, 'password', { min: 10, max: 200 });
+  const fam = S.createFamily(familyName);
+  const r = db.run("INSERT INTO users (family_id, role, name, email, secret_hash, lang, created_at) VALUES (?,?,?,?,?,?,?)", fam.id, 'parent', name, email, C.hashSecret(password), b.lang === 'en' ? 'en' : 'ar', Date.now());
+  const user = db.get('SELECT * FROM users WHERE id = ?', r.lastInsertRowid);
+  S.audit(fam.id, user.id, 'setup', familyName, ctx.ip);
+  createSession(res, user, ctx.ip);
+  return { user: publicUser(user), family_code: fam.family_code };
+});
+
+function checkLock(user) {
+  if (user && user.locked_until > Date.now()) throw new HttpError(423, 'locked', 'Account temporarily locked');
+}
+function loginFailed(user, ctx, action) {
+  if (user) {
+    const fails = user.failed_logins + 1;
+    db.run('UPDATE users SET failed_logins = ?, locked_until = ? WHERE id = ?', fails >= 5 ? 0 : fails, fails >= 5 ? Date.now() + 15 * 60000 : 0, user.id);
+    S.audit(user.family_id, user.id, action + '_failed', null, ctx.ip);
+  }
+  throw new HttpError(401, 'invalid_credentials');
+}
+
+route('POST', '/api/login/parent', {}, async (req, res, ctx) => {
+  rateLimit('login:' + ctx.ip, config.loginRatePerMin, 60000);
+  const b = await readJson(req);
+  const email = String(b.email || '').trim().toLowerCase();
+  const user = db.get("SELECT * FROM users WHERE email = ? AND role = 'parent'", email);
+  checkLock(user);
+  const ok = C.verifySecret(String(b.password || ''), user ? user.secret_hash : C.DUMMY_HASH);
+  if (!user || !ok) loginFailed(user, ctx, 'login');
+  db.run('UPDATE users SET failed_logins = 0, locked_until = 0 WHERE id = ?', user.id);
+  S.audit(user.family_id, user.id, 'login', null, ctx.ip);
+  createSession(res, user, ctx.ip);
+  return { user: publicUser(user) };
+});
+
+route('POST', '/api/login/child', {}, async (req, res, ctx) => {
+  rateLimit('login:' + ctx.ip, config.loginRatePerMin, 60000);
+  const b = await readJson(req);
+  const fam = db.get('SELECT id FROM families WHERE family_code = ?', String(b.family_code || '').trim().toUpperCase());
+  const user = fam ? db.get("SELECT * FROM users WHERE family_id = ? AND username = ? AND role = 'child'", fam.id, String(b.username || '').trim().toLowerCase()) : null;
+  checkLock(user);
+  const ok = C.verifySecret(String(b.pin || ''), user ? user.secret_hash : C.DUMMY_HASH);
+  if (!user || !ok) loginFailed(user, ctx, 'child_login');
+  db.run('UPDATE users SET failed_logins = 0, locked_until = 0 WHERE id = ?', user.id);
+  S.audit(user.family_id, user.id, 'child_login', null, ctx.ip);
+  createSession(res, user, ctx.ip);
+  return { user: publicUser(user) };
+});
+
+route('POST', '/api/logout', { auth: 'any' }, (req, res, ctx) => {
+  const tok = parseCookies(req).aman_sid;
+  if (tok) db.run('DELETE FROM sessions WHERE token_hash = ?', C.sha256(tok));
+  res.setHeader('Set-Cookie', 'aman_sid=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0');
+  S.audit(ctx.user.family_id, ctx.user.id, 'logout', null, ctx.ip);
+  return { ok: true };
+});
+
+route('GET', '/api/me', { auth: 'any' }, (req, res, ctx) => {
+  const fam = db.get('SELECT name, family_code FROM families WHERE id = ?', ctx.user.family_id);
+  return { user: publicUser(ctx.user), family: { name: fam.name, family_code: ctx.user.role === 'parent' ? fam.family_code : undefined } };
+});
+route('PATCH', '/api/me', { auth: 'any' }, async (req, res, ctx) => {
+  const b = await readJson(req);
+  if (b.lang) db.run('UPDATE users SET lang = ? WHERE id = ?', oneOf(b.lang, 'lang', ['ar', 'en']), ctx.user.id);
+  if (b.new_password !== undefined) {
+    if (ctx.user.role !== 'parent') throw new HttpError(403, 'forbidden');
+    if (!C.verifySecret(String(b.current_password || ''), ctx.user.secret_hash)) throw new HttpError(401, 'invalid_credentials');
+    db.run('UPDATE users SET secret_hash = ? WHERE id = ?', C.hashSecret(str(b.new_password, 'password', { min: 10 })), ctx.user.id);
+    db.run('DELETE FROM sessions WHERE user_id = ? AND token_hash != ?', ctx.user.id, C.sha256(parseCookies(req).aman_sid));
+    S.audit(ctx.user.family_id, ctx.user.id, 'password_changed', null, ctx.ip);
+  }
+  return { ok: true };
+});
+
+// ─── Parent: children ─────────────────────────────────────────────
+const childView = (c) => ({ id: c.id, name: c.name, username: c.username, age: c.age, avatar: c.avatar, sensitivity: c.sensitivity, created_at: c.created_at });
+route('GET', '/api/children', { auth: 'parent' }, (req, res, ctx) => db.all("SELECT * FROM users WHERE family_id = ? AND role = 'child' ORDER BY id", ctx.user.family_id).map(childView));
+
+route('POST', '/api/children', { auth: 'parent' }, async (req, res, ctx) => {
+  const b = await readJson(req);
+  const name = str(b.name, 'name', { max: 60 });
+  const username = str(b.username, 'username', { min: 2, max: 30 }).toLowerCase();
+  if (!/^[a-z0-9_.-]+$/.test(username)) throw bad('invalid_username');
+  const pin = String(b.pin || '');
+  if (!/^\d{4,8}$/.test(pin)) throw bad('invalid_pin');
+  const age = intIn(b.age, 'age', 3, 17);
+  const sensitivity = oneOf(b.sensitivity || 'balanced', 'sensitivity', ['low', 'balanced', 'high']);
+  const avatar = typeof b.avatar === 'string' && b.avatar.length <= 8 ? b.avatar : '🙂';
+  if (db.get('SELECT 1 FROM users WHERE family_id = ? AND username = ?', ctx.user.family_id, username)) throw new HttpError(409, 'username_taken');
+  const r = db.run("INSERT INTO users (family_id, role, name, username, secret_hash, age, avatar, sensitivity, lang, created_at) VALUES (?,?,?,?,?,?,?,?,?,?)",
+    ctx.user.family_id, 'child', name, username, C.hashSecret(pin), age, avatar, sensitivity, b.lang === 'en' ? 'en' : 'ar', Date.now());
+  S.audit(ctx.user.family_id, ctx.user.id, 'child_created', name, ctx.ip);
+  return childView(db.get('SELECT * FROM users WHERE id = ?', r.lastInsertRowid));
+});
+
+route('PATCH', '/api/children/:id', { auth: 'parent' }, async (req, res, ctx) => {
+  const c = childOfFamily(ctx.user.family_id, ctx.params.id);
+  const b = await readJson(req);
+  if (b.name !== undefined) db.run('UPDATE users SET name = ? WHERE id = ?', str(b.name, 'name', { max: 60 }), c.id);
+  if (b.age !== undefined) db.run('UPDATE users SET age = ? WHERE id = ?', intIn(b.age, 'age', 3, 17), c.id);
+  if (b.sensitivity !== undefined) db.run('UPDATE users SET sensitivity = ? WHERE id = ?', oneOf(b.sensitivity, 'sensitivity', ['low', 'balanced', 'high']), c.id);
+  if (b.avatar !== undefined && typeof b.avatar === 'string' && b.avatar.length <= 8) db.run('UPDATE users SET avatar = ? WHERE id = ?', b.avatar, c.id);
+  if (b.pin !== undefined) {
+    if (!/^\d{4,8}$/.test(String(b.pin))) throw bad('invalid_pin');
+    db.run('UPDATE users SET secret_hash = ?, failed_logins = 0, locked_until = 0 WHERE id = ?', C.hashSecret(String(b.pin)), c.id);
+    db.run('DELETE FROM sessions WHERE user_id = ?', c.id);
+  }
+  S.audit(ctx.user.family_id, ctx.user.id, 'child_updated', c.name, ctx.ip);
+  return childView(db.get('SELECT * FROM users WHERE id = ?', c.id));
+});
+
+route('DELETE', '/api/children/:id', { auth: 'parent' }, (req, res, ctx) => {
+  const c = childOfFamily(ctx.user.family_id, ctx.params.id);
+  db.tx(() => {
+    db.run('DELETE FROM alerts WHERE child_id = ?', c.id);
+    db.run('DELETE FROM signals WHERE child_id = ?', c.id);
+    db.run('DELETE FROM dns_events WHERE child_id = ?', c.id);
+    db.run('DELETE FROM stats WHERE child_id = ? AND family_id = ?', c.id, ctx.user.family_id);
+    db.run('DELETE FROM users WHERE id = ?', c.id);
+  });
+  S.audit(ctx.user.family_id, ctx.user.id, 'child_deleted', c.name, ctx.ip);
+  return { ok: true };
+});
+
+route('POST', '/api/parents', { auth: 'parent' }, async (req, res, ctx) => {
+  const b = await readJson(req);
+  const email = str(b.email, 'email', { max: 254 }).toLowerCase();
+  if (!validEmail(email)) throw bad('invalid_email');
+  if (db.get('SELECT 1 FROM users WHERE email = ?', email)) throw new HttpError(409, 'email_taken');
+  const r = db.run("INSERT INTO users (family_id, role, name, email, secret_hash, created_at) VALUES (?,?,?,?,?,?)", ctx.user.family_id, 'parent', str(b.name, 'name', { max: 80 }), email, C.hashSecret(str(b.password, 'password', { min: 10 })), Date.now());
+  S.audit(ctx.user.family_id, ctx.user.id, 'parent_added', email, ctx.ip);
+  return { id: Number(r.lastInsertRowid) };
+});
+route('GET', '/api/parents', { auth: 'parent' }, (req, res, ctx) => db.all("SELECT id, name, email, created_at FROM users WHERE family_id = ? AND role = 'parent'", ctx.user.family_id));
+
+// ─── Parent: alerts & dashboard ───────────────────────────────────
+route('GET', '/api/alerts', { auth: 'parent' }, (req, res, ctx) => {
+  const u = ctx.url.searchParams;
+  const where = ['family_id = ?']; const params = [ctx.user.family_id];
+  if (u.get('child')) { where.push('child_id = ?'); params.push(Number(u.get('child'))); }
+  if (u.get('status')) { where.push('status = ?'); params.push(oneOf(u.get('status'), 'status', ['new', 'ack', 'resolved'])); }
+  if (u.get('severity')) { where.push('severity = ?'); params.push(oneOf(u.get('severity'), 'severity', ['low', 'medium', 'high', 'critical'])); }
+  if (u.get('category')) { where.push('category = ?'); params.push(String(u.get('category')).slice(0, 30)); }
+  const limit = Math.min(500, Math.max(1, Number(u.get('limit')) || 100));
+  return db.all(`SELECT * FROM alerts WHERE ${where.join(' AND ')} ORDER BY created_at DESC LIMIT ${limit}`, ...params).map((r) => S.alertView(r));
+});
+
+route('PATCH', '/api/alerts/:id', { auth: 'parent' }, async (req, res, ctx) => {
+  const a = db.get('SELECT * FROM alerts WHERE id = ? AND family_id = ?', Number(ctx.params.id), ctx.user.family_id);
+  if (!a) throw new HttpError(404, 'not_found');
+  const b = await readJson(req);
+  if (b.status) db.run('UPDATE alerts SET status = ?, updated_at = ? WHERE id = ?', oneOf(b.status, 'status', ['new', 'ack', 'resolved']), Date.now(), a.id);
+  if (b.note !== undefined) db.run('UPDATE alerts SET note_enc = ?, updated_at = ? WHERE id = ?', S.enc(a.family_id, String(b.note).slice(0, 2000), 'note'), Date.now(), a.id);
+  if (b.status && a.source === 'sos' && a.child_id) {
+    notify.publish(a.family_id, { type: 'sos_ack', alert_id: a.id, status: b.status, by: ctx.user.name }, { parentsOnly: false, childId: a.child_id });
+  }
+  S.audit(ctx.user.family_id, ctx.user.id, 'alert_' + (b.status || 'note'), String(a.id), ctx.ip);
+  return S.alertView(db.get('SELECT * FROM alerts WHERE id = ?', a.id));
+});
+
+route('GET', '/api/dashboard', { auth: 'parent' }, async (req, res, ctx) => {
+  const fid = ctx.user.family_id;
+  const since = Date.now() - 7 * 86400000;
+  const children = db.all("SELECT * FROM users WHERE family_id = ? AND role = 'child' ORDER BY id", fid).map((c) => {
+    const open = db.get("SELECT COUNT(*) n FROM alerts WHERE child_id = ? AND status != 'resolved'", c.id).n;
+    const worst = db.get("SELECT severity FROM alerts WHERE child_id = ? AND status != 'resolved' ORDER BY CASE severity WHEN 'critical' THEN 4 WHEN 'high' THEN 3 WHEN 'medium' THEN 2 ELSE 1 END DESC LIMIT 1", c.id);
+    const week = db.get('SELECT COUNT(*) n FROM alerts WHERE child_id = ? AND created_at > ?', c.id, since).n;
+    const devices = db.get('SELECT COUNT(*) n FROM devices WHERE child_id = ?', c.id).n;
+    return { ...childView(c), open_alerts: open, worst: worst?.severity || 'none', alerts_7d: week, devices };
+  });
+  const byCategory = db.all('SELECT category, COUNT(*) n FROM alerts WHERE family_id = ? AND created_at > ? GROUP BY category ORDER BY n DESC', fid, since);
+  const days = [];
+  for (let i = 6; i >= 0; i--) {
+    const key = S.dayKey(Date.now() - i * 86400000);
+    const start = S.dayStart(key);
+    const n = db.get('SELECT COUNT(*) n FROM alerts WHERE family_id = ? AND created_at >= ? AND created_at < ?', fid, start, start + 86400000).n;
+    const st = db.get('SELECT COALESCE(SUM(analyzed),0) a, COALESCE(SUM(dns_blocked),0) b FROM stats WHERE family_id = ? AND day = ?', fid, key);
+    days.push({ day: key, alerts: n, analyzed: st.a, dns_blocked: st.b });
+  }
+  const totals = {
+    open: db.get("SELECT COUNT(*) n FROM alerts WHERE family_id = ? AND status != 'resolved'", fid).n,
+    critical_open: db.get("SELECT COUNT(*) n FROM alerts WHERE family_id = ? AND status = 'new' AND severity = 'critical'", fid).n,
+    analyzed_7d: days.reduce((a, d) => a + d.analyzed, 0),
+    dns_blocked_7d: days.reduce((a, d) => a + d.dns_blocked, 0),
+  };
+  const recent = db.all('SELECT * FROM alerts WHERE family_id = ? ORDER BY created_at DESC LIMIT 8', fid).map((r) => S.alertView(r));
+  return { children, by_category: byCategory, days, totals, recent };
+});
+
+// ─── Analysis (parent tool) ───────────────────────────────────────
+function parseConversation(text) {
+  // Accepts "Name: message" lines; lines starting with "me:" / "أنا:" / "انا:" are the child's own.
+  return String(text).split(/\r?\n/).map((l) => l.trim()).filter(Boolean).slice(0, 300).map((l) => {
+    const m = l.match(/^([^:：]{1,30})[:：]\s*(.+)$/);
+    if (!m) return { sender: 'unknown', text: l, direction: 'in' };
+    const s = m[1].trim();
+    return { sender: s, text: m[2], direction: /^(me|أنا|انا|child|الطفل)$/i.test(s) ? 'out' : 'in' };
+  });
+}
+
+route('POST', '/api/analyze', { auth: 'parent' }, async (req, res, ctx) => {
+  rateLimit('analyze:' + ctx.user.id, 60, 60000);
+  const b = await readJson(req);
+  const text = str(b.text, 'text', { max: 20000 });
+  const messages = parseConversation(text);
+  if (b.save && b.child_id) {
+    const child = childOfFamily(ctx.user.family_id, b.child_id);
+    const platform = PLATFORMS.includes(b.platform) ? b.platform : 'manual';
+    const out = await S.processMessages({ familyId: ctx.user.family_id, child, platform, source: 'manual', messages });
+    S.audit(ctx.user.family_id, ctx.user.id, 'analyze_saved', `${messages.length} msgs`, ctx.ip);
+    return { saved: true, alerts: out.alerts, ...engine.analyzeConversation(messages, { age: child.age, sensitivity: child.sensitivity }) };
+  }
+  const child = b.child_id ? childOfFamily(ctx.user.family_id, b.child_id) : null;
+  const conv = engine.analyzeConversation(messages, { age: child?.age, sensitivity: child?.sensitivity, domainCheck: (h) => blocklist.lookup(h) });
+  let llm = null;
+  if (b.use_llm !== false && conv.score >= 0.25) {
+    const worst = conv.messages.reduce((a, m) => (m.result.score > (a?.result.score || -1) ? m : a), null);
+    llm = await ollama.classify(worst.text, conv.messages.slice(-4).map((m) => `${m.sender}: ${m.text}`));
+    if (llm) {
+      const comb = ollama.combine({ score: conv.score, category: conv.category }, llm);
+      conv.score = comb.score; conv.category = comb.category;
+      conv.severity = engine.severityOf(conv.score, engine.thresholdsFor({ sensitivity: child?.sensitivity }));
+    }
+  }
+  return { saved: false, llm, ...conv };
+});
+
+route('POST', '/api/audio/analyze', { auth: 'parent' }, async (req, res, ctx) => {
+  rateLimit('audio:' + ctx.user.id, 10, 60000);
+  const child = childOfFamily(ctx.user.family_id, ctx.url.searchParams.get('child_id'));
+  if (ctx.url.searchParams.get('consent') !== 'yes') throw bad('consent_required', 'Confirm the child agreed to this recording being analysed');
+  const ct = String(req.headers['content-type'] || '');
+  if (!/^(audio|video)\//.test(ct) && ct !== 'application/octet-stream') throw new HttpError(415, 'audio_required');
+  const buf = await readBody(req, MAX_AUDIO);
+  if (!buf.length) throw bad('empty_audio');
+  const transcript = await audio.transcribe(buf);
+  const out = await S.processMessages({ familyId: ctx.user.family_id, child, platform: 'audio', source: 'audio', messages: [{ sender: 'audio', text: transcript, direction: 'in' }] });
+  S.audit(ctx.user.family_id, ctx.user.id, 'audio_analyzed', `${buf.length} bytes`, ctx.ip);
+  return { transcript, ...out };
+});
+
+// ─── Devices ──────────────────────────────────────────────────────
+const DEVICE_KINDS = ['windows', 'android', 'iphone', 'ipad', 'mac', 'console', 'connector', 'other'];
+const deviceView = (d) => ({ id: d.id, child_id: d.child_id, name: d.name, kind: d.kind, ip: d.ip, created_at: d.created_at, last_seen: d.last_seen });
+route('GET', '/api/devices', { auth: 'parent' }, (req, res, ctx) => db.all('SELECT * FROM devices WHERE family_id = ? ORDER BY id', ctx.user.family_id).map(deviceView));
+const validIp = (ip) => /^(\d{1,3}\.){3}\d{1,3}$/.test(ip) || /^[0-9a-f:]{2,39}$/i.test(ip);
+route('POST', '/api/devices', { auth: 'parent' }, async (req, res, ctx) => {
+  const b = await readJson(req);
+  const child = childOfFamily(ctx.user.family_id, b.child_id);
+  const ip = b.ip ? String(b.ip).trim() : null;
+  if (ip && !validIp(ip)) throw bad('invalid_ip');
+  const token = C.randomToken(32);
+  const r = db.run('INSERT INTO devices (family_id, child_id, name, kind, token_hash, ip, created_at) VALUES (?,?,?,?,?,?,?)',
+    ctx.user.family_id, child.id, str(b.name, 'name', { max: 60 }), oneOf(b.kind, 'kind', DEVICE_KINDS), C.sha256(token), ip, Date.now());
+  S.audit(ctx.user.family_id, ctx.user.id, 'device_added', b.name, ctx.ip);
+  return { ...deviceView(db.get('SELECT * FROM devices WHERE id = ?', r.lastInsertRowid)), token };
+});
+route('PATCH', '/api/devices/:id', { auth: 'parent' }, async (req, res, ctx) => {
+  const d = db.get('SELECT * FROM devices WHERE id = ? AND family_id = ?', Number(ctx.params.id), ctx.user.family_id);
+  if (!d) throw new HttpError(404, 'not_found');
+  const b = await readJson(req);
+  if (b.ip !== undefined) { const ip = b.ip ? String(b.ip).trim() : null; if (ip && !validIp(ip)) throw bad('invalid_ip'); db.run('UPDATE devices SET ip = ? WHERE id = ?', ip, d.id); }
+  if (b.name !== undefined) db.run('UPDATE devices SET name = ? WHERE id = ?', str(b.name, 'name', { max: 60 }), d.id);
+  return deviceView(db.get('SELECT * FROM devices WHERE id = ?', d.id));
+});
+route('DELETE', '/api/devices/:id', { auth: 'parent' }, (req, res, ctx) => {
+  const r = db.run('DELETE FROM devices WHERE id = ? AND family_id = ?', Number(ctx.params.id), ctx.user.family_id);
+  if (!r.changes) throw new HttpError(404, 'not_found');
+  S.audit(ctx.user.family_id, ctx.user.id, 'device_removed', ctx.params.id, ctx.ip);
+  return { ok: true };
+});
+
+// Device / connector API (Bearer token)
+route('POST', '/api/ingest', { auth: 'device' }, async (req, res, ctx) => {
+  rateLimit('ingest:' + ctx.device.id, 120, 60000);
+  const b = await readJson(req);
+  if (!Array.isArray(b.messages) || !b.messages.length) throw bad('invalid_messages');
+  const platform = PLATFORMS.includes(b.platform) ? b.platform : 'other';
+  const messages = b.messages.slice(0, 100).map((m) => ({ sender: String(m.sender || 'unknown').slice(0, 60), text: String(m.text || '').slice(0, 4000), direction: m.direction === 'out' ? 'out' : 'in' }));
+  const child = S.childById(ctx.device.child_id);
+  db.run('UPDATE devices SET last_seen = ? WHERE id = ?', Date.now(), ctx.device.id);
+  const out = await S.processMessages({ familyId: ctx.device.family_id, child, platform, source: 'chat', messages });
+  // The connector gets only counts back — never other family data.
+  return { analyzed: out.analyzed, alerts: out.alerts.length };
+});
+route('POST', '/api/device/heartbeat', { auth: 'device' }, (req, res, ctx) => {
+  db.run('UPDATE devices SET last_seen = ?, ip = ? WHERE id = ?', Date.now(), ctx.ip, ctx.device.id);
+  return { ok: true, ip: ctx.ip };
+});
+
+// ─── Network (DNS) ────────────────────────────────────────────────
+route('GET', '/api/network', { auth: 'parent' }, (req, res, ctx) => {
+  const fid = ctx.user.family_id;
+  const counts = {};
+  for (const c of blocklist.map.values()) counts[c] = (counts[c] || 0) + 1;
+  return {
+    dns: { ...dnsState, upstream: config.dns.upstream, blocklist_size: blocklist.size, categories: counts },
+    rules: db.all('SELECT id, domain, action, created_at FROM dns_rules WHERE family_id = ? ORDER BY id DESC', fid),
+    recent: db.all('SELECT e.domain, e.category, e.client_ip, e.child_id, e.created_at, u.name AS child_name FROM dns_events e LEFT JOIN users u ON u.id = e.child_id WHERE e.family_id = ? ORDER BY e.created_at DESC LIMIT 50', fid),
+  };
+});
+route('POST', '/api/network/rules', { auth: 'parent' }, async (req, res, ctx) => {
+  const b = await readJson(req);
+  const domain = str(b.domain, 'domain', { max: 253 }).toLowerCase().replace(/^https?:\/\//, '').split('/')[0];
+  if (!/^[a-z0-9.-]+\.[a-z0-9-]{2,}$/.test(domain)) throw bad('invalid_domain');
+  const action = oneOf(b.action, 'action', ['block', 'allow']);
+  db.run('INSERT INTO dns_rules (family_id, domain, action, created_at) VALUES (?,?,?,?) ON CONFLICT(family_id, domain) DO UPDATE SET action = excluded.action', ctx.user.family_id, domain, action, Date.now());
+  familyRulesCache.delete(ctx.user.family_id);
+  S.audit(ctx.user.family_id, ctx.user.id, 'dns_rule', `${action} ${domain}`, ctx.ip);
+  return { ok: true };
+});
+route('DELETE', '/api/network/rules/:id', { auth: 'parent' }, (req, res, ctx) => {
+  const r = db.run('DELETE FROM dns_rules WHERE id = ? AND family_id = ?', Number(ctx.params.id), ctx.user.family_id);
+  if (!r.changes) throw new HttpError(404, 'not_found');
+  familyRulesCache.delete(ctx.user.family_id);
+  return { ok: true };
+});
+route('GET', '/api/network/check', { auth: 'parent' }, (req, res, ctx) => {
+  const domain = String(ctx.url.searchParams.get('domain') || '').toLowerCase().trim();
+  return { domain, ...decide(blocklist, familyRules(ctx.user.family_id), domain) };
+});
+
+// ─── Reports ──────────────────────────────────────────────────────
+route('GET', '/api/reports', { auth: 'parent' }, (req, res, ctx) => {
+  const period = oneOf(ctx.url.searchParams.get('period') || 'daily', 'period', ['daily', 'weekly']);
+  let start = ctx.url.searchParams.get('start');
+  if (!start) start = S.dayKey(Date.now() - (period === 'weekly' ? 6 : 0) * 86400000);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(start)) throw bad('invalid_start');
+  return S.buildReport(ctx.user.family_id, period, start);
+});
+route('GET', '/api/reports/saved', { auth: 'parent' }, (req, res, ctx) => db.all('SELECT id, period, period_start, created_at FROM reports WHERE family_id = ? ORDER BY period_start DESC, period LIMIT 60', ctx.user.family_id));
+route('GET', '/api/reports/saved/:id', { auth: 'parent' }, (req, res, ctx) => {
+  const r = db.get('SELECT * FROM reports WHERE id = ? AND family_id = ?', Number(ctx.params.id), ctx.user.family_id);
+  if (!r) throw new HttpError(404, 'not_found');
+  return S.dec(r.family_id, r.data_enc, 'report', true);
+});
+
+// ─── System / privacy ─────────────────────────────────────────────
+route('GET', '/api/integrations', { auth: 'parent' }, () => integrations);
+route('GET', '/api/system', { auth: 'parent' }, async () => ({
+  version: VERSION,
+  ollama: await ollama.status(),
+  dns: { ...dnsState, blocklist_size: blocklist.size },
+  portal: { ...portal.settings(), port: config.portal.port, server_ip: portal.SERVER_IP },
+  whisper: { configured: audio.available() },
+  notifications: { sse: true, ntfy: Boolean(config.notify.ntfyUrl), webhook: Boolean(config.notify.webhookUrl) },
+  privacy: { retention_days: config.retentionDays, stored_when: 'severity >= medium (others analysed in memory only)', encryption: 'AES-256-GCM, per-family key' },
+}));
+route('GET', '/api/audit', { auth: 'parent' }, (req, res, ctx) => db.all('SELECT a.action, a.detail, a.ip, a.created_at, u.name AS user_name FROM audit a LEFT JOIN users u ON u.id = a.user_id WHERE a.family_id = ? ORDER BY a.id DESC LIMIT 200', ctx.user.family_id));
+route('GET', '/api/export', { auth: 'parent' }, (req, res, ctx) => {
+  const fid = ctx.user.family_id;
+  S.audit(fid, ctx.user.id, 'export', null, ctx.ip);
+  res.setHeader('Content-Disposition', `attachment; filename="aman-export-${S.dayKey()}.json"`);
+  return {
+    exported_at: new Date().toISOString(),
+    family: db.get('SELECT name, created_at FROM families WHERE id = ?', fid),
+    parents: db.all("SELECT name, email, created_at FROM users WHERE family_id = ? AND role = 'parent'", fid),
+    children: db.all("SELECT * FROM users WHERE family_id = ? AND role = 'child'", fid).map(childView),
+    alerts: db.all('SELECT * FROM alerts WHERE family_id = ? ORDER BY id', fid).map((r) => S.alertView(r)),
+    devices: db.all('SELECT * FROM devices WHERE family_id = ?', fid).map(deviceView),
+    dns_rules: db.all('SELECT domain, action FROM dns_rules WHERE family_id = ?', fid),
+  };
+});
+route('POST', '/api/family/delete', { auth: 'parent' }, async (req, res, ctx) => {
+  const b = await readJson(req);
+  const fam = db.get('SELECT name FROM families WHERE id = ?', ctx.user.family_id);
+  if (!C.verifySecret(String(b.password || ''), ctx.user.secret_hash) || b.confirm !== fam.name) throw new HttpError(401, 'confirmation_failed');
+  S.deleteFamily(ctx.user.family_id);
+  res.setHeader('Set-Cookie', 'aman_sid=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0');
+  return { ok: true };
+});
+
+// ─── Child ────────────────────────────────────────────────────────
+route('GET', '/api/child/home', { auth: 'child' }, (req, res, ctx) => {
+  const c = ctx.user;
+  const showAlerts = c.age >= 13; // teens see warnings about them (transparency); younger kids get a simpler view
+  const parents = db.all("SELECT name FROM users WHERE family_id = ? AND role = 'parent'", c.family_id).map((p) => p.name);
+  return {
+    child: publicUser(c), parents, helplines: config.helplines,
+    age_band: c.age <= 8 ? 'young' : c.age <= 12 ? 'middle' : 'teen',
+    my_alerts: showAlerts ? db.all('SELECT * FROM alerts WHERE child_id = ? ORDER BY created_at DESC LIMIT 20', c.id).map((r) => S.alertView(r, { forChild: true })) : null,
+    sos: db.all("SELECT id, status, created_at FROM alerts WHERE child_id = ? AND source = 'sos' ORDER BY created_at DESC LIMIT 5", c.id),
+    devices: db.all('SELECT name, kind FROM devices WHERE child_id = ?', c.id),
+  };
+});
+route('POST', '/api/child/sos', { auth: 'child' }, async (req, res, ctx) => {
+  rateLimit('sos:' + ctx.user.id, 10, 60000);
+  const b = await readJson(req);
+  const id = await S.sos({ familyId: ctx.user.family_id, child: ctx.user, message: typeof b.message === 'string' ? b.message : null, location: b.location || null });
+  S.audit(ctx.user.family_id, ctx.user.id, 'sos', null, ctx.ip);
+  return { ok: true, id };
+});
+route('POST', '/api/child/report', { auth: 'child' }, async (req, res, ctx) => {
+  rateLimit('report:' + ctx.user.id, 20, 60000);
+  const b = await readJson(req);
+  const text = str(b.text, 'text', { max: 8000 });
+  const platform = PLATFORMS.includes(b.platform) ? b.platform : 'other';
+  const messages = parseConversation(text);
+  const conv = engine.analyzeConversation(messages, { age: ctx.user.age, sensitivity: ctx.user.sensitivity, domainCheck: (h) => blocklist.lookup(h) });
+  // A child asking for help is always worth a parent's attention: at least "medium".
+  const sev = S.SEV_RANK[conv.severity] >= S.SEV_RANK.medium ? conv.severity : 'medium';
+  const reasons = [{ id: 'child_report', ar: 'الطفل أبلغ بنفسه عن محادثة مقلقة', en: 'The child reported a worrying conversation' }];
+  for (const m of conv.messages) for (const x of m.result.matches) if (!reasons.some((r) => r.id === x.id)) reasons.push({ id: x.id, ar: x.d_ar, en: x.d_en });
+  for (const e of conv.escalations) reasons.push({ id: 'escalation', ar: `نمط استدراج متدرّج (${e.stages.length} مراحل)`, en: `Progressive grooming pattern (${e.stages.length} stages)`, stages: e.stages });
+  const id = await S.createAlert({ familyId: ctx.user.family_id, childId: ctx.user.id, source: 'child_report', platform, category: conv.category || 'report', severity: sev, score: Math.max(conv.score, 0.5), reasons, excerpt: { context: [], message: { sender: 'report', direction: 'in', text }, platform } });
+  S.bumpStats(ctx.user.family_id, ctx.user.id, 'analyzed', messages.length);
+  S.audit(ctx.user.family_id, ctx.user.id, 'child_report', null, ctx.ip);
+  return { ok: true, id, severity: sev, category: conv.category };
+});
+
+
+// ─── Network consent portal ───────────────────────────────────────
+const PORTAL_ROLES = ['child', 'adult', 'guest'];
+const appUrl = (req) => {
+  const h = String(req.headers.host || '');
+  return /^[\w.-]+:\d+$/.test(h) && !h.endsWith(':' + config.portal.port) ? `http://${h}` : `http://${portal.SERVER_IP}:${config.port}`;
+};
+const portalUrl = () => `http://${portal.SERVER_IP}${config.portal.port === 80 ? '' : ':' + config.portal.port}/`;
+const firstFamily = () => db.get('SELECT id, name FROM families ORDER BY id LIMIT 1');
+
+route('GET', '/api/portal/status', {}, (req, res, ctx) => {
+  const st = portal.settings();
+  const c = portal.activeConsent(ctx.ip);
+  const fam = firstFamily();
+  return {
+    enabled: st.enabled, consented: Boolean(c), ip: ctx.ip, policy_version: portal.POLICY_VERSION, consent_days: st.consent_days,
+    family_name: fam?.name || null, app_url: appUrl(req), helplines: config.helplines,
+    consent: c ? { name: c.name, role: c.role, kind: c.kind, accepted_at: c.accepted_at, expires_at: c.expires_at } : null,
+  };
+});
+
+route('POST', '/api/portal/accept', {}, async (req, res, ctx) => {
+  rateLimit('portal:' + ctx.ip, 10, 60000);
+  const b = await readJson(req);
+  if (b.agree !== true) throw bad('agreement_required');
+  const fam = firstFamily();
+  if (!fam) throw new HttpError(409, 'not_setup');
+  const role = oneOf(b.role, 'role', PORTAL_ROLES);
+  const name = str(b.name, 'name', { max: 60 });
+  let childId = null;
+  if (role === 'child' && b.username) {
+    // Optional: link this device to the child's account so blocked sites are attributed correctly
+    const f = db.get('SELECT id FROM families WHERE family_code = ?', String(b.family_code || '').trim().toUpperCase());
+    const child = f ? db.get("SELECT * FROM users WHERE family_id = ? AND username = ? AND role = 'child'", f.id, String(b.username).trim().toLowerCase()) : null;
+    checkLock(child);
+    if (!child || !C.verifySecret(String(b.pin || ''), child.secret_hash)) loginFailed(child, ctx, 'portal_link');
+    db.run('UPDATE users SET failed_logins = 0, locked_until = 0 WHERE id = ?', child.id);
+    childId = child.id;
+    const ua = String(req.headers['user-agent'] || '');
+    const kind = /iPad/.test(ua) ? 'ipad' : /iPhone/.test(ua) ? 'iphone' : /Android/.test(ua) ? 'android' : /Windows/.test(ua) ? 'windows' : /Mac OS/.test(ua) ? 'mac' : 'other';
+    db.run('UPDATE devices SET ip = NULL WHERE ip = ? AND family_id = ?', ctx.ip, child.family_id);
+    db.run('INSERT INTO devices (family_id, child_id, name, kind, token_hash, ip, created_at, last_seen) VALUES (?,?,?,?,?,?,?,?)',
+      child.family_id, child.id, `${kind} (${ctx.ip})`, kind, C.sha256(C.randomToken(32)), ctx.ip, Date.now(), Date.now());
+  }
+  const id = portal.recordConsent({ familyId: childId ? db.get('SELECT family_id FROM users WHERE id = ?', childId).family_id : fam.id, ip: ctx.ip, name, role, childId, userAgent: req.headers['user-agent'] });
+  S.audit(fam.id, null, 'network_consent', `${role} ${name} ${ctx.ip}`, ctx.ip);
+  notify.publish(fam.id, { type: 'consent', ip: ctx.ip, name, role, created_at: Date.now() });
+  return { ok: true, id, app_url: appUrl(req), linked_child: Boolean(childId) };
+});
+
+route('GET', '/api/consents', { auth: 'parent' }, (req, res, ctx) => ({
+  settings: portal.settings(), server_ip: portal.SERVER_IP, portal_url: portalUrl(), portal_port: config.portal.port, dns_port: config.dns.port,
+  consents: db.all('SELECT c.*, u.name AS child_name FROM consents c LEFT JOIN users u ON u.id = c.child_id WHERE c.family_id = ? ORDER BY c.id DESC LIMIT 200', ctx.user.family_id)
+    .map((c) => ({ id: c.id, ip: c.ip, kind: c.kind, name: c.name, role: c.role, child_name: c.child_name, user_agent: c.user_agent, accepted_at: c.accepted_at, expires_at: c.expires_at, revoked_at: c.revoked_at, active: !c.revoked_at && c.expires_at > Date.now() })),
+  pending: portal.pendingList(),
+}));
+route('PATCH', '/api/portal/settings', { auth: 'parent' }, async (req, res, ctx) => {
+  const b = await readJson(req);
+  const st = portal.updateSettings({ enabled: b.enabled, consent_days: b.consent_days });
+  S.audit(ctx.user.family_id, ctx.user.id, 'portal_settings', JSON.stringify(st), ctx.ip);
+  return st;
+});
+route('POST', '/api/consents/exempt', { auth: 'parent' }, async (req, res, ctx) => {
+  const b = await readJson(req);
+  const ip = str(b.ip, 'ip', { max: 45 });
+  if (!validIp(ip)) throw bad('invalid_ip');
+  const id = portal.recordConsent({ familyId: ctx.user.family_id, ip, kind: 'exempt', name: b.name ? String(b.name).slice(0, 60) : 'exempt', role: 'device' });
+  S.audit(ctx.user.family_id, ctx.user.id, 'portal_exempt', ip, ctx.ip);
+  return { ok: true, id };
+});
+route('DELETE', '/api/consents/:id', { auth: 'parent' }, (req, res, ctx) => {
+  if (!portal.revoke(Number(ctx.params.id), ctx.user.family_id)) throw new HttpError(404, 'not_found');
+  S.audit(ctx.user.family_id, ctx.user.id, 'consent_revoked', ctx.params.id, ctx.ip);
+  return { ok: true };
+});
+
+// ─── Downloads (public: setup files contain only the server address) ──
+route('GET', '/api/download/info', {}, (req) => ({
+  app_url: appUrl(req), server_ip: portal.SERVER_IP, dns_port: config.dns.port, portal_url: portalUrl(), version: VERSION,
+}));
+route('GET', '/download/windows-setup.cmd', {}, (req, res) => {
+  const url = appUrl(req); const ip = portal.SERVER_IP; const dns53 = config.dns.port === 53;
+  const lines = [
+    '@echo off', 'title AMAN AI - Windows setup', 'echo ==================================================', 'echo   AMAN AI - Family online-safety setup for Windows', 'echo ==================================================', 'echo.',
+    'echo This setup is visible and reversible. It will:',
+    dns53 ? `echo   1. Point this PC's DNS to the AMAN home server ${ip} (needs Administrator)` : 'echo   1. (DNS step skipped: the AMAN DNS filter is not on port 53 yet)',
+    'echo   2. Put an "AMAN" shortcut on the desktop', 'echo   3. Open the AMAN app', 'echo.', 'pause',
+  ];
+  if (dns53) {
+    lines.push('net session >nul 2>&1', 'if errorlevel 1 (', '  echo.', '  echo Please right-click this file and choose "Run as administrator".', '  pause', '  exit /b 1', ')',
+      `powershell -NoProfile -ExecutionPolicy Bypass -Command "Get-NetAdapter | Where-Object {$_.Status -eq 'Up'} | ForEach-Object { Set-DnsClientServerAddress -InterfaceIndex $_.ifIndex -ServerAddresses '${ip}' }"`,
+      'ipconfig /flushdns >nul', `echo DNS set to ${ip}.`);
+  }
+  lines.push(
+    `powershell -NoProfile -ExecutionPolicy Bypass -Command "$d=[Environment]::GetFolderPath('Desktop'); Set-Content -Path (Join-Path $d 'AMAN.url') -Value ('[InternetShortcut]','URL=${url}/','IconIndex=0') -Encoding ASCII"`,
+    'echo Shortcut created on the desktop.', `start "" "${url}/"`, 'echo.',
+    'echo To undo: delete AMAN.url from the desktop' + (dns53 ? ' and run (as admin) in PowerShell:' : '.'),
+    ...(dns53 ? ['echo   Get-NetAdapter ^| Set-DnsClientServerAddress -ResetServerAddresses'] : []),
+    'pause');
+  send(res, 200, lines.join('\r\n') + '\r\n', { 'Content-Type': 'application/octet-stream', 'Content-Disposition': 'attachment; filename="AMAN-Setup.cmd"' });
+});
+const xml = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+const uuidFrom = (seed) => { const h = C.sha256(seed); return `${h.slice(0, 8)}-${h.slice(8, 12)}-4${h.slice(13, 16)}-a${h.slice(17, 20)}-${h.slice(20, 32)}`.toUpperCase(); };
+route('GET', '/download/aman.mobileconfig', {}, (req, res) => {
+  const url = appUrl(req) + '/';
+  let icon = '';
+  try { icon = fs.readFileSync(path.join(config.publicDir, 'icon-192.png')).toString('base64'); } catch { /* optional */ }
+  const plist = `<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+<key>PayloadContent</key><array><dict>
+<key>PayloadType</key><string>com.apple.webClip.managed</string>
+<key>PayloadVersion</key><integer>1</integer>
+<key>PayloadIdentifier</key><string>ae.aman.webclip</string>
+<key>PayloadUUID</key><string>${uuidFrom('clip' + url)}</string>
+<key>PayloadDisplayName</key><string>AMAN</string>
+<key>Label</key><string>أمان</string>
+<key>URL</key><string>${xml(url)}</string>
+<key>IsRemovable</key><true/>
+<key>FullScreen</key><true/>${icon ? `\n<key>Icon</key><data>${icon}</data>` : ''}
+</dict></array>
+<key>PayloadDisplayName</key><string>AMAN AI – أمان</string>
+<key>PayloadDescription</key><string>يضيف أيقونة تطبيق أمان إلى الشاشة الرئيسية. لا يغيّر أي إعدادات أخرى ويمكن حذفه في أي وقت. Adds the AMAN app icon only; removable any time.</string>
+<key>PayloadIdentifier</key><string>ae.aman.profile</string>
+<key>PayloadOrganization</key><string>AMAN AI</string>
+<key>PayloadRemovalDisallowed</key><false/>
+<key>PayloadType</key><string>Configuration</string>
+<key>PayloadUUID</key><string>${uuidFrom('profile' + url)}</string>
+<key>PayloadVersion</key><integer>1</integer>
+</dict></plist>
+`;
+  send(res, 200, plist, { 'Content-Type': 'application/x-apple-aspen-config', 'Content-Disposition': 'attachment; filename="AMAN.mobileconfig"' });
+});
+
+// ─── Server-Sent Events ───────────────────────────────────────────
+route('GET', '/api/events', { auth: 'any' }, (req, res, ctx) => {
+  res.writeHead(200, { ...SECURITY_HEADERS, 'Content-Type': 'text/event-stream; charset=utf-8', 'Cache-Control': 'no-store', Connection: 'keep-alive', 'X-Accel-Buffering': 'no' });
+  res.write(`event: hello\ndata: ${JSON.stringify({ role: ctx.user.role })}\n\n`);
+  const unsub = notify.subscribe(ctx.user.family_id, { res, role: ctx.user.role, userId: ctx.user.id });
+  req.on('close', unsub);
+  return undefined; // keep open
+});
+
+// ─── static files ─────────────────────────────────────────────────
+const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.json': 'application/json', '.webmanifest': 'application/manifest+json', '.ico': 'image/x-icon' };
+function serveStatic(req, res, pathname) {
+  let p = decodeURIComponent(pathname);
+  if (p === '/' || !path.extname(p)) p = '/index.html';
+  const file = path.resolve(config.publicDir, '.' + p);
+  if (!file.startsWith(config.publicDir + path.sep)) return send(res, 403, 'forbidden');
+  fs.readFile(file, (err, data) => {
+    if (err) return send(res, 404, 'not found');
+    const ext = path.extname(file);
+    send(res, 200, data, { 'Content-Type': MIME[ext] || 'application/octet-stream', 'Cache-Control': ext === '.html' || p === '/sw.js' ? 'no-cache' : 'public, max-age=3600' });
+  });
+}
+
+// ─── request handler ──────────────────────────────────────────────
+async function handle(req, res) {
+  const ctx = { ip: clientIp(req), url: new URL(req.url, 'http://local') };
+  try {
+    if (!ctx.url.pathname.startsWith('/api/') && !ctx.url.pathname.startsWith('/download/')) {
+      if (req.method !== 'GET' && req.method !== 'HEAD') return send(res, 405, 'method not allowed');
+      if (ctx.url.pathname === '/consent') return serveStatic(req, res, '/portal.html');
+      return serveStatic(req, res, ctx.url.pathname);
+    }
+    rateLimit('ip:' + ctx.ip, config.ipRatePerMin, 60000);
+    const r = routes.find((x) => x.method === req.method && x.re.test(ctx.url.pathname));
+    if (!r) throw new HttpError(404, 'not_found');
+    const m = ctx.url.pathname.match(r.re);
+    ctx.params = Object.fromEntries(r.keys.map((k, i) => [k, decodeURIComponent(m[i + 1])]));
+
+    if (r.auth === 'device') {
+      ctx.device = deviceFromBearer(req);
+      if (!ctx.device) throw new HttpError(401, 'invalid_device_token');
+    } else if (r.auth) {
+      ctx.user = sessionUser(req);
+      if (!ctx.user) throw new HttpError(401, 'unauthenticated');
+      if (r.auth !== 'any' && ctx.user.role !== r.auth) throw new HttpError(403, 'forbidden');
+    }
+    // CSRF defence for cookie-authenticated, state-changing requests: require a custom header
+    // (cannot be sent cross-site without a CORS pre-flight, which we never grant) and same-origin.
+    if (req.method !== 'GET' && r.auth !== 'device') {
+      if (req.headers['x-aman'] !== '1') throw new HttpError(403, 'csrf');
+      const origin = req.headers.origin;
+      if (origin) {
+        let host = null;
+        try { host = new URL(origin).host; } catch { /* "null" or malformed */ }
+        if (host !== req.headers.host) throw new HttpError(403, 'bad_origin');
+      }
+    }
+    const out = await r.handler(req, res, ctx);
+    if (out !== undefined && !res.headersSent) send(res, 200, out);
+  } catch (e) {
+    const status = e.status || 500;
+    if (status === 500) console.error('[aman] error', e);
+    if (!res.headersSent) send(res, status, { error: e.code || 'server_error', message: status === 500 ? 'Internal error' : e.message });
+  }
+}
+
+// ─── boot ─────────────────────────────────────────────────────────
+async function start(opts = {}) {
+  const { port = config.port, host = config.host, dns = config.dns.enabled } = opts;
+  C.loadMasterKey();
+  db.getDb();
+  const n = blocklist.loadFile(config.dns.blocklistFile);
+  const server = http.createServer(handle);
+  server.headersTimeout = 20000;
+  server.requestTimeout = 120000;
+  await new Promise((resolve, reject) => { server.once('error', reject); server.listen(port, host, resolve); });
+  const addr = server.address();
+  console.log(`[aman] AMAN AI ${VERSION} listening on http://${host}:${addr.port}  (blocklist: ${n} domains)`);
+
+  // Consent-portal listener (port 80 in production): every unknown URL shows the consent page,
+  // which makes phones/PCs pop up their "Sign in to network" screen automatically.
+  let portalServer = null;
+  if (opts.portal !== false) {
+    const PORTAL_ASSETS = new Set(['/portal.js', '/portal.css', '/icons.js', '/icon.svg', '/icon-192.png', '/icon-512.png']);
+    portalServer = http.createServer((req, res) => {
+      const p = new URL(req.url, 'http://x').pathname;
+      if (p.startsWith('/api/portal/') || p.startsWith('/download/') || PORTAL_ASSETS.has(p)) return handle(req, res);
+      if (req.method !== 'GET' && req.method !== 'HEAD') return send(res, 405, 'method not allowed');
+      return serveStatic(req, res, '/portal.html');
+    });
+    try {
+      await new Promise((resolve, reject) => { portalServer.once('error', reject); portalServer.listen(opts.portalPort ?? config.portal.port, config.portal.host, resolve); });
+      console.log(`[aman] consent portal on http://${portal.SERVER_IP}:${portalServer.address().port}`);
+    } catch (e) { console.error('[aman] consent portal could not start:', e.message); portalServer = null; }
+  }
+
+  let dnsHandle = null;
+  if (dns) {
+    try {
+      dnsHandle = await startDnsServer({
+        host: config.dns.host, port: config.dns.port, upstream: config.dns.upstream, upstreamPort: config.dns.upstreamPort,
+        decide: (domain, ip) => {
+          if (!portal.isAllowed(ip)) { portal.notePending(ip); return { portal: portal.SERVER_IP }; }
+          const dev = S.deviceByIp(ip);
+          const fid = dev?.family_id || db.get('SELECT id FROM families ORDER BY id LIMIT 1')?.id;
+          return decide(blocklist, familyRules(fid), domain);
+        },
+        onEvent: (e) => {
+          if (e.type === 'error') { dnsState.error = e.error; return; }
+          dnsState.queries++;
+          if (e.type === 'portal') { dnsState.portal++; return; }
+          if (e.type === 'blocked') {
+            dnsState.blocked++;
+            S.recordDnsBlock({ domain: e.domain, category: e.category, clientIp: e.clientIp, alertCategories: ALERT_CATEGORIES }).catch((err) => console.error('[aman] dns record', err));
+          }
+        },
+      });
+      Object.assign(dnsState, { running: true, error: null, port: config.dns.port, started_at: Date.now() });
+      console.log(`[aman] DNS filter on udp://${config.dns.host}:${config.dns.port} -> upstream ${config.dns.upstream}`);
+    } catch (e) {
+      dnsState.error = String(e.message || e);
+      console.error('[aman] DNS filter could not start:', dnsState.error);
+    }
+  }
+  // Flush DNS query counters into daily stats every minute (allowed queries are only counted)
+  let lastFlushed = 0;
+  const flush = setInterval(() => {
+    const delta = dnsState.queries - lastFlushed; lastFlushed = dnsState.queries;
+    const fid = db.get('SELECT id FROM families ORDER BY id LIMIT 1')?.id;
+    if (delta > 0 && fid) S.bumpStats(fid, 0, 'dns_queries', delta);
+  }, 60000);
+  const hb = setInterval(notify.heartbeat, 25000);
+  const jobs = setInterval(() => S.scheduledJobs().catch((e) => console.error('[aman] jobs', e)), 3600000);
+  setTimeout(() => S.scheduledJobs().catch((e) => console.error('[aman] jobs', e)), 5000).unref();
+  [flush, hb, jobs].forEach((t) => t.unref());
+
+  return { server, port: addr.port, portalPort: portalServer?.address().port, dns: dnsHandle, blocklist, close: () => { server.close(); server.closeAllConnections?.(); portalServer?.close(); portalServer?.closeAllConnections?.(); dnsHandle?.close(); } };
+}
+
+if (require.main === module) {
+  start().catch((e) => { console.error(e); process.exit(1); });
+}
+module.exports = { start, parseConversation };

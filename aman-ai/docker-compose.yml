@@ -1,0 +1,20 @@
+# Separate compose project ("aman") - independent of the Glucose AI stack in the repository root.
+# docker compose -p aman up -d --build
+name: aman
+services:
+  aman:
+    build: .
+    restart: unless-stopped
+    env_file: [.env]
+    environment:
+      AMAN_DATA_DIR: /data
+      # Ollama runs on the host (GPU); reach it from the container:
+      OLLAMA_URL: http://host.docker.internal:11434
+    extra_hosts: ["host.docker.internal:host-gateway"]
+    ports:
+      - "${AMAN_PORT:-4710}:4710"
+      - "${AMAN_DNS_PUBLISH:-5354}:5354/udp"
+    volumes:
+      - aman_data:/data
+volumes:
+  aman_data:

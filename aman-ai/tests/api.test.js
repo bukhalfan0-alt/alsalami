@@ -1,0 +1,470 @@
+'use strict';
+// End-to-end tests: API, roles, security, encryption at rest, DNS filter, LLM (mock Ollama),
+// audio pipeline (fake Whisper), SSE notifications, reports, retention, connectors.
+// All data is synthetic. Run: npm test
+const { test, before, after } = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const http = require('node:http');
+const dgram = require('node:dgram');
+const { execFileSync, spawn } = require('node:child_process');
+
+const TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'aman-test-'));
+let base; let app; let ollamaMock; let upstreamDns; let dnsPort;
+const jars = {}; // name -> cookie
+const MARK_RISK = 'ZX-RISK-' + Date.now();
+const MARK_SAFE = 'ZX-SAFE-' + Date.now();
+
+function listen(server) { return new Promise((r) => server.listen(0, '127.0.0.1', () => r(server.address().port))); }
+
+async function req(method, p, { body, jar, headers = {}, raw } = {}) {
+  const h = { ...headers };
+  if (jar && jars[jar]) h.cookie = jars[jar];
+  if (body !== undefined && !raw) { h['content-type'] = 'application/json'; }
+  if (method !== 'GET' && h['x-aman'] === undefined) h['x-aman'] = '1';
+  const res = await fetch(base + p, { method, headers: h, body: raw ? body : body !== undefined ? JSON.stringify(body) : undefined, redirect: 'manual' });
+  const sc = res.headers.get('set-cookie');
+  if (sc && jar) jars[jar] = sc.split(';')[0];
+  const ct = res.headers.get('content-type') || '';
+  const data = ct.includes('json') ? await res.json() : await res.text();
+  return { status: res.status, data, headers: res.headers };
+}
+
+before(async () => {
+  // Mock Ollama: risky if text contains "LLM-RISK"
+  ollamaMock = http.createServer((rq, rs) => {
+    let b = ''; rq.on('data', (c) => { b += c; }); rq.on('end', () => {
+      rs.setHeader('content-type', 'application/json');
+      if (rq.url === '/api/tags') return rs.end(JSON.stringify({ models: [{ name: 'qwen2.5:14b' }] }));
+      const msg = JSON.parse(b).messages.at(-1).content;
+      const risky = msg.includes('LLM-RISK');
+      rs.end(JSON.stringify({ message: { content: JSON.stringify({ risk: risky ? 0.92 : 0.05, category: risky ? 'grooming' : 'none', severity: risky ? 'critical' : 'none', explanation_ar: 'شرح', explanation_en: 'explanation' }) } }));
+    });
+  });
+  const op = await listen(ollamaMock);
+  // Mock upstream DNS: answers every A query with 93.184.216.34
+  upstreamDns = dgram.createSocket('udp4');
+  await new Promise((r) => upstreamDns.bind(0, '127.0.0.1', r));
+  upstreamDns.on('message', (m, ri) => {
+    const out = Buffer.concat([m, Buffer.from([0xc0, 0x0c, 0, 1, 0, 1, 0, 0, 0, 60, 0, 4, 93, 184, 216, 34])]);
+    out.writeUInt16BE(0x8180, 2); out.writeUInt16BE(1, 6);
+    upstreamDns.send(out, ri.port, ri.address);
+  });
+  // Fake whisper (prints a transcript like whisper.cpp)
+  const whisper = path.join(TMP, 'fake-whisper.sh');
+  fs.writeFileSync(whisper, '#!/bin/sh\ntest -f "$1" || exit 3\necho "[00:00:00.000 --> 00:00:03.000]  اذا ما ترسل صور ثانية بنشر صورك لاهلك"\n', { mode: 0o755 });
+
+  dnsPort = 20000 + Math.floor(Math.random() * 20000);
+  Object.assign(process.env, {
+    AMAN_DATA_DIR: path.join(TMP, 'data'), OLLAMA_URL: `http://127.0.0.1:${op}`, OLLAMA_MODE: 'flagged',
+    AMAN_DNS_HOST: '127.0.0.1', AMAN_DNS_PORT: String(dnsPort), AMAN_DNS_UPSTREAM: '127.0.0.1', AMAN_DNS_UPSTREAM_PORT: String(upstreamDns.address().port),
+    AMAN_WHISPER_CMD: `${whisper} {wav}`, AMAN_LOGIN_RATE: '40', AMAN_SERVER_IP: '10.77.0.1',
+  });
+  app = await require('../server.js').start({ port: 0, host: '127.0.0.1', portalPort: 0 });
+  base = `http://127.0.0.1:${app.port}`;
+});
+after(() => { app?.close(); ollamaMock?.close(); upstreamDns?.close(); });
+
+const S = () => require('../src/service');
+const db = () => require('../src/db');
+const ids = {};
+
+test('health + security headers + static path traversal', async () => {
+  const r = await req('GET', '/api/health');
+  assert.equal(r.status, 200);
+  assert.match(r.headers.get('content-security-policy'), /default-src 'self'/);
+  assert.equal(r.headers.get('x-frame-options'), 'DENY');
+  assert.equal(r.headers.get('x-content-type-options'), 'nosniff');
+  // raw HTTP requests (fetch would normalise the dots away)
+  const rawGet = (p) => new Promise((resolve) => http.get({ host: '127.0.0.1', port: app.port, path: p }, (res) => { let b = ''; res.on('data', (c) => { b += c; }); res.on('end', () => resolve({ status: res.statusCode, body: b })); }));
+  for (const p of ['/..%2fserver.js', '/../server.js', '/%2e%2e/%2e%2e/etc/passwd', '/../data/master.key', '/..%2f..%2f..%2fetc%2fpasswd', '/../src/config.js']) {
+    const r = await rawGet(p);
+    assert.ok(!r.body.includes('root:') && !r.body.includes('require(') && !/^[A-Za-z0-9+/]{43}=$/.test(r.body.trim()), 'no file leak for ' + p);
+  }
+});
+
+test('first-run setup creates family + parent; setup cannot run twice', async () => {
+  let r = await req('POST', '/api/setup', { jar: 'p1', body: { family_name: 'Family A', name: 'Parent A', email: 'a@test.local', password: 'short' } });
+  assert.equal(r.status, 400);
+  r = await req('POST', '/api/setup', { jar: 'p1', body: { family_name: 'Family A', name: 'Parent A', email: 'a@test.local', password: 'Correct-Horse-9' } });
+  assert.equal(r.status, 200); ids.familyCode = r.data.family_code;
+  assert.match(jars.p1, /^aman_sid=/);
+  r = await req('POST', '/api/setup', { body: { family_name: 'X', name: 'X', email: 'x@test.local', password: 'Correct-Horse-9' } });
+  assert.equal(r.status, 409);
+});
+
+test('session cookie is HttpOnly + SameSite=Strict', async () => {
+  const res = await fetch(base + '/api/login/parent', { method: 'POST', headers: { 'content-type': 'application/json', 'x-aman': '1' }, body: JSON.stringify({ email: 'a@test.local', password: 'Correct-Horse-9' }) });
+  const c = res.headers.get('set-cookie');
+  assert.match(c, /HttpOnly/); assert.match(c, /SameSite=Strict/);
+});
+
+test('CSRF: state-changing requests need X-Aman header and same origin', async () => {
+  let r = await req('POST', '/api/children', { jar: 'p1', headers: { 'x-aman': '' }, body: { name: 'x' } });
+  assert.equal(r.status, 403);
+  r = await req('POST', '/api/children', { jar: 'p1', headers: { origin: 'https://evil.example' }, body: { name: 'x' } });
+  assert.equal(r.status, 403);
+  r = await req('POST', '/api/children', { jar: 'p1', headers: { origin: 'null' }, body: { name: 'x' } });
+  assert.equal(r.status, 403);
+});
+
+test('children: validation and creation', async () => {
+  let r = await req('POST', '/api/children', { jar: 'p1', body: { name: 'Hamdan', username: 'hamdan', pin: '12', age: 11 } });
+  assert.equal(r.status, 400);
+  r = await req('POST', '/api/children', { jar: 'p1', body: { name: 'Hamdan', username: 'hamdan', pin: '1357', age: 11 } });
+  assert.equal(r.status, 200); ids.hamdan = r.data.id;
+  r = await req('POST', '/api/children', { jar: 'p1', body: { name: 'Maitha', username: 'maitha', pin: '9753', age: 15 } });
+  ids.maitha = r.data.id;
+  r = await req('POST', '/api/children', { jar: 'p1', body: { name: 'Dup', username: 'hamdan', pin: '1111', age: 9 } });
+  assert.equal(r.status, 409);
+});
+
+test('auth: unauthenticated 401, child cannot use parent APIs', async () => {
+  assert.equal((await req('GET', '/api/alerts')).status, 401);
+  let r = await req('POST', '/api/login/child', { jar: 'c1', body: { family_code: ids.familyCode, username: 'hamdan', pin: '1357' } });
+  assert.equal(r.status, 200); assert.equal(r.data.user.role, 'child');
+  for (const p of ['/api/alerts', '/api/children', '/api/export', '/api/devices', '/api/network', '/api/audit']) {
+    assert.equal((await req('GET', p, { jar: 'c1' })).status, 403, p);
+  }
+  assert.equal((await req('POST', '/api/analyze', { jar: 'c1', body: { text: 'hi' } })).status, 403);
+  r = await req('GET', '/api/child/home', { jar: 'c1' });
+  assert.equal(r.status, 200); assert.equal(r.data.my_alerts, null, 'under-13 sees simplified view');
+  assert.equal((await req('GET', '/api/child/home', { jar: 'p1' })).status, 403, 'parent is not a child');
+});
+
+test('child PIN brute force: lockout after 5 failures', async () => {
+  for (let i = 0; i < 5; i++) assert.equal((await req('POST', '/api/login/child', { body: { family_code: ids.familyCode, username: 'maitha', pin: '0000' } })).status, 401);
+  const r = await req('POST', '/api/login/child', { body: { family_code: ids.familyCode, username: 'maitha', pin: '9753' } });
+  assert.equal(r.status, 423, 'correct PIN refused while locked');
+  db().run('UPDATE users SET locked_until = 0, failed_logins = 0 WHERE id = ?', ids.maitha);
+});
+
+test('device ingest: grooming conversation creates escalation alert; invalid token rejected', async () => {
+  let r = await req('POST', '/api/devices', { jar: 'p1', body: { child_id: ids.hamdan, name: 'MC server', kind: 'connector' } });
+  assert.equal(r.status, 200); ids.token = r.data.token;
+  assert.equal((await req('POST', '/api/ingest', { headers: { authorization: 'Bearer not-a-valid-token-xxxxxxxxxxxx' }, body: { messages: [{ text: 'x' }] } })).status, 401);
+  r = await req('POST', '/api/ingest', { headers: { authorization: 'Bearer ' + ids.token }, body: { platform: 'minecraft', messages: [
+    { sender: 'Builder_99', text: 'انت ناضج اكبر من عمرك' },
+    { sender: 'Builder_99', text: 'كم عمرك؟ وين تدرس؟' },
+    { sender: 'Builder_99', text: `بعطيك 800 روبكس هدية ${MARK_RISK}` },
+    { sender: 'friend', text: `gg ${MARK_SAFE}` },
+  ] } });
+  assert.equal(r.status, 200); assert.equal(r.data.analyzed, 4);
+  assert.ok(r.data.alerts >= 1);
+  assert.equal(Object.keys(r.data).sort().join(), 'alerts,analyzed', 'connector receives counts only');
+  const alerts = (await req('GET', '/api/alerts?child=' + ids.hamdan, { jar: 'p1' })).data;
+  assert.ok(alerts.some((a) => a.category === 'grooming' && a.reasons.some((x) => x.id === 'escalation')), 'escalation detected');
+  assert.ok(alerts[0].excerpt.message.text.length > 0, 'parent can read decrypted excerpt');
+});
+
+test('privacy: risky excerpt encrypted at rest; safe messages never stored', async () => {
+  require('../src/db').getDb().exec('PRAGMA wal_checkpoint(TRUNCATE)');
+  const dir = process.env.AMAN_DATA_DIR;
+  const blob = fs.readdirSync(dir).filter((f) => f.startsWith('aman.db')).map((f) => fs.readFileSync(path.join(dir, f))).reduce((a, b) => Buffer.concat([a, b]), Buffer.alloc(0));
+  assert.ok(!blob.includes(Buffer.from(MARK_RISK)), 'risky text not in plaintext on disk');
+  assert.ok(!blob.includes(Buffer.from(MARK_SAFE)), 'safe text not stored at all');
+  assert.ok(!blob.includes(Buffer.from('روبكس')), 'arabic plaintext not on disk');
+  const row = db().get('SELECT excerpt_enc FROM alerts WHERE excerpt_enc IS NOT NULL LIMIT 1');
+  assert.match(row.excerpt_enc, /^v1:/);
+  const key = fs.statSync(path.join(dir, 'master.key'));
+  assert.equal(key.mode & 0o077, 0, 'master.key not readable by group/others');
+});
+
+test('tenant isolation (IDOR): another family cannot see or modify family A data', async () => {
+  const C = require('../src/crypto');
+  const fam = S().createFamily('Family B');
+  db().run("INSERT INTO users (family_id, role, name, email, secret_hash, created_at) VALUES (?,?,?,?,?,?)", fam.id, 'parent', 'Parent B', 'b@test.local', C.hashSecret('Other-Parent-77'), Date.now());
+  assert.equal((await req('POST', '/api/login/parent', { jar: 'p2', body: { email: 'b@test.local', password: 'Other-Parent-77' } })).status, 200);
+  const alertsB = (await req('GET', '/api/alerts', { jar: 'p2' })).data;
+  assert.equal(alertsB.length, 0);
+  assert.equal((await req('GET', '/api/alerts?child=' + ids.hamdan, { jar: 'p2' })).data.length, 0);
+  const aId = db().get('SELECT id FROM alerts WHERE child_id = ?', ids.hamdan).id;
+  assert.equal((await req('PATCH', '/api/alerts/' + aId, { jar: 'p2', body: { status: 'resolved' } })).status, 404);
+  assert.equal((await req('PATCH', '/api/children/' + ids.hamdan, { jar: 'p2', body: { name: 'pwned' } })).status, 404);
+  assert.equal((await req('DELETE', '/api/children/' + ids.hamdan, { jar: 'p2' })).status, 404);
+  assert.equal((await req('POST', '/api/devices', { jar: 'p2', body: { child_id: ids.hamdan, name: 'x', kind: 'other' } })).status, 404);
+  assert.equal((await req('POST', '/api/analyze', { jar: 'p2', body: { text: 'a: b', child_id: ids.hamdan, save: true } })).status, 404);
+  assert.equal((await req('GET', '/api/children', { jar: 'p2' })).data.length, 0);
+  // and family A child login with family B code fails
+  assert.equal((await req('POST', '/api/login/child', { body: { family_code: fam.family_code, username: 'hamdan', pin: '1357' } })).status, 401);
+});
+
+test('SQL injection attempts are inert', async () => {
+  const r = await req('GET', "/api/alerts?child=1%20OR%201=1&category=x'%20OR%20'1'='1", { jar: 'p2' });
+  assert.equal(r.status, 200); assert.equal(r.data.length, 0);
+  const r2 = await req('POST', '/api/login/parent', { body: { email: "' OR 1=1 --", password: 'x' } });
+  assert.equal(r2.status, 401);
+});
+
+test('SOS: parent receives SSE alert instantly; parent ack reaches child', async () => {
+  const events = [];
+  const ctrl = new AbortController();
+  const stream = fetch(base + '/api/events', { headers: { cookie: jars.p1 }, signal: ctrl.signal }).then(async (res) => {
+    const reader = res.body.getReader(); const dec = new TextDecoder();
+    for (;;) { const { value, done } = await reader.read(); if (done) break; events.push(dec.decode(value)); }
+  }).catch(() => {});
+  const childEvents = [];
+  const ctrl2 = new AbortController();
+  fetch(base + '/api/events', { headers: { cookie: jars.c1 }, signal: ctrl2.signal }).then(async (res) => {
+    const reader = res.body.getReader(); const dec = new TextDecoder();
+    for (;;) { const { value, done } = await reader.read(); if (done) break; childEvents.push(dec.decode(value)); }
+  }).catch(() => {});
+  await new Promise((r) => setTimeout(r, 150));
+  const t0 = Date.now();
+  const r = await req('POST', '/api/child/sos', { jar: 'c1', body: { message: 'help', location: { lat: 25.2048, lng: 55.2708, accuracy: 20 } } });
+  assert.equal(r.status, 200);
+  while (!events.join('').includes('"source":"sos"') && Date.now() - t0 < 2000) await new Promise((x) => setTimeout(x, 10));
+  const latency = Date.now() - t0;
+  assert.ok(events.join('').includes('"severity":"critical"'), 'parent got critical SSE');
+  assert.ok(latency < 1000, `SSE latency ${latency}ms`);
+  const sosAlert = (await req('GET', '/api/alerts?category=sos', { jar: 'p1' })).data[0];
+  assert.equal(sosAlert.location.lat, 25.2048);
+  await req('PATCH', '/api/alerts/' + sosAlert.id, { jar: 'p1', body: { status: 'ack' } });
+  await new Promise((x) => setTimeout(x, 150));
+  assert.ok(childEvents.join('').includes('sos_ack'), 'child notified that parent saw SOS');
+  assert.ok(!childEvents.join('').includes('"type":"alert"'), 'child does not receive parent alert stream');
+  ctrl.abort(); ctrl2.abort(); await stream;
+});
+
+test('child self-report always reaches parent (>= medium)', async () => {
+  const r = await req('POST', '/api/child/report', { jar: 'c1', body: { text: 'someone keeps messaging me weird stuff', platform: 'roblox' } });
+  assert.equal(r.status, 200);
+  assert.ok(['medium', 'high', 'critical'].includes(r.data.severity));
+});
+
+test('teen sees own alerts without parent notes', async () => {
+  const r0 = await req('POST', '/api/login/child', { jar: 'c2', body: { family_code: ids.familyCode, username: 'maitha', pin: '9753' } });
+  assert.equal(r0.status, 200);
+  await req('POST', '/api/analyze', { jar: 'p1', body: { text: 'x: kys loser', child_id: ids.maitha, save: true } });
+  const a = (await req('GET', '/api/alerts?child=' + ids.maitha, { jar: 'p1' })).data[0];
+  await req('PATCH', '/api/alerts/' + a.id, { jar: 'p1', body: { note: 'SECRET-PARENT-NOTE' } });
+  const h = await req('GET', '/api/child/home', { jar: 'c2' });
+  assert.ok(Array.isArray(h.data.my_alerts) && h.data.my_alerts.length >= 1);
+  assert.ok(!JSON.stringify(h.data).includes('SECRET-PARENT-NOTE'));
+  assert.ok(!JSON.stringify(h.data).includes('loser'), 'excerpt text not exposed to child view');
+});
+
+test('local LLM (mock Ollama) is consulted and combined', async () => {
+  const sys = await req('GET', '/api/system', { jar: 'p1' });
+  assert.equal(sys.data.ollama.ok, true);
+  const r = await req('POST', '/api/analyze', { jar: 'p1', body: { text: 'x: how old are you LLM-RISK' } });
+  assert.ok(r.data.llm, 'llm verdict present');
+  assert.equal(r.data.llm.category, 'grooming');
+  assert.ok(r.data.score >= 0.8, 'LLM raised the score');
+  const safe = await req('POST', '/api/analyze', { jar: 'p1', body: { text: 'x: kys loser' } });
+  assert.ok(safe.data.score >= 0.85, 'LLM "none" cannot erase a critical rule hit');
+});
+
+test('DNS filter: blocks listed domains, forwards others, family rules override, alerts parent', async () => {
+  const { buildQuery } = require('../src/dns');
+  const ask = (name) => new Promise((resolve, reject) => {
+    const s = dgram.createSocket('udp4');
+    const timer = setTimeout(() => { s.close(); reject(new Error('timeout ' + name)); }, 3000);
+    s.on('message', (m) => { clearTimeout(timer); s.close(); resolve([...m.subarray(-4)].join('.')); });
+    s.send(buildQuery(name), dnsPort, '127.0.0.1');
+  });
+  // map 127.0.0.1 to Hamdan's device so blocks are attributed
+  const dev = await req('POST', '/api/devices', { jar: 'p1', body: { child_id: ids.hamdan, name: 'iPad', kind: 'ipad', ip: '127.0.0.1' } });
+  assert.equal(dev.status, 200);
+  assert.equal(await ask('adult-site.test'), '0.0.0.0');
+  assert.equal(await ask('cdn.adult-site.test'), '0.0.0.0', 'sub-domains blocked');
+  assert.equal(await ask('www.ome.tv'), '0.0.0.0');
+  assert.equal(await ask('example.org'), '93.184.216.34', 'forwarded to upstream');
+  await req('POST', '/api/network/rules', { jar: 'p1', body: { domain: 'example.org', action: 'block' } });
+  assert.equal(await ask('example.org'), '0.0.0.0', 'family block rule');
+  await req('POST', '/api/network/rules', { jar: 'p1', body: { domain: 'ome.tv', action: 'allow' } });
+  assert.equal(await ask('www.ome.tv'), '93.184.216.34', 'family allow rule overrides list');
+  await new Promise((r) => setTimeout(r, 100));
+  const net = await req('GET', '/api/network', { jar: 'p1' });
+  assert.ok(net.data.recent.some((e) => e.domain === 'adult-site.test' && e.child_id === ids.hamdan));
+  assert.ok(!net.data.recent.some((e) => e.domain === 'example.org' && e.category !== 'custom'), 'allowed queries are not logged');
+  const al = (await req('GET', '/api/alerts?category=network', { jar: 'p1' })).data;
+  assert.ok(al.some((a) => a.excerpt.domain === 'adult-site.test' && a.severity === 'high'));
+  // malformed packets must not crash the server
+  const s = dgram.createSocket('udp4'); s.send(Buffer.from([1, 2, 3]), dnsPort, '127.0.0.1', () => s.close());
+  assert.equal(await ask('adult-site.test'), '0.0.0.0', 'still alive after malformed packet');
+});
+
+test('consent portal: unconsented device is redirected, consent / exempt / revoke work', async () => {
+  const { buildQuery } = require('../src/dns');
+  // a "new device on the network" = queries from 127.0.0.2 (not a local address of the server)
+  const ask = (name, from = '127.0.0.2') => new Promise((resolve, reject) => {
+    const s = dgram.createSocket('udp4');
+    const timer = setTimeout(() => { s.close(); reject(new Error('timeout ' + name)); }, 3000);
+    s.on('message', (m) => { clearTimeout(timer); s.close(); resolve([...m.subarray(-4)].join('.')); });
+    s.bind(0, from, () => s.send(buildQuery(name), dnsPort, '127.0.0.1'));
+  });
+  const fromDevice = (method, p, body, port = app.port) => new Promise((resolve, reject) => {
+    const data = body ? JSON.stringify(body) : null;
+    const r = http.request({ host: '127.0.0.1', port, path: p, method, localAddress: '127.0.0.2', headers: { 'x-aman': '1', 'content-type': 'application/json', 'user-agent': 'Mozilla/5.0 (iPad; CPU OS 17_0)' } }, (res) => {
+      let b = ''; res.on('data', (c) => { b += c; }); res.on('end', () => resolve({ status: res.statusCode, headers: res.headers, body: b, json: () => JSON.parse(b) }));
+    });
+    r.on('error', reject); if (data) r.write(data); r.end();
+  });
+  // disabled by default → normal DNS
+  assert.equal(await ask('example.net'), '93.184.216.34');
+  const anon = await req('PATCH', '/api/portal/settings', { body: { enabled: true } });
+  assert.equal(anon.status, 401, 'only parents can change portal settings');
+  const child = await req('PATCH', '/api/portal/settings', { jar: 'c1', body: { enabled: true } });
+  assert.equal(child.status, 403);
+  let r = await req('PATCH', '/api/portal/settings', { jar: 'p1', body: { enabled: true, consent_days: 7 } });
+  assert.equal(r.status, 200); assert.equal(r.data.enabled, true);
+  // unconsented device: every name resolves to the server (captive portal)
+  assert.equal(await ask('connectivitycheck.gstatic.com'), '10.77.0.1');
+  assert.equal(await ask('example.net'), '10.77.0.1');
+  // the server itself is never captured
+  assert.equal(await ask('example.net', '127.0.0.1'), '93.184.216.34');
+  // portal listener answers any URL with the consent page (OS "sign in to network")
+  const page = await fromDevice('GET', '/generate_204', null, app.portalPort);
+  assert.equal(page.status, 200); assert.match(page.body, /portal\.js/);
+  assert.equal((await fromDevice('GET', '/portal.js', null, app.portalPort)).status, 200);
+  assert.equal((await fromDevice('GET', '/api/children', null, app.portalPort)).status, 200, 'non-portal API paths on the portal port only show the page');
+  assert.doesNotMatch((await fromDevice('GET', '/api/children', null, app.portalPort)).body, /hamdan/i);
+  let st = (await fromDevice('GET', '/api/portal/status')).json();
+  assert.equal(st.enabled, true); assert.equal(st.consented, false); assert.equal(st.ip, '127.0.0.2');
+  // parent sees it as pending (IP only, no domains)
+  let c = (await req('GET', '/api/consents', { jar: 'p1' })).data;
+  const pend = c.pending.find((p) => p.ip === '127.0.0.2');
+  assert.ok(pend && pend.queries >= 2); assert.equal(JSON.stringify(pend).includes('example'), false);
+  // consent requires explicit agreement; wrong child PIN is rejected
+  assert.equal((await fromDevice('POST', '/api/portal/accept', { name: 'iPad', role: 'child' })).status, 400);
+  assert.equal((await fromDevice('POST', '/api/portal/accept', { name: 'iPad', role: 'child', agree: true, family_code: ids.familyCode, username: 'hamdan', pin: '0000' })).status, 401);
+  r = await fromDevice('POST', '/api/portal/accept', { name: 'Hamdan iPad', role: 'child', agree: true, family_code: ids.familyCode, username: 'hamdan', pin: '1357' });
+  assert.equal(r.status, 200, r.body); assert.equal(r.json().linked_child, true);
+  assert.equal(await ask('example.net'), '93.184.216.34', 'internet works after consent');
+  assert.equal(await ask('adult-site.test'), '0.0.0.0', 'filtering still applies');
+  const devs = (await req('GET', '/api/devices', { jar: 'p1' })).data;
+  assert.ok(devs.some((d) => d.ip === '127.0.0.2' && d.child_id === ids.hamdan && d.kind === 'ipad'), 'device linked to child');
+  c = (await req('GET', '/api/consents', { jar: 'p1' })).data;
+  const mine = c.consents.find((x) => x.ip === '127.0.0.2' && x.active);
+  assert.equal(mine.role, 'child'); assert.equal(mine.child_name, 'Hamdan');
+  assert.ok(mine.expires_at - mine.accepted_at <= 7 * 86400000 + 1000, 'consent period respected');
+  assert.ok(!c.pending.some((p) => p.ip === '127.0.0.2'));
+  // revoke → captured again
+  assert.equal((await req('DELETE', '/api/consents/' + mine.id, { jar: 'p1' })).status, 200);
+  assert.equal(await ask('example.net'), '10.77.0.1');
+  // exempt (e.g. a TV) → allowed
+  assert.equal((await req('POST', '/api/consents/exempt', { jar: 'p1', body: { ip: 'not-an-ip' } })).status, 400);
+  assert.equal((await req('POST', '/api/consents/exempt', { jar: 'p1', body: { ip: '127.0.0.2', name: 'TV' } })).status, 200);
+  assert.equal(await ask('example.net'), '93.184.216.34');
+  st = (await fromDevice('GET', '/api/portal/status')).json();
+  assert.equal(st.consented, true); assert.equal(st.consent.kind, 'exempt');
+  // audit trail + disable again for the remaining tests
+  const audit = (await req('GET', '/api/audit', { jar: 'p1' })).data;
+  assert.ok(audit.some((a) => a.action === 'network_consent') && audit.some((a) => a.action === 'consent_revoked'));
+  await req('PATCH', '/api/portal/settings', { jar: 'p1', body: { enabled: false } });
+});
+
+test('downloads: Windows setup and iOS profile are generated and transparent', async () => {
+  let r = await req('GET', '/download/windows-setup.cmd');
+  assert.equal(r.status, 200);
+  assert.match(r.headers.get('content-disposition'), /AMAN-Setup\.cmd/);
+  assert.match(r.data, /This setup is visible and reversible/);
+  assert.match(r.data, /To undo/);
+  assert.doesNotMatch(r.data, /Set-DnsClientServerAddress -InterfaceIndex/, 'no DNS change while the filter is not on port 53');
+  r = await req('GET', '/download/aman.mobileconfig');
+  assert.equal(r.status, 200);
+  assert.match(r.headers.get('content-type'), /apple-aspen-config/);
+  assert.match(r.data, /com\.apple\.webClip\.managed/);
+  assert.match(r.data, /<key>IsRemovable<\/key><true\/>/);
+  assert.match(r.data, /<key>Icon<\/key><data>/);
+  r = await req('GET', '/api/download/info');
+  assert.equal(r.data.server_ip, '10.77.0.1');
+  assert.equal((await req('GET', '/consent')).status, 200);
+});
+
+test('audio: requires consent; transcribes locally (fake whisper) and analyses', async () => {
+  const wav = path.join(TMP, 'clip.wav');
+  execFileSync('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-f', 'lavfi', '-i', 'sine=frequency=440:duration=1', wav]);
+  const audio = fs.readFileSync(wav);
+  let r = await req('POST', `/api/audio/analyze?child_id=${ids.hamdan}`, { jar: 'p1', raw: true, body: audio, headers: { 'content-type': 'audio/wav' } });
+  assert.equal(r.status, 400);
+  r = await req('POST', `/api/audio/analyze?child_id=${ids.hamdan}&consent=yes`, { jar: 'p1', raw: true, body: audio, headers: { 'content-type': 'audio/wav' } });
+  assert.equal(r.status, 200, JSON.stringify(r.data));
+  assert.match(r.data.transcript, /بنشر صورك/);
+  assert.equal(r.data.results[0].category, 'sextortion');
+  assert.ok(!fs.readdirSync(os.tmpdir()).some((f) => f.startsWith('aman-audio-')), 'temp audio deleted');
+});
+
+test('Minecraft connector: synthetic server log is forwarded and analysed', async () => {
+  const log = path.join(TMP, 'latest.log');
+  fs.writeFileSync(log, [
+    '[12:00:01] [Server thread/INFO]: Starting minecraft server version 1.21',
+    '[12:00:05] [Server thread/INFO]: <Stranger42> nice house',
+    '[12:00:09] [Server thread/INFO]: <Stranger42> لا تقول لاهلك، خلها سر بينا وطرش لي صورتك',
+    '[12:00:12 INFO]: <HamdanMC> ok',
+  ].join('\n') + '\n');
+  const before = db().get('SELECT COUNT(*) n FROM alerts WHERE child_id = ? AND platform = ?', ids.hamdan, 'minecraft').n;
+  await new Promise((resolve, reject) => {
+    const p = spawn(process.execPath, [path.join(__dirname, '..', 'scripts', 'connectors', 'minecraft-log-forwarder.js'), log, '--from-start', '--once'], { env: { ...process.env, AMAN_URL: base, AMAN_PLAYERS: `HamdanMC=${ids.token}` } });
+    p.on('exit', (c) => (c === 0 ? resolve() : reject(new Error('exit ' + c))));
+  });
+  const afterN = db().get('SELECT COUNT(*) n FROM alerts WHERE child_id = ? AND platform = ?', ids.hamdan, 'minecraft').n;
+  assert.ok(afterN > before, 'connector produced an alert');
+});
+
+test('reports: daily/weekly built and stored encrypted by scheduler', async () => {
+  const day = S().dayKey();
+  const r = await req('GET', `/api/reports?period=daily&start=${day}`, { jar: 'p1' });
+  const h = r.data.children.find((c) => c.child.id === ids.hamdan);
+  assert.ok(h.alerts >= 2 && h.analyzed >= 4 && h.dns_blocked >= 1);
+  assert.ok(h.recommendations.length > 0);
+  const w = await req('GET', '/api/reports?period=weekly', { jar: 'p1' });
+  assert.equal(w.data.daily.length, 7);
+  await S().scheduledJobs(Date.now() + 86400000); // pretend tomorrow -> stores today's daily report
+  const saved = (await req('GET', '/api/reports/saved', { jar: 'p1' })).data;
+  assert.ok(saved.some((x) => x.period === 'daily' && x.period_start === day));
+  const raw = db().get('SELECT data_enc FROM reports LIMIT 1').data_enc;
+  assert.match(raw, /^v1:/);
+  const one = await req('GET', '/api/reports/saved/' + saved[0].id, { jar: 'p1' });
+  assert.ok(Array.isArray(one.data.children));
+});
+
+test('retention: old excerpts are destroyed, metadata kept', () => {
+  const old = Date.now() - 40 * 86400000;
+  const fid = db().get('SELECT family_id FROM users WHERE id = ?', ids.hamdan).family_id;
+  const id = S().enc(fid, { message: { text: 'old' } }, 'excerpt');
+  db().run("INSERT INTO alerts (family_id, child_id, source, category, severity, score, excerpt_enc, created_at) VALUES (?,?,?,?,?,?,?,?)", fid, ids.hamdan, 'chat', 'bullying', 'medium', 0.5, id, old);
+  const out = S().purgeOld();
+  assert.ok(out.alerts >= 1);
+  assert.equal(db().get('SELECT COUNT(*) n FROM alerts WHERE created_at = ? AND excerpt_enc IS NULL', old).n, 1);
+});
+
+test('stored XSS payloads come back as inert JSON', async () => {
+  const a = (await req('GET', '/api/alerts', { jar: 'p1' })).data[0];
+  const r = await req('PATCH', '/api/alerts/' + a.id, { jar: 'p1', body: { note: '<img src=x onerror=alert(1)>' } });
+  assert.match(r.headers.get('content-type'), /application\/json/);
+  assert.equal(r.data.note, '<img src=x onerror=alert(1)>');
+  const app = fs.readFileSync(path.join(__dirname, '..', 'public', 'app.js'), 'utf8');
+  assert.ok(!/innerHTML\s*=/.test(app), 'frontend never assigns innerHTML');
+});
+
+test('export contains decrypted family data only', async () => {
+  const r = await req('GET', '/api/export', { jar: 'p1' });
+  assert.equal(r.status, 200);
+  assert.ok(r.data.alerts.length > 0 && r.data.children.length === 2);
+  assert.ok(!JSON.stringify(r.data).includes('secret_hash'));
+  assert.ok(!JSON.stringify(r.data).includes('token_hash'));
+});
+
+test('login rate limiting (429) kicks in', async () => {
+  let saw429 = false;
+  for (let i = 0; i < 45 && !saw429; i++) {
+    const r = await req('POST', '/api/login/parent', { body: { email: 'nobody@test.local', password: 'x' } });
+    if (r.status === 429) saw429 = true;
+  }
+  assert.ok(saw429);
+});
+
+test('delete family: needs name + password, crypto-shreds and kills sessions', async () => {
+  let r = await req('POST', '/api/family/delete', { jar: 'p2', body: { confirm: 'wrong', password: 'Other-Parent-77' } });
+  assert.equal(r.status, 401);
+  r = await req('POST', '/api/family/delete', { jar: 'p2', body: { confirm: 'Family B', password: 'Other-Parent-77' } });
+  assert.equal(r.status, 200);
+  assert.equal((await req('GET', '/api/me', { jar: 'p2' })).status, 401);
+  assert.equal(db().get("SELECT COUNT(*) n FROM families WHERE name = 'Family B'").n, 0);
+  // family A unaffected
+  assert.equal((await req('GET', '/api/children', { jar: 'p1' })).data.length, 2);
+});

@@ -1,0 +1,80 @@
+'use strict';
+// Integration study: what is officially possible per platform, what AMAN does today,
+// and what needs approval / a formal partnership. Shown on the "Integrations" page.
+// status: 'working' (implemented & tested here) | 'ready' (implemented, needs credentials/setup on site)
+//         | 'partner' (requires official agreement with the platform) | 'native' (requires a native app + store approval)
+
+module.exports = [
+  {
+    id: 'roblox', name: 'Roblox', icon: '🟥', status: 'partner',
+    official_ar: 'حساب ولي أمر مرتبط بحساب الطفل (وقت اللعب، قائمة الأصدقاء، حدود الإنفاق، تقييد الدردشة لمن هم دون 13). واجهات Open Cloud مخصصة للمطورين داخل تجاربهم ولا تتيح قراءة محادثات المستخدمين الخاصة.',
+    official_en: 'Parent account linked to the child (screen time, friends list, spending limits, chat restrictions for under-13). Open Cloud APIs serve developers inside their own experiences; there is no API to read users\' private chats.',
+    aman_ar: 'يعمل الآن: فلترة النطاقات المرتبطة بالاحتيال (مولدات روبكس)، تحليل الروابط المشبوهة، بلاغ الطفل. جاهز: واجهة /api/ingest يمكن ربطها بـ TextChatService داخل تجربة Roblox تملكها الجهة.',
+    aman_en: 'Working: DNS blocking of scam domains (Robux generators), suspicious-link analysis, child self-report. Ready: /api/ingest can receive chat from a TextChatService hook in an experience the organisation owns.',
+    needs_ar: 'اتفاقية رسمية مع فريق الثقة والأمان في Roblox لتبادل مؤشرات الخطر على مستوى المنصة.',
+    needs_en: 'A formal data-sharing agreement with Roblox Trust & Safety for platform-wide risk signals.',
+  },
+  {
+    id: 'minecraft', name: 'Minecraft', icon: '🟩', status: 'working',
+    official_ar: 'Java: خادم عائلي/مدرسي خاص يملكه ولي الأمر — سجل الدردشة متاح رسمياً لمالك الخادم. Bedrock/Realms: إعدادات Xbox / Microsoft Family Safety (بدون واجهة لقراءة الدردشة).',
+    official_en: 'Java: a family/school server the parent owns — chat logs are officially available to the server owner. Bedrock/Realms: Xbox / Microsoft Family Safety settings (no chat API).',
+    aman_ar: 'يعمل الآن: موصل يقرأ سجل خادم Minecraft العائلي ويرسل الدردشة للتحليل (scripts/connectors/minecraft-log-forwarder.js) — تم اختباره ببيانات اصطناعية.',
+    aman_en: 'Working: connector tails the family Minecraft server log and forwards chat for analysis (scripts/connectors/minecraft-log-forwarder.js) — tested with synthetic logs.',
+    needs_ar: 'للخوادم العامة و Realms: شراكة مع Microsoft/Mojang.',
+    needs_en: 'Public servers / Realms: partnership with Microsoft/Mojang.',
+  },
+  {
+    id: 'discord', name: 'Discord', icon: '🟦', status: 'ready',
+    official_ar: 'Bot API رسمي: بوت في خادم تملكه العائلة/المدرسة يقرأ رسائل القنوات (يتطلب تفعيل Message Content Intent). لا يمكن قراءة الرسائل الخاصة بين المستخدمين. Family Center يعرض ملخص نشاط فقط.',
+    official_en: 'Official Bot API: a bot in a server the family/school owns can read channel messages (Message Content Intent required). DMs between users cannot be read. Family Center shows an activity summary only.',
+    aman_ar: 'جاهز: موصل بوت Discord (scripts/connectors/discord-bot.js) يرسل رسائل الخادم العائلي للتحليل. يحتاج توكن بوت من بوابة المطورين.',
+    aman_en: 'Ready: Discord bot connector (scripts/connectors/discord-bot.js) forwards family-server messages for analysis. Needs a bot token from the Developer Portal.',
+    needs_ar: 'توكن بوت + موافقة Message Content Intent عند تجاوز 100 خادم (للنطاق الوطني).',
+    needs_en: 'Bot token + Message Content Intent approval once above 100 servers (national scale).',
+  },
+  {
+    id: 'fortnite', name: 'Fortnite (Epic Games)', icon: '🟪', status: 'partner',
+    official_ar: 'أدوات الرقابة الأبوية من Epic: تقييد الدردشة الصوتية والنصية، رمز PIN، تقارير أسبوعية لوقت اللعب، وحسابات مقيّدة لمن هم دون 13. لا توجد واجهة عامة للدردشة.',
+    official_en: 'Epic parental controls: voice/text chat restrictions, PIN, weekly playtime reports, cabined accounts for under-13. No public chat API.',
+    aman_ar: 'يعمل الآن: فلترة نطاقات احتيال V-Bucks، تحليل الروابط، بلاغ الطفل، تحليل صوتي لمقاطع يرفعها ولي الأمر بموافقة الطفل (يتطلب تثبيت Whisper محلياً).',
+    aman_en: 'Working: DNS blocking of V-Bucks scam domains, link analysis, child self-report, audio analysis of clips a parent uploads with consent (needs local Whisper).',
+    needs_ar: 'شراكة رسمية مع Epic Games للوصول إلى إشارات السلامة.',
+    needs_en: 'A formal partnership with Epic Games for safety signals.',
+  },
+  {
+    id: 'pubg', name: 'PUBG / PUBG Mobile', icon: '🟧', status: 'partner',
+    official_ar: 'واجهة PUBG API الرسمية توفر إحصائيات المباريات فقط وليس الدردشة. PUBG Mobile يتضمن أنظمة حماية القُصَّر داخل اللعبة.',
+    official_en: 'The official PUBG API provides match statistics only, not chat. PUBG Mobile includes in-game minor-protection systems.',
+    aman_ar: 'يعمل الآن: فلترة الشبكة، بلاغ الطفل، كشف عروض "شدات مجانية" الاحتيالية في النصوص.',
+    aman_en: 'Working: network filtering, child self-report, detection of fake "free UC" scam offers in text.',
+    needs_ar: 'شراكة رسمية مع KRAFTON / Level Infinite.',
+    needs_en: 'A formal partnership with KRAFTON / Level Infinite.',
+  },
+  {
+    id: 'windows', name: 'Windows', icon: '🪟', status: 'working',
+    official_ar: 'Microsoft Family Safety (فلترة الويب في Edge ووقت الشاشة). لا توجد واجهة عامة لقراءة بياناتها.',
+    official_en: 'Microsoft Family Safety (Edge web filtering, screen time). No public API to read its data.',
+    aman_ar: 'يعمل الآن: تطبيق الطفل كتطبيق ويب قابل للتثبيت (PWA) مع زر الاستغاثة، والحماية الشبكية عبر DNS. لا نستخدم أي برنامج مخفي.',
+    aman_en: 'Working: installable child web app (PWA) with SOS, network protection via DNS. No hidden software is used.',
+    needs_ar: 'تطبيق سطح مكتب موقّع رقمياً (اختياري) بإشعار واضح للطفل.',
+    needs_en: 'Optional code-signed desktop app with a clear notice to the child.',
+  },
+  {
+    id: 'android', name: 'Android', icon: '🤖', status: 'native',
+    official_ar: 'Google Family Link. يمكن لتطبيق مرافق شفاف قراءة نص الإشعارات بموافقة صريحة (NotificationListenerService) وفق سياسات Google Play.',
+    official_en: 'Google Family Link. A transparent companion app may read notification text with explicit consent (NotificationListenerService) under Google Play policy.',
+    aman_ar: 'يعمل الآن: PWA للطفل + DNS. جاهز: واجهة /api/ingest للتطبيق المرافق.',
+    aman_en: 'Working: child PWA + DNS. Ready: /api/ingest for a companion app.',
+    needs_ar: 'تطوير تطبيق أصلي ومراجعة سياسات Google Play وموافقة الطفل وولي الأمر.',
+    needs_en: 'Native app development, Google Play policy review, child + parent consent.',
+  },
+  {
+    id: 'ios', name: 'iPhone / iPad', icon: '🍎', status: 'native',
+    official_ar: 'مدة استخدام الجهاز (Screen Time) وميزة أمان التواصل. واجهات FamilyControls تتطلب صلاحية خاصة من Apple ولا تسمح بقراءة محادثات التطبيقات الأخرى.',
+    official_en: 'Screen Time and Communication Safety. FamilyControls APIs need a special Apple entitlement and never allow reading other apps\' chats.',
+    aman_ar: 'يعمل الآن: PWA للطفل (إضافة للشاشة الرئيسية) مع زر الاستغاثة + DNS عبر إعدادات Wi-Fi.',
+    aman_en: 'Working: child PWA (Add to Home Screen) with SOS + DNS via Wi-Fi settings.',
+    needs_ar: 'طلب Family Controls Entitlement من Apple وتطوير تطبيق أصلي.',
+    needs_en: 'Apply for Apple\'s Family Controls entitlement and build a native app.',
+  },
+];

@@ -1,0 +1,16 @@
+{
+  "name": "aman-ai",
+  "version": "1.1.0",
+  "description": "AMAN AI – أمان: home pilot for protecting children from online-gaming and internet risks with local AI",
+  "private": true,
+  "license": "UNLICENSED",
+  "engines": { "node": ">=22.5" },
+  "scripts": {
+    "start": "node --disable-warning=ExperimentalWarning server.js",
+    "seed": "node scripts/seed-demo.js",
+    "test": "node --disable-warning=ExperimentalWarning --test tests/*.test.js",
+    "test:detector": "node --disable-warning=ExperimentalWarning tests/eval-detector.js",
+    "test:perf": "node --disable-warning=ExperimentalWarning tests/perf.js",
+    "backup": "bash scripts/backup.sh"
+  }
+}

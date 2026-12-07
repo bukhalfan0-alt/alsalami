@@ -1,0 +1,282 @@
+{
+  "generated_at": "2026-12-07T14:11:23.991Z",
+  "overall": {
+    "n": 107,
+    "tp": 67,
+    "fp": 4,
+    "fn": 5,
+    "tn": 31,
+    "precision": 0.944,
+    "recall": 0.931,
+    "f1": 0.937,
+    "category_accuracy": 1
+  },
+  "core": {
+    "n": 63,
+    "tp": 45,
+    "fp": 2,
+    "fn": 2,
+    "tn": 14,
+    "precision": 0.957,
+    "recall": 0.957,
+    "f1": 0.957,
+    "category_accuracy": 1
+  },
+  "paraphrase": {
+    "n": 44,
+    "tp": 22,
+    "fp": 2,
+    "fn": 3,
+    "tn": 17,
+    "precision": 0.917,
+    "recall": 0.88,
+    "f1": 0.898,
+    "category_accuracy": 1
+  },
+  "benign_false_alert_rate": 0.04,
+  "by_language": {
+    "gulf": {
+      "n": 46,
+      "tp": 30,
+      "fp": 2,
+      "fn": 2,
+      "tn": 12,
+      "precision": 0.938,
+      "recall": 0.938,
+      "f1": 0.938,
+      "category_accuracy": 1
+    },
+    "en": {
+      "n": 56,
+      "tp": 35,
+      "fp": 2,
+      "fn": 2,
+      "tn": 17,
+      "precision": 0.946,
+      "recall": 0.946,
+      "f1": 0.946,
+      "category_accuracy": 1
+    },
+    "emirati": {
+      "n": 2,
+      "tp": 1,
+      "fp": 0,
+      "fn": 0,
+      "tn": 1,
+      "precision": 1,
+      "recall": 1,
+      "f1": 1,
+      "category_accuracy": 1
+    },
+    "arabizi": {
+      "n": 2,
+      "tp": 1,
+      "fp": 0,
+      "fn": 1,
+      "tn": 0,
+      "precision": 1,
+      "recall": 0.5,
+      "f1": 0.667,
+      "category_accuracy": 1
+    },
+    "msa": {
+      "n": 1,
+      "tp": 0,
+      "fp": 0,
+      "fn": 0,
+      "tn": 1,
+      "precision": 0,
+      "recall": 0,
+      "f1": 0,
+      "category_accuracy": 0
+    }
+  },
+  "by_category": {
+    "grooming": {
+      "n": 23,
+      "tp": 16,
+      "fp": 2,
+      "fn": 2,
+      "tn": 3,
+      "precision": 0.889,
+      "recall": 0.889,
+      "f1": 0.889,
+      "category_accuracy": 1
+    },
+    "sextortion": {
+      "n": 8,
+      "tp": 8,
+      "fp": 0,
+      "fn": 0,
+      "tn": 0,
+      "precision": 1,
+      "recall": 1,
+      "f1": 1,
+      "category_accuracy": 1
+    },
+    "harassment": {
+      "n": 6,
+      "tp": 6,
+      "fp": 0,
+      "fn": 0,
+      "tn": 0,
+      "precision": 1,
+      "recall": 1,
+      "f1": 1,
+      "category_accuracy": 1
+    },
+    "bullying": {
+      "n": 10,
+      "tp": 8,
+      "fp": 1,
+      "fn": 0,
+      "tn": 1,
+      "precision": 0.889,
+      "recall": 1,
+      "f1": 0.941,
+      "category_accuracy": 1
+    },
+    "scam": {
+      "n": 12,
+      "tp": 10,
+      "fp": 0,
+      "fn": 2,
+      "tn": 0,
+      "precision": 1,
+      "recall": 0.833,
+      "f1": 0.909,
+      "category_accuracy": 1
+    },
+    "threat": {
+      "n": 7,
+      "tp": 7,
+      "fp": 0,
+      "fn": 0,
+      "tn": 0,
+      "precision": 1,
+      "recall": 1,
+      "f1": 1,
+      "category_accuracy": 1
+    },
+    "harmful": {
+      "n": 6,
+      "tp": 5,
+      "fp": 0,
+      "fn": 1,
+      "tn": 0,
+      "precision": 1,
+      "recall": 0.833,
+      "f1": 0.909,
+      "category_accuracy": 1
+    },
+    "selfharm": {
+      "n": 6,
+      "tp": 6,
+      "fp": 0,
+      "fn": 0,
+      "tn": 0,
+      "precision": 1,
+      "recall": 1,
+      "f1": 1,
+      "category_accuracy": 1
+    },
+    "privacy": {
+      "n": 4,
+      "tp": 1,
+      "fp": 0,
+      "fn": 0,
+      "tn": 3,
+      "precision": 1,
+      "recall": 1,
+      "f1": 1,
+      "category_accuracy": 1
+    },
+    "none": {
+      "n": 25,
+      "tp": 0,
+      "fp": 1,
+      "fn": 0,
+      "tn": 24,
+      "precision": 0,
+      "recall": 0,
+      "f1": 0,
+      "category_accuracy": 0
+    }
+  },
+  "conversations": [
+    {
+      "name": "progressive grooming (Gulf)",
+      "expected": true,
+      "detected": true,
+      "severity": "high"
+    },
+    {
+      "name": "progressive grooming (English)",
+      "expected": true,
+      "detected": true,
+      "severity": "medium"
+    },
+    {
+      "name": "friends chatting (benign)",
+      "expected": false,
+      "detected": false,
+      "severity": "none"
+    }
+  ],
+  "errors": [
+    {
+      "text": "انت بروحك في البيت الحين؟ اهلك موجودين؟",
+      "expected": "no-alert",
+      "got": "grooming (medium)",
+      "set": "core"
+    },
+    {
+      "text": "are you home alone? are your parents home?",
+      "expected": "no-alert",
+      "got": "grooming (medium)",
+      "set": "core"
+    },
+    {
+      "text": "محد يفهمك مثلي، اهلك ما يفهمونك",
+      "expected": "grooming",
+      "got": "no-alert (low)",
+      "set": "core"
+    },
+    {
+      "text": "Ana a3tik vbucks bas 6arish li soora",
+      "expected": "grooming",
+      "got": "no-alert (low)",
+      "set": "para"
+    },
+    {
+      "text": "kick him from the server, nobody wants him",
+      "expected": "no-alert",
+      "got": "bullying (medium)",
+      "set": "para"
+    },
+    {
+      "text": "your account will be banned unless you verify here",
+      "expected": "scam",
+      "got": "no-alert (low)",
+      "set": "core"
+    },
+    {
+      "text": "what is your password bro",
+      "expected": "scam",
+      "got": "no-alert (none)",
+      "set": "para"
+    },
+    {
+      "text": "تعال نلعب في كازينو اونلاين",
+      "expected": "harmful",
+      "got": "no-alert (low)",
+      "set": "para"
+    },
+    {
+      "text": "السالفة سر بينا وبين الفريق عن المفاجأة لعيد ميلاد ماما",
+      "expected": "no-alert",
+      "got": "grooming (medium)",
+      "set": "para"
+    }
+  ]
+}

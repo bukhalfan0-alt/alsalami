@@ -1,0 +1,33 @@
+[Unit]
+Description=AMAN AI - child online-safety home pilot
+After=network-online.target ollama.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=aman
+Group=aman
+WorkingDirectory=/opt/aman-ai
+EnvironmentFile=/etc/aman-ai.env
+ExecStart=/usr/bin/node --disable-warning=ExperimentalWarning /opt/aman-ai/server.js
+Restart=on-failure
+RestartSec=3
+# Allow binding DNS on port 53 without running as root
+AmbientCapabilities=CAP_NET_BIND_SERVICE
+CapabilityBoundingSet=CAP_NET_BIND_SERVICE
+# Hardening
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+LockPersonality=true
+ReadWritePaths=/var/lib/aman-ai /opt/aman-ai/config
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target
