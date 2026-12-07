@@ -99,4 +99,36 @@ function combine(rule, llm) {
   return { score: +score.toFixed(3), category, llm };
 }
 
-module.exports = { status, classify, combine, parseVerdict, SYSTEM_PROMPT };
+const INSIGHT_PROMPT = `You are a calm, practical family online-safety advisor in the UAE. You receive ONLY aggregated numbers
+about a child's home internet use (minutes per app, blocked-site categories, alert counts by category) — never messages.
+Write for a parent, in Arabic (Gulf-friendly Modern Standard Arabic) AND English. Be specific, kind and non-alarmist;
+do not invent facts beyond the numbers. Return JSON:
+{"summary_ar": "3-5 sentences", "summary_en": "3-5 sentences",
+ "risks": [{"ar": "...", "en": "...", "level": "low|medium|high"}],
+ "tips": [{"ar": "...", "en": "..."}]}  (2-4 risks, 3-5 tips, age-appropriate).`;
+
+/** Family insights from aggregated numbers (local model only). Returns null when the model is unavailable. */
+async function insights(facts) {
+  if (config.ollama.mode === 'off') return null;
+  const st = await status();
+  if (!st.ok) return null;
+  try {
+    const out = await fetchJson(`${config.ollama.url}/api/chat`, {
+      model: config.ollama.model, stream: false, format: 'json',
+      ...(config.ollama.think !== undefined ? { think: config.ollama.think } : {}),
+      options: { temperature: 0.2, num_ctx: 6144 },
+      messages: [{ role: 'system', content: INSIGHT_PROMPT }, { role: 'user', content: JSON.stringify(facts).slice(0, 12000) }],
+    }, Math.max(config.ollama.timeoutMs, 120000));
+    const o = JSON.parse(out?.message?.content || '{}');
+    const s = (x, n) => String(x || '').slice(0, n);
+    if (!o.summary_ar && !o.summary_en) return null; // unusable answer → caller uses the plain summary
+    return {
+      summary_ar: s(o.summary_ar, 1500), summary_en: s(o.summary_en, 1500),
+      risks: (Array.isArray(o.risks) ? o.risks : []).slice(0, 6).map((r) => ({ ar: s(r.ar, 300), en: s(r.en, 300), level: ['low', 'medium', 'high'].includes(r.level) ? r.level : 'low' })),
+      tips: (Array.isArray(o.tips) ? o.tips : []).slice(0, 6).map((t) => ({ ar: s(t.ar, 300), en: s(t.en, 300) })),
+      model: config.ollama.model,
+    };
+  } catch { return null; }
+}
+
+module.exports = { status, classify, combine, parseVerdict, insights, SYSTEM_PROMPT };

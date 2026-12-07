@@ -17,7 +17,7 @@ const { startDnsServer } = require('./src/dns');
 const portal = require('./src/portal');
 const crypto = require('node:crypto');
 
-const VERSION = '1.2.0';
+const VERSION = '1.4.0';
 const MAX_JSON = 1024 * 1024;
 const MAX_AUDIO = 25 * 1024 * 1024;
 
@@ -127,6 +127,8 @@ const intIn = (v, field, min, max) => {
 const oneOf = (v, field, list) => { if (!list.includes(v)) throw bad('invalid_' + field); return v; };
 const validEmail = (e) => /^[^\s@]{1,64}@[^\s@]{1,190}\.[^\s@]{2,}$/.test(e);
 const lan = require('./src/lan');
+const apps = require('./src/apps');
+const controls = require('./src/controls');
 const PLATFORMS = ['roblox', 'minecraft', 'fortnite', 'discord', 'pubg', 'browser', 'other', 'manual', 'audio', 'child_report'];
 
 function childOfFamily(familyId, childId) {
@@ -504,12 +506,83 @@ route('GET', '/api/network', { auth: 'parent' }, (req, res, ctx) => {
       const st = portal.settings();
       const list = lan.clients();
       return {
-        safe_search: st.safe_search, block_bypass: st.block_bypass, new_device_alerts: st.new_device_alerts, protect_since: st.protect_since,
+        safe_search: st.safe_search, block_bypass: st.block_bypass, new_device_alerts: st.new_device_alerts, protect_since: st.protect_since, portal_enabled: st.enabled,
         server_ip: portal.SERVER_IP, public_port: config.dns.publicPort, dns_on_53: config.dns.publicPort === 53 && Boolean(dnsState.running),
         active_last_hour: list.filter((c) => Date.now() - c.last_seen < 3600000).length,
         clients: list,
       };
     })(),
+  };
+});
+// ─── Family rules per child: bedtime, blocked apps/games, daily game limit; time online ───
+route('GET', '/api/apps', { auth: 'parent' }, () => apps.view());
+route('GET', '/api/controls', { auth: 'parent' }, (req, res, ctx) => {
+  const kids = db.all("SELECT id, name FROM users WHERE family_id = ? AND role = 'child' ORDER BY id", ctx.user.family_id);
+  const rules = controls.all();
+  const pick = (k) => rules[k] || null;
+  return { default_rule: controls.DEFAULT_RULE, default: pick('default'), children: kids.map((k) => ({ id: k.id, name: k.name, rule: pick(String(k.id)), game_minutes_today: controls.gameMinutesToday(k.id) })) };
+});
+route('PUT', '/api/controls/:key', { auth: 'parent' }, async (req, res, ctx) => {
+  const key = ctx.params.key;
+  if (key !== 'default') childOfFamily(ctx.user.family_id, Number(key));
+  const rule = controls.setRule(key, await readJson(req));
+  S.audit(ctx.user.family_id, ctx.user.id, 'internet_rules', `${key} ${JSON.stringify(rule)}`, ctx.ip);
+  return rule;
+});
+route('PATCH', '/api/lan/:ip', { auth: 'parent' }, async (req, res, ctx) => {
+  const ip = String(ctx.params.ip);
+  if (!validIp(ip) || !lan.isPrivate(ip)) throw bad('invalid_ip');
+  const b = await readJson(req);
+  const name = b.name === undefined ? undefined : (b.name ? String(b.name).slice(0, 60) : null);
+  const child = b.child_id === undefined ? undefined : (b.child_id ? childOfFamily(ctx.user.family_id, Number(b.child_id)).id : null);
+  db.run('INSERT INTO lan_clients (ip, first_seen, last_seen, queries) VALUES (?,?,?,0) ON CONFLICT(ip) DO NOTHING', ip, Date.now(), Date.now());
+  if (name !== undefined) db.run('UPDATE lan_clients SET name = ? WHERE ip = ?', name, ip);
+  if (child !== undefined) db.run('UPDATE lan_clients SET child_id = ? WHERE ip = ?', child, ip);
+  controls.forgetIp(ip);
+  S.audit(ctx.user.family_id, ctx.user.id, 'home_device', `${ip} ${name ?? ''} ${child ?? ''}`, ctx.ip);
+  return { ip, ...lan.nameOf(ip) };
+});
+route('GET', '/api/usage', { auth: 'parent' }, () => {
+  controls.tick();
+  const u = controls.usage(7);
+  return { today: u.today, apps: apps.view(), devices: u.devices.map((d) => ({ ...d, ...lan.nameOf(d.ip) })) };
+});
+// AI analysis of the family's (aggregated) activity — runs on the local model only
+route('POST', '/api/insights', { auth: 'parent' }, async (req, res, ctx) => {
+  rateLimit('insights:' + ctx.user.family_id, 6, 600000);
+  const b = await readJson(req);
+  const fid = ctx.user.family_id;
+  const child = b.child_id ? childOfFamily(fid, Number(b.child_id)) : null;
+  controls.tick();
+  const since = Date.now() - 7 * 86400000;
+  const u = controls.usage(7);
+  const ips = child ? new Set(controls.ipsOfChild(child.id)) : null;
+  const devs = u.devices.filter((d) => !ips || ips.has(d.ip));
+  const appMin = {}; const daily = {};
+  for (const d of devs) {
+    for (const [a, m] of Object.entries(d.apps_today)) appMin[a] = (appMin[a] || 0) + m;
+    for (const [day, m] of Object.entries(d.days)) daily[day] = (daily[day] || 0) + m;
+  }
+  const appName = (id) => apps.byId(id)?.en || id;
+  const facts = {
+    child: child ? { name: child.name, age: child.age || null } : 'whole family',
+    minutes_online_per_day_last_7_days: daily,
+    minutes_per_app_today: Object.fromEntries(Object.entries(appMin).map(([a, m]) => [appName(a), m])),
+    blocked_sites_by_category_7d: Object.fromEntries(db.all(`SELECT category, COUNT(*) n FROM dns_events WHERE family_id = ? AND created_at > ?${child ? ' AND child_id = ?' : ''} GROUP BY category`, fid, since, ...(child ? [child.id] : [])).map((r) => [r.category, r.n])),
+    safety_alerts_by_category_7d: Object.fromEntries(db.all(`SELECT category, severity, COUNT(*) n FROM alerts WHERE family_id = ? AND created_at > ?${child ? ' AND child_id = ?' : ''} GROUP BY category, severity`, fid, since, ...(child ? [child.id] : [])).map((r) => [`${r.category}/${r.severity}`, r.n])),
+    rules: child ? controls.ruleFor(child.id) : controls.ruleFor(null),
+  };
+  const ai = await ollama.insights(facts);
+  if (ai) return { source: 'ai', facts, ...ai };
+  // fallback without the model: plain summary from the numbers
+  const total = Object.values(daily).reduce((s, m) => s + m, 0);
+  const top = Object.entries(facts.minutes_per_app_today).sort((a, c) => c[1] - a[1]).slice(0, 3);
+  const alertsN = Object.values(facts.safety_alerts_by_category_7d).reduce((s, n) => s + n, 0);
+  return {
+    source: 'rules', facts,
+    summary_ar: `خلال 7 أيام: حوالي ${Math.round(total / 60)} ساعة اتصال${top.length ? '، وأكثر التطبيقات اليوم: ' + top.map(([a, m]) => `${a} (${m} دقيقة)`).join('، ') : ''}. عدد تنبيهات الأمان: ${alertsN}. (التحليل بالذكاء الاصطناعي غير متاح الآن.)`,
+    summary_en: `Last 7 days: about ${Math.round(total / 60)} h online${top.length ? '; top apps today: ' + top.map(([a, m]) => `${a} (${m} min)`).join(', ') : ''}. Safety alerts: ${alertsN}. (AI analysis unavailable right now.)`,
+    risks: [], tips: [],
   };
 });
 route('POST', '/api/network/rules', { auth: 'parent' }, async (req, res, ctx) => {
@@ -1057,7 +1130,11 @@ async function start(opts = {}) {
           if (dev) S.touchDevice(dev);
           const fid = dev?.family_id || db.get('SELECT id FROM families ORDER BY id LIMIT 1')?.id;
           const v = decide(blocklist, familyRules(fid), domain);
-          if (v.blocked || v.reason === 'allow') return v;
+          if (v.reason === 'allow') { controls.noteUsage(ip, domain); return v; } // parent's allow rule wins
+          const cv = controls.verdict(domain, ip); // bedtime, blocked apps, daily game limit
+          if (cv) return cv;
+          if (v.blocked) return v;
+          controls.noteUsage(ip, domain);
           return lan.protectVerdict(domain, portal.settings()) || v;
         },
         resolveName,
@@ -1067,6 +1144,7 @@ async function start(opts = {}) {
           if (e.type === 'portal') { dnsState.portal++; return; }
           if (e.type === 'blocked') {
             dnsState.blocked++;
+            if (e.category === 'bedtime') return; // counted, not logged (every lookup is paused at bedtime)
             S.recordDnsBlock({ domain: e.domain, category: e.category, clientIp: e.clientIp, alertCategories: ALERT_CATEGORIES }).catch((err) => console.error('[aman] dns record', err));
           }
         },
@@ -1086,6 +1164,7 @@ async function start(opts = {}) {
     if (delta > 0 && fid) S.bumpStats(fid, 0, 'dns_queries', delta);
   }, 60000);
   const hb = setInterval(notify.heartbeat, 25000);
+  const usageTick = setInterval(() => { try { controls.tick(); } catch (e) { console.error('[aman] usage', e); } }, 20000);
   const jobs = setInterval(() => S.scheduledJobs().catch((e) => console.error('[aman] jobs', e)), 3600000);
   // The offline/tamper watch needs the home network to use AMAN's DNS (port 53 + router setting);
   // otherwise devices never show up and every paired device would raise a false alarm.
@@ -1094,7 +1173,7 @@ async function start(opts = {}) {
   const watch = setInterval(() => watchOn && S.checkOfflineDevices(Date.now(), portal.settings().offline_hours).catch((e) => console.error('[aman] watch', e)), 10 * 60000);
   watch.unref();
   setTimeout(() => S.scheduledJobs().catch((e) => console.error('[aman] jobs', e)), 5000).unref();
-  [flush, hb, jobs].forEach((t) => t.unref());
+  [flush, hb, jobs, usageTick].forEach((t) => t.unref());
 
   return { server, port: addr.port, portalPort: portalServer?.address().port, dns: dnsHandle, blocklist, close: () => { server.close(); server.closeAllConnections?.(); portalServer?.close(); portalServer?.closeAllConnections?.(); dnsHandle?.close(); } };
 }

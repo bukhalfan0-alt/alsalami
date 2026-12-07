@@ -495,6 +495,54 @@ test('whole-home protection: SafeSearch, bypass blocking, device names, new-devi
   await req('PATCH', '/api/portal/settings', { jar: 'p1', body: { safe_search: false, block_bypass: false, new_device_alerts: false } });
 });
 
+test('time & games: per-child rules (bedtime, blocked app, game limit), usage minutes, AI insights', async () => {
+  const controls = require('../src/controls');
+  const apps = require('../src/apps');
+  assert.equal(apps.appOf('clientsettings.roblox.com').id, 'roblox');
+  assert.equal(apps.appOf('v16m.tiktokcdn.com').id, 'tiktok');
+  assert.equal(apps.appOf('example.org'), null);
+  assert.equal(controls.inWindow('23:30', '22:00', '06:00'), true); assert.equal(controls.inWindow('05:59', '22:00', '06:00'), true);
+  assert.equal(controls.inWindow('12:00', '22:00', '06:00'), false); assert.equal(controls.inWindow('14:00', '13:00', '15:00'), true);
+  // assign a home device to Hamdan
+  assert.equal((await req('PATCH', '/api/lan/8.8.8.8', { jar: 'p1', body: { name: 'x' } })).status, 400, 'only home addresses');
+  let r = await req('PATCH', '/api/lan/192.168.50.21', { jar: 'p1', body: { name: 'Hamdan iPad', child_id: ids.hamdan } });
+  assert.equal(r.status, 200); assert.equal(r.data.child_name, 'Hamdan'); assert.equal(r.data.name, 'Hamdan iPad');
+  assert.equal(controls.childOfIp('192.168.50.21'), ids.hamdan);
+  // rules: validation, child cannot change them
+  assert.equal((await req('PUT', '/api/controls/' + ids.hamdan, { jar: 'c1', body: {} })).status, 403);
+  assert.equal((await req('PUT', '/api/controls/' + ids.hamdan, { jar: 'p1', body: { bedtime: { on: true, from: '25:00', to: '06:00' } } })).status, 400);
+  r = await req('PUT', '/api/controls/' + ids.hamdan, { jar: 'p1', body: { bedtime: { on: false }, blocked: ['tiktok', 'nope'], game_limit: 30 } });
+  assert.equal(r.status, 200); assert.deepEqual(r.data.blocked, ['tiktok']);
+  assert.deepEqual(controls.verdict('www.tiktok.com', '192.168.50.21'), { blocked: true, category: 'app_blocked', app: 'tiktok' });
+  assert.equal(controls.verdict('www.tiktok.com', '192.168.50.99'), null, 'other devices not affected');
+  // usage: 3+ lookups in a minute = 1 online minute; roblox minutes count toward the game limit
+  const base0 = Math.floor(Date.now() / 60000) * 60000;
+  for (let m = 0; m < 31; m++) for (let i = 0; i < 3; i++) controls.noteUsage('192.168.50.21', 'games.roblox.com', base0 + m * 60000 + i);
+  controls.flush(base0 + 31 * 60000);
+  assert.ok(controls.gameMinutesToday(ids.hamdan) >= 30);
+  assert.deepEqual(controls.verdict('games.roblox.com', '192.168.50.21', base0 + 32 * 60000), { blocked: true, category: 'time_limit', app: 'roblox' });
+  assert.equal(controls.verdict('www.wikipedia.org', '192.168.50.21'), null, 'non-game sites still work');
+  // bedtime covering now pauses everything for this child
+  const hm = (ts) => new Date(ts).toLocaleTimeString('en-GB', { timeZone: 'Asia/Dubai', hour: '2-digit', minute: '2-digit', hour12: false });
+  await req('PUT', '/api/controls/' + ids.hamdan, { jar: 'p1', body: { bedtime: { on: true, from: hm(Date.now() - 3600000), to: hm(Date.now() + 3600000) }, game_limit: 0 } });
+  assert.equal(controls.verdict('www.wikipedia.org', '192.168.50.21').category, 'bedtime');
+  await req('PUT', '/api/controls/' + ids.hamdan, { jar: 'p1', body: { bedtime: { on: false } } });
+  assert.equal(controls.verdict('www.wikipedia.org', '192.168.50.21'), null);
+  // usage API with names; controls API lists children
+  const us = (await req('GET', '/api/usage', { jar: 'p1' })).data;
+  const d = us.devices.find((x) => x.ip === '192.168.50.21');
+  assert.ok(d && d.today >= 30 && d.apps_today.roblox >= 30 && d.name === 'Hamdan iPad');
+  const cs = (await req('GET', '/api/controls', { jar: 'p1' })).data;
+  assert.ok(cs.children.some((k) => k.id === ids.hamdan));
+  // AI insights: numbers only go to the (mock) local model; falls back to a plain summary if the model answers badly
+  r = await req('POST', '/api/insights', { jar: 'p1', body: { child_id: ids.hamdan } });
+  assert.equal(r.status, 200);
+  assert.ok(['ai', 'rules'].includes(r.data.source)); assert.ok(r.data.summary_ar.length > 10);
+  assert.ok(r.data.facts.minutes_per_app_today.Roblox >= 30);
+  assert.equal(JSON.stringify(r.data.facts).includes('Hamdan iPad'), false, 'no device names or messages sent');
+  assert.equal((await req('POST', '/api/insights', { jar: 'c1', body: {} })).status, 403);
+});
+
 test('downloads: Windows setup and iOS profile are generated and transparent', async () => {
   let r = await req('GET', '/download/windows-setup.cmd');
   assert.equal(r.status, 200);

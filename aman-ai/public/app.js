@@ -72,7 +72,7 @@
 
   // ─── routing ─────────────────────────────────────────────────
   const PARENT_NAV = [
-    ['dashboard', 'radar'], ['alerts', 'bell'], ['children', 'users'], ['analyze', 'scan'], ['network', 'wifi'], ['devices', 'devices'], ['reports', 'chart'], ['integrations', 'plug'], ['download', 'download'], ['settings', 'sliders'],
+    ['dashboard', 'radar'], ['alerts', 'bell'], ['children', 'users'], ['analyze', 'scan'], ['network', 'wifi'], ['time', 'clock'], ['devices', 'devices'], ['reports', 'chart'], ['integrations', 'plug'], ['download', 'download'], ['settings', 'sliders'],
   ];
   function go(hash) { if (location.hash !== hash) location.hash = hash; else render(); }
   window.addEventListener('hashchange', render);
@@ -123,7 +123,7 @@
       }
       if (S.me.role === 'child') return viewKid();
       S.children = await api('GET', '/api/children');
-      const views = { download: viewDownload, dashboard: viewDashboard, alerts: viewAlerts, children: viewChildren, child: viewChild, analyze: viewAnalyze, network: viewNetwork, devices: viewDevices, integrations: viewIntegrations, reports: viewReports, settings: viewSettings };
+      const views = { download: viewDownload, dashboard: viewDashboard, alerts: viewAlerts, children: viewChildren, child: viewChild, analyze: viewAnalyze, network: viewNetwork, time: viewTime, devices: viewDevices, integrations: viewIntegrations, reports: viewReports, settings: viewSettings };
       const v = views[page] || viewDashboard;
       shell(views[page] ? (page === 'child' ? 'children' : page) : 'dashboard', el('div', { class: 'loading' }, t('loading')));
       const content = await v(arg);
@@ -507,6 +507,89 @@
   }
 
 
+  // ── Time & games: AI analysis, time online, home devices, internet rules per child ──
+  async function viewTime() {
+    const [u, c, n] = await Promise.all([api('GET', '/api/usage'), api('GET', '/api/controls'), api('GET', '/api/network')]);
+    const appName = (id) => { const a = u.apps.find((x) => x.id === id); return a ? (S.lang === 'ar' ? a.ar : a.en) : id; };
+    const mins = (m) => m >= 60 ? `${Math.floor(m / 60)} ${t('h_short')} ${m % 60} ${t('m_short')}` : `${m} ${t('m_short')}`;
+    // per child today: total online minutes and apps
+    const kids = c.children.map((k) => {
+      const devs = u.devices.filter((d) => d.child_id === k.id);
+      const appsToday = {};
+      for (const d of devs) for (const [a, m] of Object.entries(d.apps_today)) appsToday[a] = Math.max(appsToday[a] || 0, m);
+      return { ...k, today: devs.reduce((s, d) => s + d.today, 0), apps: Object.entries(appsToday).sort((a, b) => b[1] - a[1]), devices: devs.length };
+    });
+    const maxMin = Math.max(60, ...kids.flatMap((k) => k.apps.map((a) => a[1])));
+    const bar = (label, m) => el('div', { class: 'ubar' }, el('span', { class: 'ubar-l' }, label), el('span', { class: 'ubar-t' }, el('span', { class: 'ubar-f', style: `width:${Math.round((m / maxMin) * 100)}%` })), el('span', { class: 'ubar-v' }, mins(m)));
+
+    // AI analysis
+    const aiTarget = el('select', {}, el('option', { value: '' }, t('whole_family')), c.children.map((k) => el('option', { value: k.id }, k.name)));
+    const aiOut = el('div', { class: 'ai-out' });
+    const runAi = async () => {
+      aiOut.replaceChildren(el('p', { class: 'muted' }, ic('sparkles', 16), ' ', t('ai_thinking')));
+      try {
+        const r = await api('POST', '/api/insights', aiTarget.value ? { child_id: Number(aiTarget.value) } : {});
+        const lv = { high: 'sev-high', medium: 'sev-medium', low: 'sev-low' };
+        aiOut.replaceChildren(
+          el('p', { class: 'ai-summary' }, S.lang === 'ar' ? r.summary_ar : r.summary_en),
+          r.risks.length ? el('div', {}, el('h4', {}, ic('alert', 15), ' ', t('ai_risks')), el('ul', { class: 'check-list' }, r.risks.map((x) => el('li', {}, el('span', { class: 'badge ' + (lv[x.level] || '') }, t('sev_' + x.level)), ' ', S.lang === 'ar' ? x.ar : x.en)))) : null,
+          r.tips.length ? el('div', {}, el('h4', {}, ic('bulb', 15), ' ', t('ai_tips')), el('ul', { class: 'check-list' }, r.tips.map((x) => el('li', {}, ic('check', 16), ' ', S.lang === 'ar' ? x.ar : x.en)))) : null,
+          el('p', { class: 'muted small' }, r.source === 'ai' ? `${t('ai_local')} (${r.model})` : t('ai_fallback')));
+      } catch (e) { aiOut.replaceChildren(el('p', { class: 'notice' }, errMsg(e))); }
+    };
+
+    // home devices: name + child
+    const devRow = (cl) => {
+      const nm = el('input', { value: cl.name || '', placeholder: t('unknown_device'), maxlength: 60, class: 'input-sm' });
+      const sel = el('select', { class: 'input-sm' }, el('option', { value: '' }, '—'), c.children.map((k) => el('option', { value: k.id, selected: cl.child_id === k.id }, k.name)));
+      const save = async () => { try { await api('PATCH', '/api/lan/' + encodeURIComponent(cl.ip), { name: nm.value.trim() || null, child_id: sel.value ? Number(sel.value) : null }); toast(t('saved'), 'ok'); } catch (e) { toast(errMsg(e), 'warn'); } };
+      nm.addEventListener('change', save); sel.addEventListener('change', save);
+      const ud = u.devices.find((d) => d.ip === cl.ip);
+      const top = ud ? Object.entries(ud.apps_today).sort((a, b) => b[1] - a[1])[0] : null;
+      return el('tr', {}, el('td', {}, nm), el('td', {}, sel), el('td', { dir: 'ltr' }, cl.ip), el('td', {}, ud ? mins(ud.today) : '—'), el('td', {}, top ? `${appName(top[0])} (${mins(top[1])})` : '—'), el('td', {}, ago(cl.last_seen)));
+    };
+
+    // rules editor
+    const target = el('select', {}, el('option', { value: 'default' }, t('rules_default')), c.children.map((k) => el('option', { value: k.id }, k.name)));
+    const box = el('div');
+    const drawRules = () => {
+      const key = target.value;
+      const r = (key === 'default' ? c.default : c.children.find((k) => String(k.id) === key)?.rule) || c.default_rule;
+      const on = el('input', { type: 'checkbox', checked: r.bedtime.on, class: 'switch' });
+      const from = el('input', { type: 'time', value: r.bedtime.from, class: 'input-sm' });
+      const to = el('input', { type: 'time', value: r.bedtime.to, class: 'input-sm' });
+      const lim = el('input', { type: 'number', min: 0, max: 1440, step: 15, value: r.game_limit, class: 'input-sm' });
+      const checks = u.apps.map((a) => el('label', { class: 'app-chk' }, el('input', { type: 'checkbox', value: a.id, checked: r.blocked.includes(a.id) }), ' ', S.lang === 'ar' ? a.ar : a.en));
+      const groups = ['game', 'social', 'video', 'chat', 'vpn'].map((ty) => el('div', { class: 'app-group' }, el('h4', {}, t('apptype_' + ty)), el('div', { class: 'app-grid' }, checks.filter((_, i) => u.apps[i].type === ty))));
+      const save = async () => {
+        try {
+          const blocked = checks.map((l) => l.querySelector('input')).filter((i) => i.checked).map((i) => i.value);
+          await api('PUT', '/api/controls/' + key, { bedtime: { on: on.checked, from: from.value, to: to.value }, game_limit: Number(lim.value) || 0, blocked });
+          toast(t('saved'), 'ok'); render();
+        } catch (e) { toast(errMsg(e), 'warn'); }
+      };
+      box.replaceChildren(
+        el('div', { class: 'kv-grid' },
+          el('div', { class: 'kv' }, el('span', { class: 'muted' }, t('bedtime')), el('div', { class: 'row gap center wrap' }, el('label', { class: 'toggle' }, on, el('span', { class: 'toggle-ui', 'aria-hidden': 'true' })), t('from'), from, t('to'), to)),
+          el('div', { class: 'kv' }, el('span', { class: 'muted' }, t('game_limit')), el('div', { class: 'row gap center' }, lim, t('m_short'), el('span', { class: 'muted small' }, t('zero_no_limit'))))),
+        el('h4', {}, ic('ban', 15), ' ', t('blocked_apps')), ...groups,
+        el('div', { class: 'row gap' }, btn(t('save'), save, 'btn btn-primary', 'check')));
+    };
+    target.addEventListener('change', drawRules); drawRules();
+
+    return el('div', { class: 'stack' },
+      icard('sparkles', t('ai_title'), el('p', { class: 'muted' }, t('ai_help')), el('div', { class: 'row gap center wrap' }, aiTarget, btn(t('ai_run'), runAi, 'btn btn-primary', 'sparkles')), aiOut),
+      icard('clock', t('time_today'), kids.length ? el('div', { class: 'kid-usage' }, kids.map((k) => el('div', { class: 'card inner' },
+        el('h3', {}, k.name, ' · ', el('span', { class: 'muted' }, mins(k.today))),
+        k.game_minutes_today ? el('p', { class: 'muted small' }, `${t('games_today')}: ${mins(k.game_minutes_today)}`) : null,
+        k.apps.length ? el('div', {}, k.apps.slice(0, 8).map(([a, m]) => bar(appName(a), m))) : el('p', { class: 'muted small' }, k.devices ? t('no_usage_yet') : t('assign_devices_hint'))))) : el('p', { class: 'muted' }, '—'),
+        el('p', { class: 'muted small' }, t('usage_note'))),
+      icard('devices', t('home_devices'), el('p', { class: 'muted' }, t('home_devices_help')), n.protect.clients.length ? el('div', { class: 'table-wrap' }, el('table', { class: 'table' },
+        el('thead', {}, el('tr', {}, el('th', {}, t('device')), el('th', {}, t('child')), el('th', {}, 'IP'), el('th', {}, t('online_today')), el('th', {}, t('top_app')), el('th', {}, t('last_seen')))),
+        el('tbody', {}, n.protect.clients.map(devRow)))) : el('p', { class: 'muted' }, t('no_home_devices'))),
+      icard('shield', t('rules_title'), el('p', { class: 'muted' }, t('rules_help')), el('div', { class: 'row gap center' }, el('span', {}, t('rules_for')), target), box));
+  }
+
   // Whole-home protection: every device that uses the home Wi-Fi goes through AMAN's filter (via the router's DNS)
   function protectCard(p) {
     const all = p.safe_search && p.block_bypass && p.new_device_alerts;
@@ -521,6 +604,9 @@
         el('div', { class: 'portal-badge' }, ic('home', 28)),
         el('div', { class: 'portal-title' }, el('h2', { class: 'card-title' }, t('protect_title')), el('p', { class: 'muted' }, t('protect_help'))),
         el('label', { class: 'toggle' }, sw, el('span', { class: 'toggle-ui', 'aria-hidden': 'true' }), el('span', {}, all ? t('layer_on') : t('layer_off')))),
+      el('div', { class: 'row gap center wrap auto-admit' },
+        el('label', { class: 'toggle' }, (() => { const a = el('input', { type: 'checkbox', checked: !p.portal_enabled, class: 'switch' }); a.addEventListener('change', async () => { try { await api('PATCH', '/api/portal/settings', { enabled: !a.checked }); toast(t('saved'), 'ok'); render(); } catch (e) { toast(errMsg(e), 'warn'); } }); return a; })(), el('span', { class: 'toggle-ui', 'aria-hidden': 'true' })),
+        el('strong', {}, t('auto_admit')), el('span', { class: 'muted small' }, p.portal_enabled ? t('auto_admit_off') : t('auto_admit_on'))),
       el('ul', { class: 'check-list' },
         ok(p.safe_search, t('protect_safe_on'), t('protect_safe_off')),
         ok(p.block_bypass, t('protect_bypass_on'), t('protect_bypass_off')),

@@ -135,7 +135,17 @@ CREATE TABLE IF NOT EXISTS lan_clients (
   ip TEXT PRIMARY KEY,
   first_seen INTEGER NOT NULL,
   last_seen INTEGER NOT NULL,
-  queries INTEGER NOT NULL DEFAULT 0
+  queries INTEGER NOT NULL DEFAULT 0,
+  name TEXT,
+  child_id INTEGER REFERENCES users(id) ON DELETE SET NULL
+);
+-- Approximate minutes online per device and app per day (from DNS activity; no site history)
+CREATE TABLE IF NOT EXISTS usage (
+  ip TEXT NOT NULL,
+  day TEXT NOT NULL,
+  app TEXT NOT NULL DEFAULT '',
+  minutes INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY (ip, day, app)
 );
 -- One-time device pairing codes issued by a parent (consent on behalf of a minor)
 CREATE TABLE IF NOT EXISTS pairing_codes (
@@ -176,6 +186,9 @@ function getDb() {
   // additive migrations for databases created by older versions
   const cols = new Set(db.prepare('PRAGMA table_info(devices)').all().map((c) => c.name));
   if (!cols.has('watch')) db.exec('ALTER TABLE devices ADD COLUMN watch INTEGER NOT NULL DEFAULT 0');
+  const lcols = new Set(db.prepare('PRAGMA table_info(lan_clients)').all().map((c) => c.name));
+  if (!lcols.has('name')) db.exec('ALTER TABLE lan_clients ADD COLUMN name TEXT');
+  if (!lcols.has('child_id')) db.exec('ALTER TABLE lan_clients ADD COLUMN child_id INTEGER REFERENCES users(id) ON DELETE SET NULL');
   if (!cols.has('offline_alerted')) db.exec('ALTER TABLE devices ADD COLUMN offline_alerted INTEGER NOT NULL DEFAULT 0');
   // v1.2: consents.kind gained 'parent' — SQLite cannot alter a CHECK, so rebuild the table once
   const csql = db.prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'consents'").get()?.sql || '';

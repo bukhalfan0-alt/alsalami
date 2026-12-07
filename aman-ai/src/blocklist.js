@@ -7,6 +7,9 @@ const fs = require('node:fs');
 
 const CATEGORY_LABELS = {
   adult: { ar: 'محتوى للبالغين', en: 'Adult content' },
+  bedtime: { ar: 'وقت النوم (الإنترنت متوقف)', en: 'Bedtime (internet paused)' },
+  app_blocked: { ar: 'تطبيق محظور من ولي الأمر', en: 'App blocked by parent' },
+  time_limit: { ar: 'انتهى وقت الألعاب اليوم', en: 'Daily game time used up' },
   bypass: { ar: 'محاولة تجاوز الحماية (DNS مشفّر / Private Relay)', en: 'Filter bypass (encrypted DNS / Private Relay)' },
   gambling: { ar: 'قمار', en: 'Gambling' },
   phishing: { ar: 'تصيّد واحتيال', en: 'Phishing / scam' },

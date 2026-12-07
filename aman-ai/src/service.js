@@ -259,6 +259,7 @@ function storeReport(familyId, period, startKey) {
 
 /** Called hourly: daily report for yesterday, weekly report (Mon–Sun) every Monday; data retention purge. */
 async function scheduledJobs(now = Date.now()) {
+  try { require('./controls').prune(90); } catch (e) { console.error('[aman] usage prune', e); }
   const yesterday = dayKey(now - DAY);
   const families = db.all('SELECT id FROM families');
   for (const { id } of families) {

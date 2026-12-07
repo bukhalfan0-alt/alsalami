@@ -380,3 +380,21 @@ body { background: radial-gradient(900px 500px at 100% -10%, rgba(20, 184, 166, 
   .layout { display: block; } .page { padding: 0; } .card { box-shadow: none; border: 0; }
 }
 .check-list li.todo .ic { color: var(--warn, #b26a00); } .check-list li.todo { color: var(--muted, #667); }
+/* time & games */
+.ubar { display: grid; grid-template-columns: 9rem 1fr 5.5rem; gap: .5rem; align-items: center; margin: .25rem 0; font-size: .92rem; }
+.ubar-t { background: var(--line, #e3eaee); border-radius: 99px; height: .55rem; overflow: hidden; }
+.ubar-f { display: block; height: 100%; background: var(--brand, #0b6e6e); border-radius: 99px; }
+.ubar-v { color: var(--muted, #667); text-align: end; }
+.kid-usage { display: grid; gap: .75rem; grid-template-columns: repeat(auto-fit, minmax(18rem, 1fr)); }
+.card.inner { box-shadow: none; border: 1px solid var(--line, #e3eaee); }
+.app-group h4 { margin: .75rem 0 .35rem; }
+.app-grid { display: grid; gap: .35rem .75rem; grid-template-columns: repeat(auto-fill, minmax(11rem, 1fr)); }
+.app-chk { display: flex; gap: .35rem; align-items: center; }
+.ai-summary { font-size: 1.05rem; line-height: 1.8; }
+.auto-admit { margin: .25rem 0 .75rem; padding: .6rem .8rem; border-radius: .7rem; background: var(--soft, #f1f6f8); }
+.small { font-size: .85rem; }
+.app-chk { padding: .35rem .5rem; border: 1px solid var(--line, #e3eaee); border-radius: .6rem; white-space: nowrap; cursor: pointer; }
+.app-chk input[type=checkbox] { width: 1.05rem; height: 1.05rem; min-height: 0; padding: 0; margin: 0; flex: none; accent-color: var(--bad, #b3261e); }
+.app-chk:has(input:checked) { border-color: var(--bad, #b3261e); background: var(--serious-bg, #fdecea); }
+.app-grid { grid-template-columns: repeat(auto-fill, minmax(9.5rem, 1fr)); }
+.ai-out select, .card select { max-width: 22rem; }

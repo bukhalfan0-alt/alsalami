@@ -40,10 +40,12 @@ function noteClient(rawIp, now = Date.now()) {
 
 /** Readable name for an address: linked device → consent name → unknown. */
 function nameOf(ip) {
-  const d = db.get('SELECT d.name, u.name AS child_name FROM devices d LEFT JOIN users u ON u.id = d.child_id WHERE d.ip = ? ORDER BY d.last_seen DESC LIMIT 1', ip);
-  if (d) return { name: d.name, child_name: d.child_name };
+  const l = db.get('SELECT l.name, l.child_id, u.name AS child_name FROM lan_clients l LEFT JOIN users u ON u.id = l.child_id WHERE l.ip = ?', ip);
+  const d = db.get('SELECT d.name, d.child_id, u.name AS child_name FROM devices d LEFT JOIN users u ON u.id = d.child_id WHERE d.ip = ? ORDER BY d.last_seen DESC LIMIT 1', ip);
+  if (l?.name || d) return { name: l?.name || d.name, child_name: d?.child_name || l?.child_name || null, child_id: d?.child_id ?? l?.child_id ?? null };
+  if (l?.child_id) return { name: null, child_name: l.child_name, child_id: l.child_id };
   const c = db.get('SELECT name, kind FROM consents WHERE ip = ? AND revoked_at IS NULL ORDER BY accepted_at DESC LIMIT 1', ip);
-  return c ? { name: c.name, child_name: null } : { name: null, child_name: null };
+  return c ? { name: c.name, child_name: null, child_id: null } : { name: null, child_name: null, child_id: null };
 }
 
 function clients(sinceMs = 7 * 86400000) {

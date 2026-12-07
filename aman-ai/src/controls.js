@@ -1,0 +1,131 @@
+'use strict';
+// Family internet rules per child (or for unassigned devices): bedtime, blocked apps, daily game limit;
+// and approximate time online per device / app, counted from DNS activity (no content, no history of sites).
+const db = require('./db');
+const apps = require('./apps');
+
+const TZ = 'Asia/Dubai';
+const dayOf = (ts = Date.now()) => new Date(ts).toLocaleDateString('en-CA', { timeZone: TZ });
+const hmOf = (ts = Date.now()) => new Date(ts).toLocaleTimeString('en-GB', { timeZone: TZ, hour: '2-digit', minute: '2-digit', hour12: false });
+
+// ── rules ──
+const DEFAULT_RULE = { bedtime: { on: false, from: '22:00', to: '06:00' }, blocked: [], game_limit: 0 };
+let cache = null;
+function all() {
+  if (cache) return cache;
+  const row = db.get("SELECT value FROM settings WHERE key = 'controls'");
+  cache = row ? JSON.parse(row.value) : {};
+  return cache;
+}
+const HM = /^([01]\d|2[0-3]):[0-5]\d$/;
+function setRule(key, r) {
+  if (!(key === 'default' || /^\d+$/.test(String(key)))) throw Object.assign(new Error('invalid_key'), { status: 400, code: 'invalid_key' });
+  const b = r.bedtime || {};
+  if (b.from !== undefined && !HM.test(b.from)) throw Object.assign(new Error('invalid_time'), { status: 400, code: 'invalid_time' });
+  if (b.to !== undefined && !HM.test(b.to)) throw Object.assign(new Error('invalid_time'), { status: 400, code: 'invalid_time' });
+  const lim = Number(r.game_limit ?? 0);
+  if (!Number.isInteger(lim) || lim < 0 || lim > 1440) throw Object.assign(new Error('invalid_limit'), { status: 400, code: 'invalid_limit' });
+  const blocked = [...new Set((Array.isArray(r.blocked) ? r.blocked : []).filter((id) => apps.byId(id)))];
+  const rule = { bedtime: { on: Boolean(b.on), from: b.from || DEFAULT_RULE.bedtime.from, to: b.to || DEFAULT_RULE.bedtime.to }, blocked, game_limit: lim };
+  const next = { ...all(), [key]: rule };
+  db.run("INSERT INTO settings (key, value) VALUES ('controls', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value", JSON.stringify(next));
+  cache = next;
+  return rule;
+}
+const ruleFor = (childId) => all()[childId ?? 'default'] || (childId ? all().default : null) || null;
+
+function inWindow(hm, from, to) {
+  return from <= to ? hm >= from && hm < to : hm >= from || hm < to; // window may cross midnight
+}
+
+// ── which child uses an address ──
+const ipChildCache = new Map();
+function childOfIp(ip) {
+  const c = ipChildCache.get(ip);
+  if (c && Date.now() - c.at < 60000) return c.child;
+  const d = db.get('SELECT child_id FROM devices WHERE ip = ? AND child_id IS NOT NULL ORDER BY last_seen DESC LIMIT 1', ip);
+  const l = d ? null : db.get('SELECT child_id FROM lan_clients WHERE ip = ?', ip);
+  const child = d?.child_id ?? l?.child_id ?? null;
+  ipChildCache.set(ip, { child, at: Date.now() });
+  if (ipChildCache.size > 5000) ipChildCache.clear();
+  return child;
+}
+const forgetIp = (ip) => ipChildCache.delete(ip);
+function ipsOfChild(childId) {
+  return [...new Set([
+    ...db.all('SELECT ip FROM devices WHERE child_id = ? AND ip IS NOT NULL', childId).map((r) => r.ip),
+    ...db.all('SELECT ip FROM lan_clients WHERE child_id = ?', childId).map((r) => r.ip),
+  ])];
+}
+
+// ── usage (minutes with activity) ──
+let minute = Math.floor(Date.now() / 60000);
+const actIp = new Map(); // ip → queries this minute
+const actApp = new Set(); // ip|app this minute
+function noteUsage(ip, domain, now = Date.now()) {
+  const m = Math.floor(now / 60000);
+  if (m !== minute) flush(now);
+  actIp.set(ip, (actIp.get(ip) || 0) + 1);
+  const a = apps.appOf(domain);
+  if (a) actApp.add(ip + '|' + a.id);
+}
+function flush(now = Date.now()) {
+  const day = dayOf(minute * 60000);
+  const add = (ip, app) => db.run('INSERT INTO usage (ip, day, app, minutes) VALUES (?,?,?,1) ON CONFLICT(ip, day, app) DO UPDATE SET minutes = minutes + 1', ip, day, app);
+  // a device counts as "online" in a minute with real activity (3+ lookups), not background pings
+  for (const [ip, n] of actIp) if (n >= 3) add(ip, '');
+  for (const k of actApp) { const [ip, app] = k.split('|'); add(ip, app); }
+  actIp.clear(); actApp.clear();
+  minute = Math.floor(now / 60000);
+  gameCache.clear();
+}
+
+const gameCache = new Map();
+function gameMinutesToday(childId) {
+  const c = gameCache.get(childId);
+  if (c !== undefined) return c;
+  const ips = childId ? ipsOfChild(childId) : [];
+  const games = apps.APPS.filter((a) => a.type === 'game').map((a) => a.id);
+  let total = 0;
+  if (ips.length) {
+    const rows = db.all(`SELECT ip, MAX(minutes) AS m FROM usage WHERE day = ? AND app IN (${games.map(() => '?').join(',')}) AND ip IN (${ips.map(() => '?').join(',')}) GROUP BY ip`, dayOf(), ...games, ...ips);
+    // per device, overlapping games in the same minute are counted once by taking the busiest game
+    total = rows.reduce((s, r) => s + r.m, 0);
+  }
+  gameCache.set(childId, total);
+  return total;
+}
+
+/** DNS verdict from the family rules, or null. */
+function verdict(domain, ip, now = Date.now()) {
+  const child = childOfIp(ip);
+  const r = ruleFor(child);
+  if (!r) return null;
+  if (r.bedtime?.on && inWindow(hmOf(now), r.bedtime.from, r.bedtime.to)) return { blocked: true, category: 'bedtime' };
+  const a = apps.appOf(domain);
+  if (!a) return null;
+  if (r.blocked?.includes(a.id)) return { blocked: true, category: 'app_blocked', app: a.id };
+  if (a.type === 'game' && r.game_limit > 0 && child && gameMinutesToday(child) >= r.game_limit) return { blocked: true, category: 'time_limit', app: a.id };
+  return null;
+}
+
+/** Usage summary for the dashboard: per device today, per app today, last 7 days per day. */
+function usage(days = 7) {
+  const since = dayOf(Date.now() - (days - 1) * 86400000);
+  const today = dayOf();
+  const rows = db.all('SELECT ip, day, app, minutes FROM usage WHERE day >= ? ORDER BY day', since);
+  const per = new Map();
+  for (const r of rows) {
+    const d = per.get(r.ip) || { ip: r.ip, today: 0, apps_today: {}, days: {} };
+    if (r.app === '') { d.days[r.day] = r.minutes; if (r.day === today) d.today = r.minutes; }
+    else if (r.day === today) d.apps_today[r.app] = r.minutes;
+    per.set(r.ip, d);
+  }
+  return { today, devices: [...per.values()].map((d) => ({ ...d, child_id: childOfIp(d.ip) })) };
+}
+
+function prune(keepDays = 90) { db.run('DELETE FROM usage WHERE day < ?', dayOf(Date.now() - keepDays * 86400000)); }
+
+module.exports = { all, setRule, ruleFor, verdict, noteUsage, flush, usage, gameMinutesToday, childOfIp, forgetIp, ipsOfChild, inWindow, dayOf, prune, DEFAULT_RULE };
+/** Save the last minute even when no new lookups arrive (called every minute). */
+module.exports.tick = (now = Date.now()) => { if (Math.floor(now / 60000) !== minute) flush(now); };
