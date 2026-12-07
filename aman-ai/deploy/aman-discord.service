@@ -1,0 +1,23 @@
+# systemd *user* unit for the Discord connector (no root needed):
+#   cp deploy/aman-discord.service ~/.config/systemd/user/ && systemctl --user enable --now aman-discord
+# Secrets live in discord.env (chmod 600): DISCORD_BOT_TOKEN, AMAN_DISCORD_MAP, optional DISCORD_GUILD_ID.
+[Unit]
+Description=AMAN AI - Discord connector (official bot, family server only)
+After=aman-ai.service network-online.target
+Wants=aman-ai.service
+
+[Service]
+Type=simple
+EnvironmentFile=%h/aman-ai/discord.env
+Environment=AMAN_URL=http://127.0.0.1:4710
+ExecStart=/usr/bin/node %h/aman-ai/scripts/connectors/discord-bot.js
+Restart=on-failure
+RestartSec=10
+# exit 2 = missing config, 3 = wrong token / intent off: do not loop, fix config first
+RestartPreventExitStatus=2 3
+NoNewPrivileges=true
+PrivateTmp=true
+UMask=0077
+
+[Install]
+WantedBy=default.target
