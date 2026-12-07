@@ -115,6 +115,25 @@ CREATE TABLE IF NOT EXISTS reports (
   created_at INTEGER NOT NULL,
   UNIQUE (family_id, period, period_start)
 );
+CREATE TABLE IF NOT EXISTS consents (
+  id INTEGER PRIMARY KEY,
+  family_id INTEGER NOT NULL REFERENCES families(id) ON DELETE CASCADE,
+  ip TEXT NOT NULL,
+  kind TEXT NOT NULL DEFAULT 'consent' CHECK (kind IN ('consent','exempt')),
+  name TEXT,
+  role TEXT,
+  child_id INTEGER,
+  user_agent TEXT,
+  policy_version TEXT,
+  accepted_at INTEGER NOT NULL,
+  expires_at INTEGER NOT NULL,
+  revoked_at INTEGER
+);
+CREATE INDEX IF NOT EXISTS idx_consents_ip ON consents(ip, revoked_at, expires_at);
+CREATE TABLE IF NOT EXISTS settings (
+  key TEXT PRIMARY KEY,
+  value TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS audit (
   id INTEGER PRIMARY KEY,
   family_id INTEGER,

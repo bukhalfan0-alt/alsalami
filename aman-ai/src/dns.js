@@ -26,17 +26,18 @@ function parseQuery(buf) {
   return { id, flags, name: labels.join('.').toLowerCase(), qtype, qclass, questionEnd: off + 4 };
 }
 
-function buildBlockedResponse(query, buf) {
+// ipv4: answer A queries with this address (captive portal) instead of 0.0.0.0; AAAA then gets no answer.
+function buildBlockedResponse(query, buf, ipv4 = null, ttl = 60) {
   const question = buf.subarray(12, query.questionEnd);
   const rd = query.flags & 0x0100;
   let answer = Buffer.alloc(0);
-  if (query.qtype === 1 || query.qtype === 28) {
-    const rdata = query.qtype === 1 ? Buffer.from([0, 0, 0, 0]) : Buffer.alloc(16);
+  if (query.qtype === 1 || (query.qtype === 28 && !ipv4)) {
+    const rdata = query.qtype === 1 ? Buffer.from(ipv4 ? ipv4.split('.').map(Number) : [0, 0, 0, 0]) : Buffer.alloc(16);
     answer = Buffer.alloc(12 + rdata.length);
     answer.writeUInt16BE(0xc00c, 0); // pointer to qname
     answer.writeUInt16BE(query.qtype, 2);
     answer.writeUInt16BE(1, 4);
-    answer.writeUInt32BE(60, 6); // TTL
+    answer.writeUInt32BE(ttl, 6); // TTL
     answer.writeUInt16BE(rdata.length, 10);
     rdata.copy(answer, 12);
   }
@@ -78,6 +79,12 @@ function startDnsServer(opts) {
     try { q = parseQuery(msg); } catch { return; }
     let verdict;
     try { verdict = opts.decide(q.name, rinfo.address); } catch { verdict = { blocked: false }; }
+    if (verdict.portal) {
+      // Device has not accepted the monitoring notice yet: send every name to the consent portal.
+      opts.onEvent?.({ type: 'portal', domain: q.name, clientIp: rinfo.address });
+      server.send(buildBlockedResponse(q, msg, verdict.portal, 1), rinfo.port, rinfo.address);
+      return;
+    }
     opts.onEvent?.({ type: verdict.blocked ? 'blocked' : 'allowed', domain: q.name, qtype: q.qtype, clientIp: rinfo.address, category: verdict.category || null });
     if (verdict.blocked) {
       server.send(buildBlockedResponse(q, msg), rinfo.port, rinfo.address);

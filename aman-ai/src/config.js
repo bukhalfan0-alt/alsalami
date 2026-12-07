@@ -39,6 +39,17 @@ module.exports = {
     blocklistFile: env.AMAN_BLOCKLIST || path.join(ROOT, 'config', 'blocklist.txt'),
   },
 
+  portal: {
+    // Consent portal: devices that have not accepted the monitoring notice are sent here.
+    // Use port 80 in production so phones/PCs show the "Sign in to network" page automatically.
+    port: int(env.AMAN_PORTAL_PORT, 8088),
+    host: env.AMAN_PORTAL_HOST || '0.0.0.0',
+    // LAN address of this server (auto-detected when empty)
+    ip: env.AMAN_SERVER_IP || '',
+    // Devices that never need to accept (router, TVs, printers...), comma separated
+    exempt: (env.AMAN_PORTAL_EXEMPT || '').split(',').map((s) => s.trim()).filter(Boolean),
+  },
+
   whisper: {
     // Local speech-to-text command. {wav} is replaced by a 16 kHz mono WAV path. e.g. whisper.cpp:
     //   /opt/whisper.cpp/build/bin/whisper-cli -m /opt/whisper.cpp/models/ggml-large-v3-turbo.bin -l auto -nt -np -f {wav}

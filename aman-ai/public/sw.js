@@ -1,7 +1,7 @@
 'use strict';
 // Caches only the static app shell. API responses (family data) are never cached.
-const CACHE = 'aman-shell-v1';
-const SHELL = ['/', '/index.html', '/styles.css', '/app.js', '/i18n.js', '/icon.svg', '/manifest.webmanifest'];
+const CACHE = 'aman-shell-v2';
+const SHELL = ['/', '/index.html', '/styles.css', '/app.js', '/i18n.js', '/icons.js', '/icon.svg', '/icon-192.png', '/manifest.webmanifest'];
 
 self.addEventListener('install', (e) => {
   e.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting()));

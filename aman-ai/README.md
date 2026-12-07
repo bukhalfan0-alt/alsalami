@@ -8,6 +8,8 @@ A home pilot that protects children from online-gaming and internet risks using 
 - لهجة إماراتية/خليجية + فصحى + إنجليزي + عربيزي · Ollama محلي (رأي ثانٍ) · Whisper محلي للصوت
 - مرشّح DNS للشبكة المنزلية · إشعارات فورية · تقارير يومية/أسبوعية · تشفير AES-256-GCM لكل عائلة
 - موصلات رسمية: خادم Minecraft عائلي، بوت Discord · واجهة `/api/ingest` موحدة
+- **بوابة موافقة الشبكة**: أي جهاز يفتح الإنترنت على شبكة المنزل يرى صفحة شفافة ويوافق على المراقبة أولاً (منفذ 8088، و80 في الإنتاج)
+- **تنزيل البرنامج** `/#/download`: ملف إعداد Windows، ملف تعريف iPhone/iPad، تثبيت PWA لـ Android
 
 ## تشغيل سريع · Quick start
 
@@ -15,7 +17,7 @@ A home pilot that protects children from online-gaming and internet risks using 
 cd aman-ai
 node --version            # >= 22.5 (no npm install needed — zero dependencies)
 npm start                 # http://localhost:4710  (DNS filter on udp/5354)
-npm test                  # 24 end-to-end, security & privacy tests
+npm test                  # 26 end-to-end, security & privacy tests
 npm run test:detector     # detection quality on the synthetic dataset
 npm run test:perf         # load test
 ```

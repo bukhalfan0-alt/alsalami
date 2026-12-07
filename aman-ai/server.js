@@ -14,8 +14,9 @@ const audio = require('./src/audio');
 const integrations = require('./src/integrations');
 const { Blocklist, decide, CATEGORY_LABELS, ALERT_CATEGORIES } = require('./src/blocklist');
 const { startDnsServer } = require('./src/dns');
+const portal = require('./src/portal');
 
-const VERSION = '1.0.0';
+const VERSION = '1.1.0';
 const MAX_JSON = 1024 * 1024;
 const MAX_AUDIO = 25 * 1024 * 1024;
 
@@ -134,7 +135,7 @@ function childOfFamily(familyId, childId) {
 
 // ─── DNS state ────────────────────────────────────────────────────
 const blocklist = new Blocklist();
-const dnsState = { running: false, error: null, port: config.dns.port, started_at: null, queries: 0, blocked: 0 };
+const dnsState = { running: false, error: null, port: config.dns.port, started_at: null, queries: 0, blocked: 0, portal: 0 };
 const familyRulesCache = new Map();
 function familyRules(familyId) {
   if (!familyId) return null;
@@ -511,6 +512,7 @@ route('GET', '/api/system', { auth: 'parent' }, async () => ({
   version: VERSION,
   ollama: await ollama.status(),
   dns: { ...dnsState, blocklist_size: blocklist.size },
+  portal: { ...portal.settings(), port: config.portal.port, server_ip: portal.SERVER_IP },
   whisper: { configured: audio.available() },
   notifications: { sse: true, ntfy: Boolean(config.notify.ntfyUrl), webhook: Boolean(config.notify.webhookUrl) },
   privacy: { retention_days: config.retentionDays, stored_when: 'severity >= medium (others analysed in memory only)', encryption: 'AES-256-GCM, per-family key' },
@@ -577,6 +579,140 @@ route('POST', '/api/child/report', { auth: 'child' }, async (req, res, ctx) => {
   return { ok: true, id, severity: sev, category: conv.category };
 });
 
+
+// ─── Network consent portal ───────────────────────────────────────
+const PORTAL_ROLES = ['child', 'adult', 'guest'];
+const appUrl = (req) => {
+  const h = String(req.headers.host || '');
+  return /^[\w.-]+:\d+$/.test(h) && !h.endsWith(':' + config.portal.port) ? `http://${h}` : `http://${portal.SERVER_IP}:${config.port}`;
+};
+const portalUrl = () => `http://${portal.SERVER_IP}${config.portal.port === 80 ? '' : ':' + config.portal.port}/`;
+const firstFamily = () => db.get('SELECT id, name FROM families ORDER BY id LIMIT 1');
+
+route('GET', '/api/portal/status', {}, (req, res, ctx) => {
+  const st = portal.settings();
+  const c = portal.activeConsent(ctx.ip);
+  const fam = firstFamily();
+  return {
+    enabled: st.enabled, consented: Boolean(c), ip: ctx.ip, policy_version: portal.POLICY_VERSION, consent_days: st.consent_days,
+    family_name: fam?.name || null, app_url: appUrl(req), helplines: config.helplines,
+    consent: c ? { name: c.name, role: c.role, kind: c.kind, accepted_at: c.accepted_at, expires_at: c.expires_at } : null,
+  };
+});
+
+route('POST', '/api/portal/accept', {}, async (req, res, ctx) => {
+  rateLimit('portal:' + ctx.ip, 10, 60000);
+  const b = await readJson(req);
+  if (b.agree !== true) throw bad('agreement_required');
+  const fam = firstFamily();
+  if (!fam) throw new HttpError(409, 'not_setup');
+  const role = oneOf(b.role, 'role', PORTAL_ROLES);
+  const name = str(b.name, 'name', { max: 60 });
+  let childId = null;
+  if (role === 'child' && b.username) {
+    // Optional: link this device to the child's account so blocked sites are attributed correctly
+    const f = db.get('SELECT id FROM families WHERE family_code = ?', String(b.family_code || '').trim().toUpperCase());
+    const child = f ? db.get("SELECT * FROM users WHERE family_id = ? AND username = ? AND role = 'child'", f.id, String(b.username).trim().toLowerCase()) : null;
+    checkLock(child);
+    if (!child || !C.verifySecret(String(b.pin || ''), child.secret_hash)) loginFailed(child, ctx, 'portal_link');
+    db.run('UPDATE users SET failed_logins = 0, locked_until = 0 WHERE id = ?', child.id);
+    childId = child.id;
+    const ua = String(req.headers['user-agent'] || '');
+    const kind = /iPad/.test(ua) ? 'ipad' : /iPhone/.test(ua) ? 'iphone' : /Android/.test(ua) ? 'android' : /Windows/.test(ua) ? 'windows' : /Mac OS/.test(ua) ? 'mac' : 'other';
+    db.run('UPDATE devices SET ip = NULL WHERE ip = ? AND family_id = ?', ctx.ip, child.family_id);
+    db.run('INSERT INTO devices (family_id, child_id, name, kind, token_hash, ip, created_at, last_seen) VALUES (?,?,?,?,?,?,?,?)',
+      child.family_id, child.id, `${kind} (${ctx.ip})`, kind, C.sha256(C.randomToken(32)), ctx.ip, Date.now(), Date.now());
+  }
+  const id = portal.recordConsent({ familyId: childId ? db.get('SELECT family_id FROM users WHERE id = ?', childId).family_id : fam.id, ip: ctx.ip, name, role, childId, userAgent: req.headers['user-agent'] });
+  S.audit(fam.id, null, 'network_consent', `${role} ${name} ${ctx.ip}`, ctx.ip);
+  notify.publish(fam.id, { type: 'consent', ip: ctx.ip, name, role, created_at: Date.now() });
+  return { ok: true, id, app_url: appUrl(req), linked_child: Boolean(childId) };
+});
+
+route('GET', '/api/consents', { auth: 'parent' }, (req, res, ctx) => ({
+  settings: portal.settings(), server_ip: portal.SERVER_IP, portal_url: portalUrl(), portal_port: config.portal.port, dns_port: config.dns.port,
+  consents: db.all('SELECT c.*, u.name AS child_name FROM consents c LEFT JOIN users u ON u.id = c.child_id WHERE c.family_id = ? ORDER BY c.id DESC LIMIT 200', ctx.user.family_id)
+    .map((c) => ({ id: c.id, ip: c.ip, kind: c.kind, name: c.name, role: c.role, child_name: c.child_name, user_agent: c.user_agent, accepted_at: c.accepted_at, expires_at: c.expires_at, revoked_at: c.revoked_at, active: !c.revoked_at && c.expires_at > Date.now() })),
+  pending: portal.pendingList(),
+}));
+route('PATCH', '/api/portal/settings', { auth: 'parent' }, async (req, res, ctx) => {
+  const b = await readJson(req);
+  const st = portal.updateSettings({ enabled: b.enabled, consent_days: b.consent_days });
+  S.audit(ctx.user.family_id, ctx.user.id, 'portal_settings', JSON.stringify(st), ctx.ip);
+  return st;
+});
+route('POST', '/api/consents/exempt', { auth: 'parent' }, async (req, res, ctx) => {
+  const b = await readJson(req);
+  const ip = str(b.ip, 'ip', { max: 45 });
+  if (!validIp(ip)) throw bad('invalid_ip');
+  const id = portal.recordConsent({ familyId: ctx.user.family_id, ip, kind: 'exempt', name: b.name ? String(b.name).slice(0, 60) : 'exempt', role: 'device' });
+  S.audit(ctx.user.family_id, ctx.user.id, 'portal_exempt', ip, ctx.ip);
+  return { ok: true, id };
+});
+route('DELETE', '/api/consents/:id', { auth: 'parent' }, (req, res, ctx) => {
+  if (!portal.revoke(Number(ctx.params.id), ctx.user.family_id)) throw new HttpError(404, 'not_found');
+  S.audit(ctx.user.family_id, ctx.user.id, 'consent_revoked', ctx.params.id, ctx.ip);
+  return { ok: true };
+});
+
+// ─── Downloads (public: setup files contain only the server address) ──
+route('GET', '/api/download/info', {}, (req) => ({
+  app_url: appUrl(req), server_ip: portal.SERVER_IP, dns_port: config.dns.port, portal_url: portalUrl(), version: VERSION,
+}));
+route('GET', '/download/windows-setup.cmd', {}, (req, res) => {
+  const url = appUrl(req); const ip = portal.SERVER_IP; const dns53 = config.dns.port === 53;
+  const lines = [
+    '@echo off', 'title AMAN AI - Windows setup', 'echo ==================================================', 'echo   AMAN AI - Family online-safety setup for Windows', 'echo ==================================================', 'echo.',
+    'echo This setup is visible and reversible. It will:',
+    dns53 ? `echo   1. Point this PC's DNS to the AMAN home server ${ip} (needs Administrator)` : 'echo   1. (DNS step skipped: the AMAN DNS filter is not on port 53 yet)',
+    'echo   2. Put an "AMAN" shortcut on the desktop', 'echo   3. Open the AMAN app', 'echo.', 'pause',
+  ];
+  if (dns53) {
+    lines.push('net session >nul 2>&1', 'if errorlevel 1 (', '  echo.', '  echo Please right-click this file and choose "Run as administrator".', '  pause', '  exit /b 1', ')',
+      `powershell -NoProfile -ExecutionPolicy Bypass -Command "Get-NetAdapter | Where-Object {$_.Status -eq 'Up'} | ForEach-Object { Set-DnsClientServerAddress -InterfaceIndex $_.ifIndex -ServerAddresses '${ip}' }"`,
+      'ipconfig /flushdns >nul', `echo DNS set to ${ip}.`);
+  }
+  lines.push(
+    `powershell -NoProfile -ExecutionPolicy Bypass -Command "$d=[Environment]::GetFolderPath('Desktop'); Set-Content -Path (Join-Path $d 'AMAN.url') -Value ('[InternetShortcut]','URL=${url}/','IconIndex=0') -Encoding ASCII"`,
+    'echo Shortcut created on the desktop.', `start "" "${url}/"`, 'echo.',
+    'echo To undo: delete AMAN.url from the desktop' + (dns53 ? ' and run (as admin) in PowerShell:' : '.'),
+    ...(dns53 ? ['echo   Get-NetAdapter ^| Set-DnsClientServerAddress -ResetServerAddresses'] : []),
+    'pause');
+  send(res, 200, lines.join('\r\n') + '\r\n', { 'Content-Type': 'application/octet-stream', 'Content-Disposition': 'attachment; filename="AMAN-Setup.cmd"' });
+});
+const xml = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+const uuidFrom = (seed) => { const h = C.sha256(seed); return `${h.slice(0, 8)}-${h.slice(8, 12)}-4${h.slice(13, 16)}-a${h.slice(17, 20)}-${h.slice(20, 32)}`.toUpperCase(); };
+route('GET', '/download/aman.mobileconfig', {}, (req, res) => {
+  const url = appUrl(req) + '/';
+  let icon = '';
+  try { icon = fs.readFileSync(path.join(config.publicDir, 'icon-192.png')).toString('base64'); } catch { /* optional */ }
+  const plist = `<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+<key>PayloadContent</key><array><dict>
+<key>PayloadType</key><string>com.apple.webClip.managed</string>
+<key>PayloadVersion</key><integer>1</integer>
+<key>PayloadIdentifier</key><string>ae.aman.webclip</string>
+<key>PayloadUUID</key><string>${uuidFrom('clip' + url)}</string>
+<key>PayloadDisplayName</key><string>AMAN</string>
+<key>Label</key><string>أمان</string>
+<key>URL</key><string>${xml(url)}</string>
+<key>IsRemovable</key><true/>
+<key>FullScreen</key><true/>${icon ? `\n<key>Icon</key><data>${icon}</data>` : ''}
+</dict></array>
+<key>PayloadDisplayName</key><string>AMAN AI – أمان</string>
+<key>PayloadDescription</key><string>يضيف أيقونة تطبيق أمان إلى الشاشة الرئيسية. لا يغيّر أي إعدادات أخرى ويمكن حذفه في أي وقت. Adds the AMAN app icon only; removable any time.</string>
+<key>PayloadIdentifier</key><string>ae.aman.profile</string>
+<key>PayloadOrganization</key><string>AMAN AI</string>
+<key>PayloadRemovalDisallowed</key><false/>
+<key>PayloadType</key><string>Configuration</string>
+<key>PayloadUUID</key><string>${uuidFrom('profile' + url)}</string>
+<key>PayloadVersion</key><integer>1</integer>
+</dict></plist>
+`;
+  send(res, 200, plist, { 'Content-Type': 'application/x-apple-aspen-config', 'Content-Disposition': 'attachment; filename="AMAN.mobileconfig"' });
+});
+
 // ─── Server-Sent Events ───────────────────────────────────────────
 route('GET', '/api/events', { auth: 'any' }, (req, res, ctx) => {
   res.writeHead(200, { ...SECURITY_HEADERS, 'Content-Type': 'text/event-stream; charset=utf-8', 'Cache-Control': 'no-store', Connection: 'keep-alive', 'X-Accel-Buffering': 'no' });
@@ -604,8 +740,9 @@ function serveStatic(req, res, pathname) {
 async function handle(req, res) {
   const ctx = { ip: clientIp(req), url: new URL(req.url, 'http://local') };
   try {
-    if (!ctx.url.pathname.startsWith('/api/')) {
+    if (!ctx.url.pathname.startsWith('/api/') && !ctx.url.pathname.startsWith('/download/')) {
       if (req.method !== 'GET' && req.method !== 'HEAD') return send(res, 405, 'method not allowed');
+      if (ctx.url.pathname === '/consent') return serveStatic(req, res, '/portal.html');
       return serveStatic(req, res, ctx.url.pathname);
     }
     rateLimit('ip:' + ctx.ip, config.ipRatePerMin, 60000);
@@ -643,7 +780,8 @@ async function handle(req, res) {
 }
 
 // ─── boot ─────────────────────────────────────────────────────────
-async function start({ port = config.port, host = config.host, dns = config.dns.enabled } = {}) {
+async function start(opts = {}) {
+  const { port = config.port, host = config.host, dns = config.dns.enabled } = opts;
   C.loadMasterKey();
   db.getDb();
   const n = blocklist.loadFile(config.dns.blocklistFile);
@@ -654,12 +792,30 @@ async function start({ port = config.port, host = config.host, dns = config.dns.
   const addr = server.address();
   console.log(`[aman] AMAN AI ${VERSION} listening on http://${host}:${addr.port}  (blocklist: ${n} domains)`);
 
+  // Consent-portal listener (port 80 in production): every unknown URL shows the consent page,
+  // which makes phones/PCs pop up their "Sign in to network" screen automatically.
+  let portalServer = null;
+  if (opts.portal !== false) {
+    const PORTAL_ASSETS = new Set(['/portal.js', '/portal.css', '/icons.js', '/icon.svg', '/icon-192.png', '/icon-512.png']);
+    portalServer = http.createServer((req, res) => {
+      const p = new URL(req.url, 'http://x').pathname;
+      if (p.startsWith('/api/portal/') || p.startsWith('/download/') || PORTAL_ASSETS.has(p)) return handle(req, res);
+      if (req.method !== 'GET' && req.method !== 'HEAD') return send(res, 405, 'method not allowed');
+      return serveStatic(req, res, '/portal.html');
+    });
+    try {
+      await new Promise((resolve, reject) => { portalServer.once('error', reject); portalServer.listen(opts.portalPort ?? config.portal.port, config.portal.host, resolve); });
+      console.log(`[aman] consent portal on http://${portal.SERVER_IP}:${portalServer.address().port}`);
+    } catch (e) { console.error('[aman] consent portal could not start:', e.message); portalServer = null; }
+  }
+
   let dnsHandle = null;
   if (dns) {
     try {
       dnsHandle = await startDnsServer({
         host: config.dns.host, port: config.dns.port, upstream: config.dns.upstream, upstreamPort: config.dns.upstreamPort,
         decide: (domain, ip) => {
+          if (!portal.isAllowed(ip)) { portal.notePending(ip); return { portal: portal.SERVER_IP }; }
           const dev = S.deviceByIp(ip);
           const fid = dev?.family_id || db.get('SELECT id FROM families ORDER BY id LIMIT 1')?.id;
           return decide(blocklist, familyRules(fid), domain);
@@ -667,6 +823,7 @@ async function start({ port = config.port, host = config.host, dns = config.dns.
         onEvent: (e) => {
           if (e.type === 'error') { dnsState.error = e.error; return; }
           dnsState.queries++;
+          if (e.type === 'portal') { dnsState.portal++; return; }
           if (e.type === 'blocked') {
             dnsState.blocked++;
             S.recordDnsBlock({ domain: e.domain, category: e.category, clientIp: e.clientIp, alertCategories: ALERT_CATEGORIES }).catch((err) => console.error('[aman] dns record', err));
@@ -692,7 +849,7 @@ async function start({ port = config.port, host = config.host, dns = config.dns.
   setTimeout(() => S.scheduledJobs().catch((e) => console.error('[aman] jobs', e)), 5000).unref();
   [flush, hb, jobs].forEach((t) => t.unref());
 
-  return { server, port: addr.port, dns: dnsHandle, blocklist, close: () => { server.close(); server.closeAllConnections?.(); dnsHandle?.close(); } };
+  return { server, port: addr.port, portalPort: portalServer?.address().port, dns: dnsHandle, blocklist, close: () => { server.close(); server.closeAllConnections?.(); portalServer?.close(); portalServer?.closeAllConnections?.(); dnsHandle?.close(); } };
 }
 
 if (require.main === module) {

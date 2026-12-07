@@ -60,9 +60,9 @@ before(async () => {
   Object.assign(process.env, {
     AMAN_DATA_DIR: path.join(TMP, 'data'), OLLAMA_URL: `http://127.0.0.1:${op}`, OLLAMA_MODE: 'flagged',
     AMAN_DNS_HOST: '127.0.0.1', AMAN_DNS_PORT: String(dnsPort), AMAN_DNS_UPSTREAM: '127.0.0.1', AMAN_DNS_UPSTREAM_PORT: String(upstreamDns.address().port),
-    AMAN_WHISPER_CMD: `${whisper} {wav}`, AMAN_LOGIN_RATE: '40',
+    AMAN_WHISPER_CMD: `${whisper} {wav}`, AMAN_LOGIN_RATE: '40', AMAN_SERVER_IP: '10.77.0.1',
   });
-  app = await require('../server.js').start({ port: 0, host: '127.0.0.1' });
+  app = await require('../server.js').start({ port: 0, host: '127.0.0.1', portalPort: 0 });
   base = `http://127.0.0.1:${app.port}`;
 });
 after(() => { app?.close(); ollamaMock?.close(); upstreamDns?.close(); });
@@ -285,6 +285,94 @@ test('DNS filter: blocks listed domains, forwards others, family rules override,
   // malformed packets must not crash the server
   const s = dgram.createSocket('udp4'); s.send(Buffer.from([1, 2, 3]), dnsPort, '127.0.0.1', () => s.close());
   assert.equal(await ask('adult-site.test'), '0.0.0.0', 'still alive after malformed packet');
+});
+
+test('consent portal: unconsented device is redirected, consent / exempt / revoke work', async () => {
+  const { buildQuery } = require('../src/dns');
+  // a "new device on the network" = queries from 127.0.0.2 (not a local address of the server)
+  const ask = (name, from = '127.0.0.2') => new Promise((resolve, reject) => {
+    const s = dgram.createSocket('udp4');
+    const timer = setTimeout(() => { s.close(); reject(new Error('timeout ' + name)); }, 3000);
+    s.on('message', (m) => { clearTimeout(timer); s.close(); resolve([...m.subarray(-4)].join('.')); });
+    s.bind(0, from, () => s.send(buildQuery(name), dnsPort, '127.0.0.1'));
+  });
+  const fromDevice = (method, p, body, port = app.port) => new Promise((resolve, reject) => {
+    const data = body ? JSON.stringify(body) : null;
+    const r = http.request({ host: '127.0.0.1', port, path: p, method, localAddress: '127.0.0.2', headers: { 'x-aman': '1', 'content-type': 'application/json', 'user-agent': 'Mozilla/5.0 (iPad; CPU OS 17_0)' } }, (res) => {
+      let b = ''; res.on('data', (c) => { b += c; }); res.on('end', () => resolve({ status: res.statusCode, headers: res.headers, body: b, json: () => JSON.parse(b) }));
+    });
+    r.on('error', reject); if (data) r.write(data); r.end();
+  });
+  // disabled by default → normal DNS
+  assert.equal(await ask('example.net'), '93.184.216.34');
+  const anon = await req('PATCH', '/api/portal/settings', { body: { enabled: true } });
+  assert.equal(anon.status, 401, 'only parents can change portal settings');
+  const child = await req('PATCH', '/api/portal/settings', { jar: 'c1', body: { enabled: true } });
+  assert.equal(child.status, 403);
+  let r = await req('PATCH', '/api/portal/settings', { jar: 'p1', body: { enabled: true, consent_days: 7 } });
+  assert.equal(r.status, 200); assert.equal(r.data.enabled, true);
+  // unconsented device: every name resolves to the server (captive portal)
+  assert.equal(await ask('connectivitycheck.gstatic.com'), '10.77.0.1');
+  assert.equal(await ask('example.net'), '10.77.0.1');
+  // the server itself is never captured
+  assert.equal(await ask('example.net', '127.0.0.1'), '93.184.216.34');
+  // portal listener answers any URL with the consent page (OS "sign in to network")
+  const page = await fromDevice('GET', '/generate_204', null, app.portalPort);
+  assert.equal(page.status, 200); assert.match(page.body, /portal\.js/);
+  assert.equal((await fromDevice('GET', '/portal.js', null, app.portalPort)).status, 200);
+  assert.equal((await fromDevice('GET', '/api/children', null, app.portalPort)).status, 200, 'non-portal API paths on the portal port only show the page');
+  assert.doesNotMatch((await fromDevice('GET', '/api/children', null, app.portalPort)).body, /hamdan/i);
+  let st = (await fromDevice('GET', '/api/portal/status')).json();
+  assert.equal(st.enabled, true); assert.equal(st.consented, false); assert.equal(st.ip, '127.0.0.2');
+  // parent sees it as pending (IP only, no domains)
+  let c = (await req('GET', '/api/consents', { jar: 'p1' })).data;
+  const pend = c.pending.find((p) => p.ip === '127.0.0.2');
+  assert.ok(pend && pend.queries >= 2); assert.equal(JSON.stringify(pend).includes('example'), false);
+  // consent requires explicit agreement; wrong child PIN is rejected
+  assert.equal((await fromDevice('POST', '/api/portal/accept', { name: 'iPad', role: 'child' })).status, 400);
+  assert.equal((await fromDevice('POST', '/api/portal/accept', { name: 'iPad', role: 'child', agree: true, family_code: ids.familyCode, username: 'hamdan', pin: '0000' })).status, 401);
+  r = await fromDevice('POST', '/api/portal/accept', { name: 'Hamdan iPad', role: 'child', agree: true, family_code: ids.familyCode, username: 'hamdan', pin: '1357' });
+  assert.equal(r.status, 200, r.body); assert.equal(r.json().linked_child, true);
+  assert.equal(await ask('example.net'), '93.184.216.34', 'internet works after consent');
+  assert.equal(await ask('adult-site.test'), '0.0.0.0', 'filtering still applies');
+  const devs = (await req('GET', '/api/devices', { jar: 'p1' })).data;
+  assert.ok(devs.some((d) => d.ip === '127.0.0.2' && d.child_id === ids.hamdan && d.kind === 'ipad'), 'device linked to child');
+  c = (await req('GET', '/api/consents', { jar: 'p1' })).data;
+  const mine = c.consents.find((x) => x.ip === '127.0.0.2' && x.active);
+  assert.equal(mine.role, 'child'); assert.equal(mine.child_name, 'Hamdan');
+  assert.ok(mine.expires_at - mine.accepted_at <= 7 * 86400000 + 1000, 'consent period respected');
+  assert.ok(!c.pending.some((p) => p.ip === '127.0.0.2'));
+  // revoke → captured again
+  assert.equal((await req('DELETE', '/api/consents/' + mine.id, { jar: 'p1' })).status, 200);
+  assert.equal(await ask('example.net'), '10.77.0.1');
+  // exempt (e.g. a TV) → allowed
+  assert.equal((await req('POST', '/api/consents/exempt', { jar: 'p1', body: { ip: 'not-an-ip' } })).status, 400);
+  assert.equal((await req('POST', '/api/consents/exempt', { jar: 'p1', body: { ip: '127.0.0.2', name: 'TV' } })).status, 200);
+  assert.equal(await ask('example.net'), '93.184.216.34');
+  st = (await fromDevice('GET', '/api/portal/status')).json();
+  assert.equal(st.consented, true); assert.equal(st.consent.kind, 'exempt');
+  // audit trail + disable again for the remaining tests
+  const audit = (await req('GET', '/api/audit', { jar: 'p1' })).data;
+  assert.ok(audit.some((a) => a.action === 'network_consent') && audit.some((a) => a.action === 'consent_revoked'));
+  await req('PATCH', '/api/portal/settings', { jar: 'p1', body: { enabled: false } });
+});
+
+test('downloads: Windows setup and iOS profile are generated and transparent', async () => {
+  let r = await req('GET', '/download/windows-setup.cmd');
+  assert.equal(r.status, 200);
+  assert.match(r.headers.get('content-disposition'), /AMAN-Setup\.cmd/);
+  assert.match(r.data, /This setup is visible and reversible/);
+  assert.match(r.data, /To undo/);
+  assert.doesNotMatch(r.data, /Set-DnsClientServerAddress -InterfaceIndex/, 'no DNS change while the filter is not on port 53');
+  r = await req('GET', '/download/aman.mobileconfig');
+  assert.equal(r.status, 200);
+  assert.match(r.headers.get('content-type'), /apple-aspen-config/);
+  assert.match(r.data, /com\.apple\.webClip\.managed/);
+  assert.match(r.data, /<key>IsRemovable<\/key><true\/>/);
+  assert.match(r.data, /<key>Icon<\/key><data>/);
+  r = await req('GET', '/api/download/info');
+  assert.equal(r.data.server_ip, '10.77.0.1');
+  assert.equal((await req('GET', '/consent')).status, 200);
 });
 
 test('audio: requires consent; transcribes locally (fake whisper) and analyses', async () => {

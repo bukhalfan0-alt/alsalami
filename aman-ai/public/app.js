@@ -1,5 +1,5 @@
 'use strict';
-/* global I18N, ADVICE, SAMPLES */
+/* global I18N, ADVICE, SAMPLES, AmanIcon */
 (() => {
   // ─── state & utils ────────────────────────────────────────────
   const S = { me: null, family: null, meta: null, lang: localStorage.getItem('aman_lang') || 'ar', es: null, live: false, children: [] };
@@ -58,17 +58,21 @@
     if (s < 86400) return Math.floor(s / 3600) + t('hour_ago');
     return Math.floor(s / 86400) + t('day_ago');
   }
-  const SEV_ICON = { none: '✓', low: 'ℹ', medium: '!', high: '▲', critical: '⛔' };
-  const sevBadge = (s) => el('span', { class: `badge sev-${s}` }, el('span', { 'aria-hidden': 'true' }, SEV_ICON[s] + ' '), t('sev_' + s));
-  const catLabel = (c) => { const x = (S.meta?.categories || {})[c]; return x ? `${x.icon} ${L(x)}` : c; };
+  const ic = (name, size = 18, cls) => AmanIcon(name, { size, class: cls });
+  const SEV_ICON = { none: 'check', low: 'info', medium: 'alert', high: 'shieldAlert', critical: 'octagon' };
+  const sevBadge = (s) => el('span', { class: `badge sev-${s}` }, ic(SEV_ICON[s] || 'info', 14), t('sev_' + s));
+  const catLabel = (c) => { const x = (S.meta?.categories || {})[c]; return x ? L(x) : c; };
+  const catTag = (c) => el('span', { class: `cat cat-${c}` }, el('span', { class: 'cat-ic' }, ic(AmanIcon.CATEGORY[c] || 'shield', 16)), catLabel(c));
+  const PLATFORM_ICON = { roblox: 'gamepad', minecraft: 'gamepad', fortnite: 'gamepad', pubg: 'gamepad', discord: 'message', windows: 'windows', android: 'android', ios: 'phone' };
   const field = (label, input, hint) => el('label', { class: 'field' }, el('span', { class: 'field-label' }, label), input, hint ? el('small', { class: 'hint' }, hint) : null);
   const card = (title, ...body) => el('section', { class: 'card' }, title ? el('h2', { class: 'card-title' }, title) : null, ...body);
-  const btn = (label, onclick, cls = 'btn') => el('button', { class: cls, type: 'button', onclick }, label);
+  const icard = (icon, title, ...body) => el('section', { class: 'card' }, el('h2', { class: 'card-title' }, el('span', { class: 'title-ic' }, ic(icon, 18)), title), ...body);
+  const btn = (label, onclick, cls = 'btn', icon) => el('button', { class: cls, type: 'button', onclick }, icon ? ic(icon, 16) : null, label);
   const childName = (id) => S.children.find((c) => c.id === id)?.name || '—';
 
   // ─── routing ─────────────────────────────────────────────────
   const PARENT_NAV = [
-    ['dashboard', '🏠'], ['alerts', '🔔'], ['children', '👧'], ['analyze', '🔍'], ['network', '🌐'], ['devices', '📱'], ['reports', '📊'], ['integrations', '🧩'], ['settings', '⚙️'],
+    ['dashboard', 'radar'], ['alerts', 'bell'], ['children', 'users'], ['analyze', 'scan'], ['network', 'wifi'], ['devices', 'devices'], ['reports', 'chart'], ['integrations', 'plug'], ['download', 'download'], ['settings', 'sliders'],
   ];
   function go(hash) { if (location.hash !== hash) location.hash = hash; else render(); }
   window.addEventListener('hashchange', render);
@@ -90,15 +94,16 @@
     const app = $('#app'); app.replaceChildren();
     if (!S.me || S.me.role !== 'parent') { app.append(content); return; }
     const nav = el('nav', { class: 'sidenav', 'aria-label': 'main' },
-      el('div', { class: 'brand' }, el('img', { src: '/icon.svg', alt: '', width: 34, height: 34 }), el('div', {}, el('strong', {}, t('app')), el('small', {}, 'AMAN AI'))),
-      PARENT_NAV.map(([k, ic]) => el('a', { href: '#/' + k, class: 'nav-item' + (active === k ? ' active' : ''), 'aria-current': active === k ? 'page' : null }, el('span', { class: 'nav-ic', 'aria-hidden': 'true' }, ic), el('span', { class: 'nav-tx' }, t('nav_' + k)))));
+      el('div', { class: 'brand' }, el('img', { src: '/icon.svg', alt: '', width: 38, height: 38 }), el('div', {}, el('strong', {}, t('app')), el('small', {}, 'AMAN AI · ' + t('protection_center')))),
+      el('div', { class: 'nav-list' }, PARENT_NAV.map(([k, icon]) => el('a', { href: '#/' + k, class: 'nav-item' + (active === k ? ' active' : ''), 'aria-current': active === k ? 'page' : null }, el('span', { class: 'nav-ic' }, ic(icon, 20)), el('span', { class: 'nav-tx' }, t('nav_' + k))))),
+      el('div', { class: 'nav-foot' }, ic('lock', 14), t('local_only')));
     const top = el('header', { class: 'topbar' },
-      el('div', { class: 'topbar-title' }, el('h1', {}, t('nav_' + active))),
+      el('div', { class: 'topbar-title' }, el('span', { class: 'topbar-ic' }, ic((PARENT_NAV.find((x) => x[0] === active) || [0, 'shield'])[1], 20)), el('h1', {}, t('nav_' + active))),
       el('div', { class: 'topbar-actions' },
         el('span', { class: 'live ' + (S.live ? 'on' : 'off'), title: S.live ? t('live') : t('offline') }, el('span', { class: 'dot' }), S.live ? t('live') : t('offline')),
-        'Notification' in window && Notification.permission !== 'granted' ? btn('🔔 ' + t('enable_notif'), async () => { await Notification.requestPermission(); render(); }, 'btn btn-ghost btn-sm') : null,
-        btn(t('lang_switch'), switchLang, 'btn btn-ghost btn-sm'),
-        btn(t('logout'), logout, 'btn btn-ghost btn-sm')));
+        'Notification' in window && Notification.permission !== 'granted' ? btn(t('enable_notif'), async () => { await Notification.requestPermission(); render(); }, 'btn btn-ghost btn-sm', 'bell') : null,
+        btn(t('lang_switch'), switchLang, 'btn btn-ghost btn-sm', 'languages'),
+        btn(t('logout'), logout, 'btn btn-ghost btn-sm', 'logout')));
     app.append(el('div', { class: 'layout' }, nav, el('div', { class: 'main' }, top, el('main', { id: 'page', class: 'page' }, content))));
   }
 
@@ -111,13 +116,14 @@
       if (!S.me) {
         try { const r = await api('GET', '/api/me'); S.me = r.user; S.family = r.family; if (r.user.lang && !localStorage.getItem('aman_lang')) { S.lang = r.user.lang; applyLang(); } connectEvents(); } catch { /* not logged in */ }
       }
+      if (page === 'download' && (!S.me || S.me.role !== 'parent')) { const c = await viewDownload(); return shell(null, el('div', { class: 'public-page' }, publicTop(), c)); }
       if (!S.me) {
         const st = await api('GET', '/api/setup/status');
         return st.needsSetup ? viewSetup() : viewLogin();
       }
       if (S.me.role === 'child') return viewKid();
       S.children = await api('GET', '/api/children');
-      const views = { dashboard: viewDashboard, alerts: viewAlerts, children: viewChildren, child: viewChild, analyze: viewAnalyze, network: viewNetwork, devices: viewDevices, integrations: viewIntegrations, reports: viewReports, settings: viewSettings };
+      const views = { download: viewDownload, dashboard: viewDashboard, alerts: viewAlerts, children: viewChildren, child: viewChild, analyze: viewAnalyze, network: viewNetwork, devices: viewDevices, integrations: viewIntegrations, reports: viewReports, settings: viewSettings };
       const v = views[page] || viewDashboard;
       shell(views[page] ? (page === 'child' ? 'children' : page) : 'dashboard', el('div', { class: 'loading' }, t('loading')));
       const content = await v(arg);
@@ -170,9 +176,10 @@
   function authFrame(...content) {
     return el('div', { class: 'auth' },
       el('div', { class: 'auth-hero' },
-        el('img', { src: '/icon.svg', alt: '', width: 72, height: 72 }),
+        el('div', { class: 'radar radar-lg', 'aria-hidden': 'true' }, el('span', { class: 'radar-sweep' }), el('span', { class: 'radar-ring r1' }), el('span', { class: 'radar-ring r2' }), el('span', { class: 'radar-blip b1' }), el('span', { class: 'radar-blip b2' }), ic('shieldCheck', 54, 'radar-core')),
         el('h1', {}, t('app_full')), el('p', {}, t('tagline')),
-        btn(t('lang_switch'), switchLang, 'btn btn-ghost btn-sm')),
+        el('ul', { class: 'hero-points' }, [['cpu', 'hp_local'], ['eye', 'hp_detect'], ['wifi', 'hp_network'], ['lock', 'hp_privacy']].map(([i, k]) => el('li', {}, el('span', { class: 'hp-ic' }, ic(i, 18)), t(k)))),
+        el('div', { class: 'row gap wrap' }, btn(t('lang_switch'), switchLang, 'btn btn-ghost btn-sm', 'languages'), el('a', { class: 'btn btn-ghost btn-sm', href: '#/download' }, ic('download', 16), t('nav_download')))),
       el('div', { class: 'auth-card card' }, ...content));
   }
 
@@ -196,8 +203,8 @@
     const tabs = el('div', { class: 'tabs', role: 'tablist' });
     const draw = () => {
       tabs.replaceChildren(
-        el('button', { class: 'tab' + (mode === 'parent' ? ' active' : ''), role: 'tab', type: 'button', onclick: () => { mode = 'parent'; draw(); } }, '👨‍👩‍👧 ' + t('parent')),
-        el('button', { class: 'tab' + (mode === 'child' ? ' active' : ''), role: 'tab', type: 'button', onclick: () => { mode = 'child'; draw(); } }, '🧒 ' + t('child')));
+        el('button', { class: 'tab' + (mode === 'parent' ? ' active' : ''), role: 'tab', type: 'button', onclick: () => { mode = 'parent'; draw(); } }, ic('userCheck', 18), t('parent')),
+        el('button', { class: 'tab' + (mode === 'child' ? ' active' : ''), role: 'tab', type: 'button', onclick: () => { mode = 'child'; draw(); } }, ic('gamepad', 18), t('child')));
       const submit = async (e) => {
         e.preventDefault();
         const d = Object.fromEntries(new FormData(e.target));
@@ -223,23 +230,45 @@
 
   // ─── dashboard ───────────────────────────────────────────────
   async function viewDashboard() {
-    const d = await api('GET', '/api/dashboard');
-    const kpi = (label, value, cls = '') => el('div', { class: 'kpi ' + cls }, el('div', { class: 'kpi-value' }, String(value)), el('div', { class: 'kpi-label' }, label));
+    const [d, sys] = await Promise.all([api('GET', '/api/dashboard'), api('GET', '/api/system').catch(() => null)]);
+    const kpi = (icon, label, value, cls = '') => el('div', { class: 'kpi ' + cls }, el('div', { class: 'kpi-ic' }, ic(icon, 22)), el('div', {}, el('div', { class: 'kpi-value' }, String(value)), el('div', { class: 'kpi-label' }, label)));
+    const threat = d.totals.critical_open ? 'critical' : d.totals.open ? 'watch' : 'safe';
+    const layer = (icon, name, ok, detail) => el('li', { class: 'layer ' + (ok === true ? 'ok' : ok === false ? 'off' : 'warn') },
+      el('span', { class: 'layer-ic' }, ic(icon, 20)), el('span', { class: 'layer-tx' }, el('strong', {}, name), el('small', {}, detail)),
+      el('span', { class: 'layer-st' }, ic(ok === true ? 'check' : ok === false ? 'x' : 'info', 14), ok === true ? t('layer_on') : ok === false ? t('layer_off') : t('layer_partial')));
+    const layers = sys ? [
+      layer('scan', t('layer_engine'), true, t('layer_engine_d')),
+      layer('cpu', t('layer_ai'), sys.ollama.ok ? true : null, sys.ollama.ok ? sys.ollama.model : t('layer_ai_off')),
+      layer('wifi', t('layer_dns'), sys.dns.running, sys.dns.running ? `UDP ${sys.dns.port} · ${sys.dns.blocklist_size} ${t('domains')}` : (sys.dns.error || t('layer_off'))),
+      layer('userCheck', t('layer_portal'), sys.portal.enabled ? true : null, sys.portal.enabled ? `${t('port')} ${sys.portal.port}` : t('layer_portal_off')),
+      layer('bell', t('layer_notify'), true, sys.notifications.ntfy ? 'SSE + ntfy' : 'SSE'),
+      layer('lock', t('layer_crypto'), true, 'AES-256-GCM'),
+    ] : [];
+    const hero = el('section', { class: 'hero hero-' + threat },
+      el('div', { class: 'hero-main' },
+        el('div', { class: 'radar', 'aria-hidden': 'true' }, el('span', { class: 'radar-sweep' }), el('span', { class: 'radar-ring r1' }), el('span', { class: 'radar-ring r2' }), d.totals.open ? el('span', { class: 'radar-blip b1' }) : null, d.totals.critical_open ? el('span', { class: 'radar-blip b2 crit' }) : null, ic(threat === 'safe' ? 'shieldCheck' : 'shieldAlert', 46, 'radar-core')),
+        el('div', { class: 'hero-text' },
+          el('span', { class: 'hero-kicker' }, ic('activity', 14), t('protection_center')),
+          el('h2', {}, t('status_' + threat)),
+          el('p', {}, `${d.children.length} ${t('children_protected')} · ${d.totals.analyzed_7d} ${t('kpi_analyzed')} · ${d.totals.dns_blocked_7d} ${t('kpi_blocked')}`),
+          el('div', { class: 'row gap wrap' }, el('a', { class: 'btn btn-light btn-sm', href: '#/alerts' }, ic('bell', 16), t('nav_alerts')), el('a', { class: 'btn btn-glass btn-sm', href: '#/network' }, ic('wifi', 16), t('nav_network'))))),
+      layers.length ? el('ul', { class: 'layers' }, layers) : null);
     return el('div', { class: 'stack' },
+      hero,
       el('div', { class: 'kpis' },
-        kpi(t('kpi_open'), d.totals.open, d.totals.open ? 'kpi-warn' : ''),
-        kpi(t('kpi_critical'), d.totals.critical_open, d.totals.critical_open ? 'kpi-crit' : ''),
-        kpi(t('kpi_analyzed'), d.totals.analyzed_7d),
-        kpi(t('kpi_blocked'), d.totals.dns_blocked_7d)),
-      card(t('children'), d.children.length ? el('div', { class: 'child-grid' }, d.children.map((c) =>
+        kpi('bell', t('kpi_open'), d.totals.open, d.totals.open ? 'kpi-warn' : ''),
+        kpi('octagon', t('kpi_critical'), d.totals.critical_open, d.totals.critical_open ? 'kpi-crit' : ''),
+        kpi('message', t('kpi_analyzed'), d.totals.analyzed_7d, 'kpi-info'),
+        kpi('globe', t('kpi_blocked'), d.totals.dns_blocked_7d, 'kpi-net')),
+      icard('users', t('children'), d.children.length ? el('div', { class: 'child-grid' }, d.children.map((c) =>
         el('a', { class: 'child-card', href: '#/child/' + c.id },
           el('div', { class: 'avatar' }, c.avatar),
-          el('div', { class: 'child-meta' }, el('strong', {}, c.name), el('small', {}, `${c.age} ${t('years')} · ${t('open_alerts')}: ${c.open_alerts} · 📱 ${c.devices}`)),
+          el('div', { class: 'child-meta' }, el('strong', {}, c.name), el('small', {}, `${c.age} ${t('years')} · ${t('open_alerts')}: ${c.open_alerts} · ${c.devices} ${t('devices')}`)),
           sevBadge(c.worst)))) : el('p', { class: 'muted' }, t('no_children'), ' ', el('a', { href: '#/children' }, t('add_child')))),
       el('div', { class: 'grid-2' },
-        card(t('alerts_7d'), barChart(d.days.map((x) => ({ label: x.day.slice(5), value: x.alerts })))),
-        card(t('by_category'), d.by_category.length ? hbars(d.by_category.map((x) => ({ label: catLabel(x.category), value: x.n }))) : el('p', { class: 'muted' }, t('no_alerts')))),
-      card(t('recent_alerts'), d.recent.length ? el('div', { class: 'alert-list' }, d.recent.map((a) => alertRow(a, true))) : el('p', { class: 'muted' }, t('no_alerts'))));
+        icard('chart', t('alerts_7d'), barChart(d.days.map((x) => ({ label: x.day.slice(5), value: x.alerts })))),
+        icard('radar', t('by_category'), d.by_category.length ? hbars(d.by_category.map((x) => ({ label: catLabel(x.category), value: x.n, icon: AmanIcon.CATEGORY[x.category] }))) : el('p', { class: 'muted' }, t('no_alerts')))),
+      icard('activity', t('recent_alerts'), d.recent.length ? el('div', { class: 'alert-list' }, d.recent.map((a) => alertRow(a, true))) : el('p', { class: 'muted' }, t('no_alerts'))));
   }
 
   // Single-series vertical bar chart (SVG) with hover tooltip + table fallback.
@@ -275,7 +304,7 @@
     return el('div', { class: 'hbars' }, data.map((d) => {
       const fill = el('div', { class: 'hbar-fill' });
       fill.style.width = Math.max(3, (d.value / max) * 100) + '%';
-      return el('div', { class: 'hbar' }, el('span', { class: 'hbar-label' }, d.label), el('div', { class: 'hbar-track' }, fill), el('span', { class: 'hbar-val' }, String(d.value)));
+      return el('div', { class: 'hbar' }, el('span', { class: 'hbar-label' }, d.icon ? ic(d.icon, 15) : null, d.label), el('div', { class: 'hbar-track' }, fill), el('span', { class: 'hbar-val' }, String(d.value)));
     }));
   }
 
@@ -283,7 +312,7 @@
   function alertRow(a, compact = false) {
     const head = el('div', { class: 'alert-head' },
       sevBadge(a.severity),
-      el('strong', { class: 'alert-cat' }, catLabel(a.category)),
+      el('strong', { class: 'alert-cat' }, catTag(a.category)),
       el('span', { class: 'muted' }, `${childName(a.child_id)} · ${t('src_' + a.source)}${a.platform && a.platform !== a.source && a.source !== 'dns' ? ' · ' + a.platform : ''}`),
       el('span', { class: 'alert-time', title: fmtTime(a.created_at) }, ago(a.created_at)),
       a.status !== 'new' ? el('span', { class: 'pill' }, t('st_' + a.status)) : el('span', { class: 'pill pill-new' }, t('st_new')));
@@ -301,16 +330,16 @@
           el('div', { class: 'bubble flagged' + (ex.message.direction === 'out' ? ' out' : '') }, ex.message.sender ? el('b', {}, ex.message.sender + ': ') : null, ex.message.text)));
       }
     }
-    if (a.location) body.append(el('h4', {}, t('location')), el('p', {}, el('a', { href: `geo:${a.location.lat},${a.location.lng}` }, `📍 ${a.location.lat.toFixed(5)}, ${a.location.lng.toFixed(5)}`), a.location.accuracy ? ` (±${Math.round(a.location.accuracy)}m)` : ''));
+    if (a.location) body.append(el('h4', {}, t('location')), el('p', {}, el('a', { href: `geo:${a.location.lat},${a.location.lng}` }, ic('pin', 16), ` ${a.location.lat.toFixed(5)}, ${a.location.lng.toFixed(5)}`), a.location.accuracy ? ` (±${Math.round(a.location.accuracy)}m)` : ''));
     else if (a.source === 'sos') body.append(el('p', { class: 'muted' }, t('no_location')));
     const adv = ADVICE[a.category];
-    if (adv) body.append(el('div', { class: 'advice' }, el('strong', {}, '💡 ' + t('advice') + ' '), L(adv)));
+    if (adv) body.append(el('div', { class: 'advice' }, el('strong', {}, ic('bulb', 16), ' ' + t('advice') + ' '), L(adv)));
     const note = el('textarea', { rows: 2, maxlength: 2000, placeholder: t('note'), class: 'note' });
     note.value = a.note || '';
     const update = async (patch) => { try { await api('PATCH', '/api/alerts/' + a.id, patch); toast(t('saved'), 'ok'); render(); } catch (e) { toast(errMsg(e), 'warn'); } };
     body.append(el('div', { class: 'row gap' },
-      a.status === 'new' ? btn('👁 ' + t('ack'), () => update({ status: 'ack' }), 'btn btn-sm') : null,
-      a.status !== 'resolved' ? btn('✓ ' + t('resolve'), () => update({ status: 'resolved' }), 'btn btn-sm btn-primary') : btn(t('reopen'), () => update({ status: 'new' }), 'btn btn-sm')),
+      a.status === 'new' ? btn(t('ack'), () => update({ status: 'ack' }), 'btn btn-sm', 'eye') : null,
+      a.status !== 'resolved' ? btn(t('resolve'), () => update({ status: 'resolved' }), 'btn btn-sm btn-primary', 'check') : btn(t('reopen'), () => update({ status: 'new' }), 'btn btn-sm')),
     field(t('note'), note), btn(t('save_note'), () => update({ note: note.value }), 'btn btn-sm btn-ghost'));
     return details;
   }
@@ -377,7 +406,7 @@
     return el('div', { class: 'stack' },
       el('div', { class: 'child-header card' }, el('div', { class: 'avatar big' }, c.avatar), el('div', {}, el('h2', {}, c.name), el('p', { class: 'muted' }, `@${c.username} · ${c.age} ${t('years')}`))),
       el('div', { class: 'grid-2' },
-        card(t('edit'), childForm(() => render(), c), el('hr'), btn('🗑 ' + t('delete'), async () => { if (confirm(t('delete_child_confirm'))) { await api('DELETE', '/api/children/' + c.id); go('#/children'); } }, 'btn btn-danger btn-sm')),
+        card(t('edit'), childForm(() => render(), c), el('hr'), btn(t('delete'), async () => { if (confirm(t('delete_child_confirm'))) { await api('DELETE', '/api/children/' + c.id); go('#/children'); } }, 'btn btn-danger btn-sm', 'trash')),
         card(t('how_protects'), el('p', { class: 'muted' }, t('child_view_note')), el('ul', { class: 'kid-list' }, Array.from({ length: n }, (_, i) => el('li', {}, t(`kid_${band}_${i + 1}`)))),
           el('h3', {}, t('devices')), myDevices.length ? el('ul', {}, myDevices.map((d) => el('li', {}, `${d.name} (${d.kind}) ${d.ip ? '· ' + d.ip : ''}`))) : el('p', { class: 'muted' }, '—'), el('a', { href: '#/devices', class: 'btn btn-sm btn-ghost' }, t('add_device')))),
       card(t('nav_alerts'), alerts.length ? el('div', { class: 'alert-list' }, alerts.map((a) => alertRow(a))) : el('p', { class: 'muted' }, t('no_alerts'))));
@@ -416,59 +445,140 @@
       card(t('analyze_title'), el('p', { class: 'muted' }, t('analyze_help')),
         el('div', { class: 'chips' }, el('span', { class: 'muted' }, t('samples') + ': '), SAMPLES.map((s) => btn(L({ ar: s.label_ar, en: s.label_en }), () => { ta.value = s.text; run(); }, 'chip chip-btn'))),
         ta,
-        el('div', { class: 'row gap wrap' }, field(t('for_child'), childSel), el('label', { class: 'check' }, save, ' ', t('save_alerts')), btn('🔍 ' + t('analyze_btn'), run, 'btn btn-primary')),
+        el('div', { class: 'row gap wrap' }, field(t('for_child'), childSel), el('label', { class: 'check' }, save, ' ', t('save_alerts')), btn(t('analyze_btn'), run, 'btn btn-primary', 'scan')),
         out),
       card(t('audio_title'), el('p', { class: 'muted' }, t('audio_help')),
-        el('div', { class: 'row gap wrap' }, field(t('for_child'), audioChild), field('🎙', file)),
+        el('div', { class: 'row gap wrap' }, field(t('for_child'), audioChild), field(t('audio_file'), file)),
         el('label', { class: 'check' }, consent, ' ', t('consent')),
-        btn(t('upload'), upload, 'btn btn-primary'), audioOut));
+        btn(t('upload'), upload, 'btn btn-primary', 'mic'), audioOut));
   }
 
   function renderAnalysis(r) {
     const wrap = el('div', { class: 'analysis' });
     wrap.append(el('div', { class: 'row gap center' }, el('strong', {}, t('overall') + ': '), sevBadge(r.severity), r.category ? el('span', {}, catLabel(r.category)) : null, el('span', { class: 'muted' }, `score ${Number(r.score).toFixed(2)}`), r.saved ? el('span', { class: 'pill pill-new' }, `${t('alerts')}: ${r.alerts.length}`) : null));
     for (const e of r.escalations || []) {
-      wrap.append(el('div', { class: 'escalation' }, el('strong', {}, `⚠ ${t('escalation')} — ${e.sender}`), el('div', { class: 'stages' }, e.stages.map((s) => el('span', { class: 'chip' }, L(S.meta.stages[s]))))));
+      wrap.append(el('div', { class: 'escalation' }, el('strong', {}, ic('alert', 16), ` ${t('escalation')} — ${e.sender}`), el('div', { class: 'stages' }, e.stages.map((s) => el('span', { class: 'chip' }, L(S.meta.stages[s]))))));
     }
-    if (r.llm) wrap.append(el('div', { class: 'advice' }, el('strong', {}, '🤖 ' + t('llm_opinion') + ': '), `${catLabel(r.llm.category)} · ${Math.round(r.llm.risk * 100)}% — `, S.lang === 'ar' ? r.llm.explanation_ar : r.llm.explanation_en));
+    if (r.llm) wrap.append(el('div', { class: 'advice' }, el('strong', {}, ic('cpu', 16), ' ' + t('llm_opinion') + ': '), `${catLabel(r.llm.category)} · ${Math.round(r.llm.risk * 100)}% — `, S.lang === 'ar' ? r.llm.explanation_ar : r.llm.explanation_en));
     else if (r.score >= 0.25) wrap.append(el('p', { class: 'muted small' }, t('llm_unavailable')));
     wrap.append(el('div', { class: 'chat' }, r.messages.map((m) => el('div', { class: `bubble ${m.direction === 'out' ? 'out' : ''} sev-bg-${m.result.severity}` },
       el('div', { class: 'bubble-head' }, el('b', {}, m.sender), m.result.severity !== 'none' ? sevBadge(m.result.severity) : null),
       el('div', {}, m.text),
-      m.result.matches.length ? el('div', { class: 'reasons-inline' }, m.result.matches.map((x) => el('span', { class: 'chip' }, `${catLabel(x.cat)}: ${S.lang === 'ar' ? x.d_ar : x.d_en}`))) : null,
-      m.result.context.gaming && m.result.matches.some((x) => x.cat === 'threat') ? el('small', { class: 'muted' }, S.lang === 'ar' ? '🎮 سياق ألعاب — خُفّضت الخطورة' : '🎮 Gaming context — risk reduced') : null))));
+      m.result.matches.length ? el('div', { class: 'reasons-inline' }, m.result.matches.map((x) => el('span', { class: 'chip' }, ic(AmanIcon.CATEGORY[x.cat] || 'shield', 13), ` ${catLabel(x.cat)}: ${S.lang === 'ar' ? x.d_ar : x.d_en}`))) : null,
+      m.result.context.gaming && m.result.matches.some((x) => x.cat === 'threat') ? el('small', { class: 'muted' }, S.lang === 'ar' ? 'سياق ألعاب — خُفّضت الخطورة' : 'Gaming context — risk reduced') : null))));
     return wrap;
   }
 
   // ─── network ─────────────────────────────────────────────────
   async function viewNetwork() {
-    const n = await api('GET', '/api/network');
+    const [n, cons] = await Promise.all([api('GET', '/api/network'), api('GET', '/api/consents')]);
     const domain = el('input', { placeholder: 'example.com', dir: 'ltr' });
     const checkOut = el('span');
     const ruleDomain = el('input', { placeholder: 'example.com', dir: 'ltr' });
     const ruleAction = el('select', {}, el('option', { value: 'block' }, t('block')), el('option', { value: 'allow' }, t('allow')));
     const kv = (k, v) => el('div', { class: 'kv' }, el('span', { class: 'muted' }, k), el('strong', {}, v));
     return el('div', { class: 'stack' },
-      card(t('net_title'),
+      portalCard(cons),
+      icard('wifi', t('net_title'),
         el('div', { class: 'kv-grid' },
-          kv(t('status'), n.dns.running ? '🟢 ' + t('dns_running') : '🔴 ' + t('dns_stopped') + (n.dns.error ? ` (${n.dns.error})` : '')),
+          kv(t('status'), el('span', { class: 'st ' + (n.dns.running ? 'st-on' : 'st-off') }, n.dns.running ? t('dns_running') : t('dns_stopped') + (n.dns.error ? ` (${n.dns.error})` : ''))),
           kv(t('dns_port'), `UDP ${n.dns.port}`), kv(t('upstream'), n.dns.upstream), kv(t('blocklist_size'), n.dns.blocklist_size),
           kv(t('queries'), n.dns.queries), kv(t('blocked'), n.dns.blocked)),
         el('div', { class: 'chips' }, Object.entries(n.dns.categories).map(([c, k]) => el('span', { class: 'chip' }, `${L(S.meta.dns_categories[c]) || c}: ${k}`))),
         el('details', {}, el('summary', {}, t('dns_setup')), el('p', {}, t('dns_setup_text')))),
       el('div', { class: 'grid-2' },
-        card(t('check_domain'), el('div', { class: 'row gap' }, domain, btn(t('check'), async () => {
+        icard('scan', t('check_domain'), el('div', { class: 'row gap' }, domain, btn(t('check'), async () => {
           const r = await api('GET', '/api/network/check?domain=' + encodeURIComponent(domain.value));
-          checkOut.replaceChildren(r.blocked ? el('span', { class: 'badge sev-high' }, `⛔ ${t('blocked')} — ${L(S.meta.dns_categories[r.category]) || r.category}`) : el('span', { class: 'badge sev-none' }, '✓ ' + t('allow')));
+          checkOut.replaceChildren(r.blocked ? el('span', { class: 'badge sev-high' }, ic('octagon', 14), `${t('blocked')} — ${L(S.meta.dns_categories[r.category]) || r.category}`) : el('span', { class: 'badge sev-none' }, ic('check', 14), t('allow')));
         }, 'btn')), checkOut),
-        card(t('family_rules'), el('div', { class: 'row gap' }, ruleDomain, ruleAction, btn(t('add'), async () => {
+        icard('shield', t('family_rules'), el('div', { class: 'row gap' }, ruleDomain, ruleAction, btn(t('add'), async () => {
           try { await api('POST', '/api/network/rules', { domain: ruleDomain.value, action: ruleAction.value }); render(); } catch (e) { toast(errMsg(e), 'warn'); }
         }, 'btn btn-primary')),
-        el('ul', { class: 'rules' }, n.rules.map((r) => el('li', {}, el('span', { class: 'badge ' + (r.action === 'block' ? 'sev-high' : 'sev-none') }, t(r.action)), ' ', el('code', {}, r.domain), ' ', btn('✕', async () => { await api('DELETE', '/api/network/rules/' + r.id); render(); }, 'btn btn-sm btn-ghost')))))),
-      card(t('recent_blocks'), n.recent.length ? el('div', { class: 'table-wrap' }, el('table', { class: 'table' },
+        el('ul', { class: 'rules' }, n.rules.map((r) => el('li', {}, el('span', { class: 'badge ' + (r.action === 'block' ? 'sev-high' : 'sev-none') }, t(r.action)), ' ', el('code', {}, r.domain), ' ', btn('', async () => { await api('DELETE', '/api/network/rules/' + r.id); render(); }, 'btn btn-sm btn-ghost btn-icon', 'x')))))),
+      icard('octagon', t('recent_blocks'), n.recent.length ? el('div', { class: 'table-wrap' }, el('table', { class: 'table' },
         el('thead', {}, el('tr', {}, el('th', {}, t('when')), el('th', {}, t('domain')), el('th', {}, t('category')), el('th', {}, t('child')), el('th', {}, t('device_ip')))),
         el('tbody', {}, n.recent.map((r) => el('tr', {}, el('td', {}, ago(r.created_at)), el('td', { dir: 'ltr' }, r.domain), el('td', {}, L(S.meta.dns_categories[r.category]) || r.category), el('td', {}, r.child_name || t('unknown_device')), el('td', { dir: 'ltr' }, r.client_ip)))))) : el('p', { class: 'muted' }, '—')));
   }
+
+
+  function portalCard(c) {
+    const enabled = el('input', { type: 'checkbox', checked: c.settings.enabled, class: 'switch' });
+    const days = el('input', { type: 'number', min: 1, max: 365, value: c.settings.consent_days, class: 'input-sm' });
+    const save = async () => { try { await api('PATCH', '/api/portal/settings', { enabled: enabled.checked, consent_days: Number(days.value) }); toast(t('saved'), 'ok'); render(); } catch (e) { toast(errMsg(e), 'warn'); } };
+    enabled.addEventListener('change', save);
+    const exIp = el('input', { placeholder: '192.168.1.50', dir: 'ltr' });
+    const exName = el('input', { placeholder: t('exempt_name_ph'), maxlength: 60 });
+    const exempt = async (ip, name) => { try { await api('POST', '/api/consents/exempt', { ip, name }); toast(t('saved'), 'ok'); render(); } catch (e) { toast(errMsg(e), 'warn'); } };
+    const active = c.consents.filter((x) => x.active);
+    const roleIc = { child: 'gamepad', adult: 'userCheck', guest: 'users', device: 'server' };
+    return el('section', { class: 'card portal-card' + (c.settings.enabled ? ' on' : '') },
+      el('div', { class: 'portal-head' },
+        el('div', { class: 'portal-badge' }, ic('userCheck', 28)),
+        el('div', { class: 'portal-title' }, el('h2', { class: 'card-title' }, t('portal_title')), el('p', { class: 'muted' }, t('portal_help'))),
+        el('label', { class: 'toggle' }, enabled, el('span', { class: 'toggle-ui', 'aria-hidden': 'true' }), el('span', {}, c.settings.enabled ? t('layer_on') : t('layer_off')))),
+      el('div', { class: 'kv-grid' },
+        el('div', { class: 'kv' }, el('span', { class: 'muted' }, t('portal_url')), el('a', { href: c.portal_url, target: '_blank', rel: 'noopener', dir: 'ltr' }, c.portal_url)),
+        el('div', { class: 'kv' }, el('span', { class: 'muted' }, t('consent_days')), el('div', { class: 'row gap center' }, days, btn(t('save'), save, 'btn btn-sm'))),
+        el('div', { class: 'kv' }, el('span', { class: 'muted' }, t('consented_devices')), el('strong', {}, String(active.length))),
+        el('div', { class: 'kv' }, el('span', { class: 'muted' }, t('pending_devices')), el('strong', {}, String(c.pending.length)))),
+      c.dns_port !== 53 || c.portal_port !== 80 ? el('p', { class: 'notice' }, ic('info', 16), t('portal_ports_note').replace('{dns}', c.dns_port).replace('{http}', c.portal_port)) : null,
+      el('details', { class: 'how' }, el('summary', {}, t('portal_how')), el('ol', {}, [1, 2, 3, 4].map((i) => el('li', {}, t('portal_how_' + i))))),
+      c.pending.length ? el('div', {}, el('h4', {}, ic('clock', 15), ' ', t('pending_devices')), el('div', { class: 'table-wrap' }, el('table', { class: 'table' },
+        el('thead', {}, el('tr', {}, el('th', {}, 'IP'), el('th', {}, t('first_seen')), el('th', {}, t('queries')), el('th', {}, ''))),
+        el('tbody', {}, c.pending.map((p) => el('tr', {}, el('td', { dir: 'ltr' }, p.ip), el('td', {}, ago(p.first_seen)), el('td', {}, String(p.queries)), el('td', {}, btn(t('exempt'), () => exempt(p.ip, t('exempt_device')), 'btn btn-sm', 'check')))))))) : null,
+      el('h4', {}, ic('shieldCheck', 15), ' ', t('consents_list')),
+      c.consents.length ? el('div', { class: 'table-wrap' }, el('table', { class: 'table' },
+        el('thead', {}, el('tr', {}, el('th', {}, t('name')), el('th', {}, t('role')), el('th', {}, 'IP'), el('th', {}, t('when')), el('th', {}, t('status')), el('th', {}, ''))),
+        el('tbody', {}, c.consents.slice(0, 50).map((x) => el('tr', { class: x.active ? '' : 'dim' },
+          el('td', {}, x.name || '—', x.child_name ? el('small', { class: 'muted' }, ` → ${x.child_name}`) : null),
+          el('td', {}, el('span', { class: 'role-tag' }, ic(roleIc[x.role] || 'users', 14), t('role_' + x.role))),
+          el('td', { dir: 'ltr' }, x.ip), el('td', {}, ago(x.accepted_at)),
+          el('td', {}, x.active ? el('span', { class: 'badge sev-none' }, ic('check', 13), x.kind === 'exempt' ? t('exempt') : t('active')) : el('span', { class: 'pill' }, x.revoked_at ? t('revoked') : t('expired'))),
+          el('td', {}, x.active ? btn(t('revoke'), async () => { if (confirm(t('revoke') + '?')) { await api('DELETE', '/api/consents/' + x.id); render(); } }, 'btn btn-sm btn-ghost', 'x') : null)))))) : el('p', { class: 'muted' }, '—'),
+      el('details', { class: 'how' }, el('summary', {}, t('exempt_add')), el('p', { class: 'muted small' }, t('exempt_help')),
+        el('div', { class: 'row gap wrap' }, exIp, exName, btn(t('exempt'), () => exempt(exIp.value.trim(), exName.value.trim() || t('exempt_device')), 'btn btn-primary', 'plus'))));
+  }
+
+  // ─── download / install ──────────────────────────────────────
+  function publicTop() {
+    return el('header', { class: 'public-top' }, el('a', { class: 'brand', href: '#/' }, el('img', { src: '/icon.svg', alt: '', width: 36, height: 36 }), el('div', {}, el('strong', {}, t('app')), el('small', {}, 'AMAN AI'))),
+      el('div', { class: 'row gap' }, btn(t('lang_switch'), switchLang, 'btn btn-ghost btn-sm', 'languages'), el('a', { class: 'btn btn-primary btn-sm', href: '#/login' }, ic('userCheck', 16), t('login'))));
+  }
+  let installEvt = null;
+  window.addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); installEvt = e; });
+  async function viewDownload() {
+    const info = await api('GET', '/api/download/info');
+    const ua = navigator.userAgent;
+    const mine = /iPad|Macintosh.*Mobile/.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1) ? 'ipad' : /iPhone/.test(ua) ? 'iphone' : /Android/.test(ua) ? 'android' : /Windows/.test(ua) ? 'windows' : 'other';
+    const standalone = window.matchMedia?.('(display-mode: standalone)').matches;
+    const install = async () => {
+      if (installEvt) { installEvt.prompt(); const r = await installEvt.userChoice; if (r.outcome === 'accepted') toast(t('installed'), 'ok'); installEvt = null; }
+      else toast(t('install_manual'), 'info');
+    };
+    const steps = (k) => el('ol', { class: 'steps' }, (DL_STEPS[k][S.lang] || DL_STEPS[k].en).map((x) => el('li', {}, x.replace('{url}', info.app_url).replace('{ip}', info.server_ip))));
+    const plat = (k, icon, title, actions) => el('section', { class: 'card dl-card' + (mine === k ? ' mine' : '') },
+      el('div', { class: 'dl-head' }, el('span', { class: 'dl-ic' }, ic(icon, 30)), el('div', {}, el('h2', {}, title), mine === k ? el('span', { class: 'pill pill-new' }, t('this_device')) : null)),
+      el('div', { class: 'dl-actions' }, actions), steps(k));
+    return el('div', { class: 'stack' },
+      el('section', { class: 'dl-hero' },
+        el('div', { class: 'dl-hero-ic' }, ic('download', 40)),
+        el('div', {}, el('h2', {}, t('dl_title')), el('p', {}, t('dl_sub')),
+          el('div', { class: 'row gap wrap' },
+            standalone ? el('span', { class: 'badge sev-none' }, ic('check', 14), t('installed')) : btn(t('install_app'), install, 'btn btn-light', 'download'),
+            el('span', { class: 'dl-addr', dir: 'ltr' }, ic('server', 16), info.app_url)))),
+      el('div', { class: 'dl-grid' },
+        plat('windows', 'windows', 'Windows', [el('a', { class: 'btn btn-primary', href: '/download/windows-setup.cmd', download: 'AMAN-Setup.cmd' }, ic('download', 16), t('dl_windows')), btn(t('install_app'), install, 'btn', 'monitor')]),
+        plat('android', 'android', 'Android', [btn(t('install_app'), install, 'btn btn-primary', 'download')]),
+        plat('iphone', 'phone', 'iPhone', [el('a', { class: 'btn btn-primary', href: '/download/aman.mobileconfig' }, ic('download', 16), t('dl_profile'))]),
+        plat('ipad', 'tablet', 'iPad', [el('a', { class: 'btn btn-primary', href: '/download/aman.mobileconfig' }, ic('download', 16), t('dl_profile'))])),
+      el('section', { class: 'card dl-note' }, el('h2', { class: 'card-title' }, el('span', { class: 'title-ic' }, ic('lock', 18)), t('dl_trust_title')), el('ul', { class: 'check-list' }, [1, 2, 3, 4].map((i) => el('li', {}, ic('check', 16), t('dl_trust_' + i))))));
+  }
+  const DL_STEPS = {
+    windows: { ar: ['نزّل ملف الإعداد AMAN-Setup.cmd وافتحه (زر يمين ← تشغيل كمسؤول إذا طُلب).', 'الملف يعرض ما سيفعله قبل التنفيذ: ضبط DNS على سيرفر أمان {ip} (عند تفعيل المنفذ 53)، وإنشاء اختصار على سطح المكتب.', 'سجّل دخول الطفل في التطبيق، ثم ثبّته من قائمة المتصفح "تثبيت التطبيق".', 'للإلغاء: احذف الاختصار وأعد DNS إلى تلقائي.'], en: ['Download AMAN-Setup.cmd and open it (right-click → Run as administrator if asked).', 'The file shows what it will do first: set DNS to the AMAN server {ip} (when port 53 is enabled) and create a desktop shortcut.', 'Sign the child in, then install from the browser menu "Install app".', 'To undo: delete the shortcut and set DNS back to automatic.'] },
+    android: { ar: ['افتح {url} في Chrome على جهاز الطفل.', 'اضغط "تثبيت التطبيق" (أو القائمة ⋮ ← تثبيت / إضافة إلى الشاشة الرئيسية).', 'سجّل دخول الطفل برمز العائلة والرمز السري.', 'عند الاتصال بشبكة المنزل ستظهر صفحة الموافقة تلقائياً.'], en: ['Open {url} in Chrome on the child\'s device.', 'Tap "Install app" (or menu ⋮ → Install / Add to Home screen).', 'Sign the child in with the family code and PIN.', 'When joining the home Wi-Fi the consent page appears automatically.'] },
+    iphone: { ar: ['افتح هذه الصفحة في Safari واضغط "تنزيل ملف التعريف".', 'الإعدادات ← تم تنزيل ملف التعريف ← تثبيت. يضيف أيقونة أمان فقط ويمكن حذفه.', 'أو: مشاركة ← "إضافة إلى الشاشة الرئيسية".', 'فعّل "مدة استخدام الجهاز" و"أمان التواصل" من Apple لحماية إضافية.'], en: ['Open this page in Safari and tap "Download profile".', 'Settings → Profile Downloaded → Install. It only adds the AMAN icon and can be removed.', 'Or: Share → "Add to Home Screen".', 'Enable Apple Screen Time and Communication Safety for extra protection.'] },
+  };
+  DL_STEPS.ipad = DL_STEPS.iphone; DL_STEPS.other = DL_STEPS.android;
 
   // ─── devices ─────────────────────────────────────────────────
   const DEVICE_STEPS = {
@@ -506,12 +616,12 @@
       el('tbody', {}, list.map((d) => {
         const ip = el('input', { value: d.ip || '', dir: 'ltr', class: 'input-sm', placeholder: '192.168.x.x' });
         return el('tr', {}, el('td', {}, d.name), el('td', {}, childName(d.child_id)), el('td', {}, d.kind),
-          el('td', {}, ip, btn('✓', async () => { try { await api('PATCH', '/api/devices/' + d.id, { ip: ip.value }); toast(t('saved'), 'ok'); } catch (e) { toast(errMsg(e), 'warn'); } }, 'btn btn-sm btn-ghost')),
+          el('td', {}, ip, btn('', async () => { try { await api('PATCH', '/api/devices/' + d.id, { ip: ip.value }); toast(t('saved'), 'ok'); } catch (e) { toast(errMsg(e), 'warn'); } }, 'btn btn-sm btn-ghost btn-icon', 'check')),
           el('td', {}, d.last_seen ? ago(d.last_seen) : t('never')),
-          el('td', {}, btn('🗑', async () => { if (confirm(t('delete') + '?')) { await api('DELETE', '/api/devices/' + d.id); render(); } }, 'btn btn-sm btn-ghost')));
+          el('td', {}, btn('', async () => { if (confirm(t('delete') + '?')) { await api('DELETE', '/api/devices/' + d.id); render(); } }, 'btn btn-sm btn-ghost btn-icon', 'trash')));
       })))) : el('p', { class: 'muted' }, '—');
     const listBox = el('div', {}, deviceTable(devices));
-    return el('div', { class: 'stack' }, card(t('add_device'), S.children.length ? form : el('p', { class: 'muted' }, t('no_children')), result), card(t('devices'), listBox));
+    return el('div', { class: 'stack' }, icard('plus', t('add_device'), S.children.length ? form : el('p', { class: 'muted' }, t('no_children')), result), icard('devices', t('devices'), listBox));
   }
 
   // ─── integrations ────────────────────────────────────────────
@@ -519,7 +629,7 @@
     const list = await api('GET', '/api/integrations');
     const cls = { working: 'sev-none', ready: 'sev-low', partner: 'sev-medium', native: 'sev-medium' };
     return el('div', { class: 'stack' }, el('div', { class: 'int-grid' }, list.map((p) => el('section', { class: 'card int-card' },
-      el('div', { class: 'row gap center' }, el('span', { class: 'int-icon' }, p.icon), el('h2', { class: 'card-title' }, p.name), el('span', { class: 'badge ' + cls[p.status] }, t('int_' + p.status))),
+      el('div', { class: 'row gap center' }, el('span', { class: 'int-icon' }, ic(PLATFORM_ICON[p.id] || 'plug', 26)), el('h2', { class: 'card-title' }, p.name), el('span', { class: 'badge ' + cls[p.status] }, t('int_' + p.status))),
       el('h4', {}, t('official')), el('p', {}, S.lang === 'ar' ? p.official_ar : p.official_en),
       el('h4', {}, t('aman_now')), el('p', {}, S.lang === 'ar' ? p.aman_ar : p.aman_en),
       el('h4', {}, t('needs')), el('p', {}, S.lang === 'ar' ? p.needs_ar : p.needs_en)))));
@@ -537,7 +647,7 @@
     const saved = await api('GET', '/api/reports/saved');
     await load();
     return el('div', { class: 'stack' },
-      card(t('reports_title'), el('div', { class: 'row gap wrap no-print' }, field(t('nav_reports'), period), field(t('start_date'), start), btn(t('generate'), load, 'btn btn-primary'), btn('🖨 ' + t('print'), () => window.print(), 'btn')), out),
+      card(t('reports_title'), el('div', { class: 'row gap wrap no-print' }, field(t('nav_reports'), period), field(t('start_date'), start), btn(t('generate'), load, 'btn btn-primary'), btn(t('print'), () => window.print(), 'btn', 'printer')), out),
       el('div', { class: 'no-print' }, card(t('saved_reports'), saved.length ? el('ul', { class: 'rules' }, saved.map((r) => el('li', {}, btn(`${t(r.period)} · ${r.period_start}`, async () => show(await api('GET', '/api/reports/saved/' + r.id)), 'btn btn-sm btn-ghost')))) : el('p', { class: 'muted' }, '—'))));
   }
 
@@ -551,14 +661,14 @@
         el('div', { class: 'row gap center' }, el('span', { class: 'avatar' }, c.child.avatar), el('h4', {}, c.child.name), el('span', { class: 'muted' }, `${t('risk_level')}:`), sevBadge(c.level)),
         el('div', { class: 'kv-grid' }, [[t('analyzed'), c.analyzed], [t('flagged'), c.flagged], [t('alerts'), c.alerts], [t('sites_blocked'), c.dns_blocked], ['SOS', c.sos]].map(([k, v]) => el('div', { class: 'kv' }, el('span', { class: 'muted' }, k), el('strong', {}, String(v))))),
         Object.keys(c.by_category).length ? hbars(Object.entries(c.by_category).map(([k, v]) => ({ label: catLabel(k), value: v }))) : null,
-        c.recommendations.length ? el('div', {}, el('h5', {}, '💡 ' + t('recommendations')), el('ul', {}, c.recommendations.map((x) => el('li', {}, L(x))))) : null)),
+        c.recommendations.length ? el('div', {}, el('h5', {}, ic('bulb', 15), ' ' + t('recommendations')), el('ul', {}, c.recommendations.map((x) => el('li', {}, L(x))))) : null)),
       r.unassigned_dns_blocks ? el('p', { class: 'muted' }, `${t('unknown_device')}: ${r.unassigned_dns_blocks} ${t('sites_blocked')}`) : null);
   }
 
   // ─── settings ────────────────────────────────────────────────
   async function viewSettings() {
     const [sys, audit, parents, me] = await Promise.all([api('GET', '/api/system'), api('GET', '/api/audit'), api('GET', '/api/parents'), api('GET', '/api/me')]);
-    const ok = (b) => (b ? '🟢 ' + t('configured') : '⚪ ' + t('not_configured'));
+    const ok = (b) => el('span', { class: 'st ' + (b ? 'st-on' : 'st-idle') }, b ? t('configured') : t('not_configured'));
     const kv = (k, v) => el('div', { class: 'kv' }, el('span', { class: 'muted' }, k), el('strong', {}, v));
     const pw = el('form', { class: 'form', onsubmit: async (e) => { e.preventDefault(); const d = Object.fromEntries(new FormData(e.target)); try { await api('PATCH', '/api/me', d); toast(t('saved'), 'ok'); e.target.reset(); } catch (err) { toast(errMsg(err), 'warn'); } } },
       field(t('current_password'), el('input', { type: 'password', name: 'current_password', required: true, autocomplete: 'current-password' })),
@@ -571,11 +681,11 @@
       field(t('family_name'), el('input', { name: 'confirm', required: true })), field(t('password'), el('input', { name: 'password', type: 'password', required: true })), el('button', { class: 'btn btn-danger', type: 'submit' }, t('delete_family')));
     return el('div', { class: 'stack' },
       card(t('system_status'), el('div', { class: 'kv-grid' },
-        kv(t('ollama'), (sys.ollama.ok ? '🟢 ' : '🔴 ') + `${sys.ollama.model} (${sys.ollama.mode})${sys.ollama.error ? ' — ' + sys.ollama.error : ''}`),
-        kv('DNS', sys.dns.running ? `🟢 UDP ${sys.dns.port}` : '🔴 ' + (sys.dns.error || '')),
-        kv(t('whisper'), ok(sys.whisper.configured)), kv(t('push'), ok(sys.notifications.ntfy)), kv('SSE', '🟢 ' + t('live')), kv('Version', sys.version))),
-      card(t('privacy'), el('p', {}, t('privacy_text')), el('div', { class: 'kv-grid' }, kv(t('retention'), `${sys.privacy.retention_days} ${t('days')}`), kv('🔐', sys.privacy.encryption)),
-        el('a', { class: 'btn', href: '/api/export', download: true }, '⬇ ' + t('export'))),
+        kv(t('ollama'), el('span', { class: 'st ' + (sys.ollama.ok ? 'st-on' : 'st-off') }, `${sys.ollama.model} (${sys.ollama.mode})${sys.ollama.error ? ' — ' + sys.ollama.error : ''}`)),
+        kv('DNS', el('span', { class: 'st ' + (sys.dns.running ? 'st-on' : 'st-off') }, sys.dns.running ? `UDP ${sys.dns.port}` : (sys.dns.error || ''))), kv(t('layer_portal'), ok(sys.portal.enabled)),
+        kv(t('whisper'), ok(sys.whisper.configured)), kv(t('push'), ok(sys.notifications.ntfy)), kv('SSE', el('span', { class: 'st st-on' }, t('live'))), kv('Version', sys.version))),
+      card(t('privacy'), el('p', {}, t('privacy_text')), el('div', { class: 'kv-grid' }, kv(t('retention'), `${sys.privacy.retention_days} ${t('days')}`), kv(t('layer_crypto'), sys.privacy.encryption)),
+        el('a', { class: 'btn', href: '/api/export', download: true }, ic('download', 16), t('export'))),
       el('div', { class: 'grid-2' },
         card(t('co_parent'), el('ul', {}, parents.map((p) => el('li', {}, `${p.name} — ${p.email}`))), co),
         card(t('change_password'), el('p', { class: 'muted' }, `${t('family_code_label')}: `, el('code', { class: 'mono' }, me.family.family_code)), pw)),
@@ -617,12 +727,13 @@
       try { await api('POST', '/api/child/report', { text: repText.value, platform: repPlat.value }); repText.value = ''; toast(t('report_sent'), 'ok'); } catch (e) { toast(errMsg(e), 'warn'); }
     };
     const content = el('div', { class: 'kid' },
-      el('header', { class: 'kid-top' }, el('div', { class: 'row gap center' }, el('span', { class: 'avatar big' }, c.avatar), el('h1', {}, `${t('hi')} ${c.name}!`)), el('div', { class: 'row gap' }, btn(t('lang_switch'), switchLang, 'btn btn-ghost btn-sm'), btn(t('logout'), logout, 'btn btn-ghost btn-sm'))),
-      el('section', { class: 'card sos-card' }, sosBtn, status, msg, el('label', { class: 'check' }, loc, ' 📍 ', t('share_location'))),
-      el('section', { class: 'card' }, el('h2', {}, '🙋 ' + t('report_title')), el('p', { class: 'muted' }, t('report_help')), repText, el('div', { class: 'row gap' }, field(t('platform'), repPlat), btn(t('report_btn'), report, 'btn btn-primary'))),
-      el('section', { class: 'card' }, el('h2', {}, '🛡️ ' + t('how_protects')), el('ul', { class: 'kid-list' }, Array.from({ length: n }, (_, i) => el('li', {}, t(`kid_${band}_${i + 1}`))))),
-      el('section', { class: 'card' }, el('h2', {}, '☎️ ' + t('helplines')), el('div', { class: 'helplines' }, h.helplines.map((x) => el('a', { class: 'helpline', href: 'tel:' + x.number }, el('strong', {}, x.number), el('span', {}, S.lang === 'ar' ? x.name_ar : x.name_en))))),
-      h.my_alerts ? el('section', { class: 'card' }, el('h2', {}, t('my_alerts')), h.my_alerts.length ? el('ul', { class: 'kid-alerts' }, h.my_alerts.map((a) => el('li', {}, sevBadge(a.severity), ' ', catLabel(a.category), ' · ', ago(a.created_at), ' · ', t('st_' + a.status)))) : el('p', { class: 'muted' }, t('no_alerts'))) : null);
+      el('header', { class: 'kid-top' }, el('div', { class: 'row gap center' }, el('span', { class: 'avatar big' }, c.avatar), el('h1', {}, `${t('hi')} ${c.name}!`)), el('div', { class: 'row gap' }, btn(t('lang_switch'), switchLang, 'btn btn-ghost btn-sm', 'languages'), btn(t('logout'), logout, 'btn btn-ghost btn-sm', 'logout'))),
+      el('div', { class: 'kid-shield' }, ic('shieldCheck', 22), t('kid_protected')),
+      el('section', { class: 'card sos-card' }, sosBtn, status, msg, el('label', { class: 'check' }, loc, ic('pin', 16), t('share_location'))),
+      el('section', { class: 'card' }, el('h2', { class: 'card-title' }, el('span', { class: 'title-ic' }, ic('flag', 18)), t('report_title')), el('p', { class: 'muted' }, t('report_help')), repText, el('div', { class: 'row gap' }, field(t('platform'), repPlat), btn(t('report_btn'), report, 'btn btn-primary', 'flag'))),
+      el('section', { class: 'card' }, el('h2', { class: 'card-title' }, el('span', { class: 'title-ic' }, ic('shieldCheck', 18)), t('how_protects')), el('ul', { class: 'kid-list' }, Array.from({ length: n }, (_, i) => el('li', {}, t(`kid_${band}_${i + 1}`))))),
+      el('section', { class: 'card' }, el('h2', { class: 'card-title' }, el('span', { class: 'title-ic' }, ic('phoneCall', 18)), t('helplines')), el('div', { class: 'helplines' }, h.helplines.map((x) => el('a', { class: 'helpline', href: 'tel:' + x.number }, el('strong', {}, x.number), el('span', {}, S.lang === 'ar' ? x.name_ar : x.name_en))))),
+      h.my_alerts ? el('section', { class: 'card' }, el('h2', { class: 'card-title' }, el('span', { class: 'title-ic' }, ic('bell', 18)), t('my_alerts')), h.my_alerts.length ? el('ul', { class: 'kid-alerts' }, h.my_alerts.map((a) => el('li', {}, sevBadge(a.severity), ' ', catLabel(a.category), ' · ', ago(a.created_at), ' · ', t('st_' + a.status)))) : el('p', { class: 'muted' }, t('no_alerts'))) : null);
     shell(null, content);
   }
 

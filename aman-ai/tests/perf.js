@@ -39,7 +39,7 @@ async function main() {
   console.log('detector', results.detector);
 
   // 2) HTTP ingest under load
-  const app = await require('../server.js').start({ port: 0, host: '127.0.0.1' });
+  const app = await require('../server.js').start({ port: 0, host: '127.0.0.1', portalPort: 0 });
   const base = `http://127.0.0.1:${app.port}`;
   const S = require('../src/service'); const db = require('../src/db'); const C = require('../src/crypto');
   const fam = S.createFamily('Perf');
