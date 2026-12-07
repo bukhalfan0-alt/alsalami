@@ -1,0 +1,75 @@
+'use strict';
+// Domain blocklist with categories. File format (config/blocklist.txt):
+//   [category]            section header, applies to following lines
+//   example.com           domain (blocks the domain and all sub-domains)
+//   0.0.0.0 example.com   hosts-file lines are accepted too (so public lists can be imported)
+const fs = require('node:fs');
+
+const CATEGORY_LABELS = {
+  adult: { ar: 'محتوى للبالغين', en: 'Adult content' },
+  gambling: { ar: 'قمار', en: 'Gambling' },
+  phishing: { ar: 'تصيّد واحتيال', en: 'Phishing / scam' },
+  malware: { ar: 'برمجيات خبيثة', en: 'Malware' },
+  anonchat: { ar: 'دردشة مجهولة مع غرباء', en: 'Anonymous stranger chat' },
+  drugs: { ar: 'مخدرات', en: 'Drugs' },
+  extremism: { ar: 'تطرف', en: 'Extremism' },
+  selfharm: { ar: 'إيذاء النفس', en: 'Self-harm' },
+  custom: { ar: 'حظر من ولي الأمر', en: 'Blocked by parent' },
+};
+const ALERT_CATEGORIES = new Set(['adult', 'phishing', 'malware', 'drugs', 'extremism', 'selfharm', 'anonchat']);
+
+class Blocklist {
+  constructor() { this.map = new Map(); this.source = null; }
+
+  loadFile(file) {
+    this.source = file;
+    if (!fs.existsSync(file)) return 0;
+    return this.loadText(fs.readFileSync(file, 'utf8'));
+  }
+
+  loadText(text, defaultCategory = 'custom') {
+    let cat = defaultCategory; let n = 0;
+    for (let line of text.split(/\r?\n/)) {
+      line = line.replace(/#.*/, '').trim();
+      if (!line) continue;
+      const sec = line.match(/^\[([a-z_-]+)\]$/i);
+      if (sec) { cat = sec[1].toLowerCase(); continue; }
+      const parts = line.split(/\s+/);
+      const domain = (parts.length > 1 && /^(0\.0\.0\.0|127\.0\.0\.1|::1?|::)$/.test(parts[0]) ? parts[1] : parts[0]).toLowerCase().replace(/\.$/, '');
+      if (!/^[a-z0-9.-]+\.[a-z0-9-]+$/.test(domain) || domain === 'localhost') continue;
+      this.map.set(domain, cat); n++;
+    }
+    return n;
+  }
+
+  /** Returns the category if the domain or any parent domain is listed. */
+  lookup(domain) {
+    let d = String(domain || '').toLowerCase().replace(/\.$/, '');
+    while (d && d.includes('.')) {
+      const c = this.map.get(d);
+      if (c) return c;
+      d = d.slice(d.indexOf('.') + 1);
+    }
+    return null;
+  }
+
+  get size() { return this.map.size; }
+}
+
+/** Resolves allow/block for a family: parent rules beat the global list. */
+function decide(blocklist, familyRules, domain) {
+  const d = String(domain).toLowerCase().replace(/\.$/, '');
+  if (familyRules) {
+    let x = d;
+    while (x && x.includes('.')) {
+      const r = familyRules.get(x);
+      if (r === 'allow') return { blocked: false, category: null, reason: 'allow' };
+      if (r === 'block') return { blocked: true, category: 'custom', reason: 'family' };
+      x = x.slice(x.indexOf('.') + 1);
+    }
+  }
+  const cat = blocklist.lookup(d);
+  return cat ? { blocked: true, category: cat, reason: 'list' } : { blocked: false, category: null, reason: null };
+}
+
+module.exports = { Blocklist, decide, CATEGORY_LABELS, ALERT_CATEGORIES };

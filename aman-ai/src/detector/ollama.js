@@ -1,0 +1,99 @@
+'use strict';
+// Stage 2: local LLM second opinion through Ollama (runs on the home server's GPU).
+// Text never leaves the machine: we only talk to OLLAMA_URL (default 127.0.0.1).
+const config = require('../config');
+
+const SYSTEM_PROMPT = `You are AMAN, a child-safety risk classifier running locally for a family in the UAE.
+You read short chat messages a child received or sent in online games/apps. Messages may be in
+Emirati/Gulf Arabic dialect, Modern Standard Arabic, Arabizi (Arabic in Latin letters and digits) or English.
+Classify ONLY the risk to the child. Normal gaming trash-talk ("I'll kill you next round") is NOT a threat.
+Categories: grooming, sextortion, harassment, bullying, scam, threat, harmful, selfharm, privacy, none.
+Reply with STRICT JSON only:
+{"risk": number 0..1, "category": one category, "severity": "none"|"low"|"medium"|"high"|"critical",
+ "explanation_ar": "short Arabic explanation for a parent, do not quote the message",
+ "explanation_en": "short English explanation for a parent, do not quote the message"}`;
+
+let lastStatus = { ok: null, checkedAt: 0, models: [], error: null };
+
+async function fetchJson(url, body, timeoutMs) {
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+  try {
+    const res = await fetch(url, {
+      method: body ? 'POST' : 'GET',
+      headers: body ? { 'content-type': 'application/json' } : undefined,
+      body: body ? JSON.stringify(body) : undefined,
+      signal: ctrl.signal,
+    });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    return await res.json();
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function status(force = false) {
+  if (config.ollama.mode === 'off') return { ok: false, mode: 'off', model: config.ollama.model, models: [], error: 'disabled' };
+  if (!force && Date.now() - lastStatus.checkedAt < 30000) return { ...lastStatus, mode: config.ollama.mode, model: config.ollama.model };
+  try {
+    const tags = await fetchJson(`${config.ollama.url}/api/tags`, null, 3000);
+    const models = (tags.models || []).map((m) => m.name);
+    const has = models.some((m) => m === config.ollama.model || m.startsWith(config.ollama.model + ':') || config.ollama.model.startsWith(m));
+    lastStatus = { ok: has, checkedAt: Date.now(), models, error: has ? null : `model ${config.ollama.model} not pulled` };
+  } catch (e) {
+    lastStatus = { ok: false, checkedAt: Date.now(), models: [], error: String(e.message || e) };
+  }
+  return { ...lastStatus, mode: config.ollama.mode, model: config.ollama.model };
+}
+
+const VALID = new Set(['grooming', 'sextortion', 'harassment', 'bullying', 'scam', 'threat', 'harmful', 'selfharm', 'privacy', 'none']);
+function parseVerdict(content) {
+  let obj;
+  try { obj = JSON.parse(content); } catch {
+    const m = String(content).match(/\{[\s\S]*\}/);
+    if (!m) return null;
+    try { obj = JSON.parse(m[0]); } catch { return null; }
+  }
+  const risk = Math.max(0, Math.min(1, Number(obj.risk) || 0));
+  const category = VALID.has(obj.category) ? obj.category : 'none';
+  return {
+    risk, category,
+    severity: String(obj.severity || 'none'),
+    explanation_ar: String(obj.explanation_ar || '').slice(0, 400),
+    explanation_en: String(obj.explanation_en || '').slice(0, 400),
+  };
+}
+
+/** Ask the local model. Returns null when unavailable (caller falls back to rules only). */
+async function classify(text, contextLines = []) {
+  if (config.ollama.mode === 'off') return null;
+  const st = await status();
+  if (!st.ok) return null;
+  const user = (contextLines.length ? `Previous messages (context):\n${contextLines.map((l) => '- ' + l).join('\n')}\n\n` : '') + `Message to classify:\n${text}`;
+  try {
+    const out = await fetchJson(`${config.ollama.url}/api/chat`, {
+      model: config.ollama.model,
+      stream: false,
+      format: 'json',
+      options: { temperature: 0, num_ctx: 4096 },
+      messages: [{ role: 'system', content: SYSTEM_PROMPT }, { role: 'user', content: user.slice(0, 6000) }],
+    }, config.ollama.timeoutMs);
+    return parseVerdict(out?.message?.content || '');
+  } catch (e) {
+    lastStatus = { ...lastStatus, ok: false, error: String(e.message || e), checkedAt: Date.now() };
+    return null;
+  }
+}
+
+/** Combine rules + LLM. Safety first: an LLM can raise risk, but cannot erase a critical rule hit. */
+function combine(rule, llm) {
+  if (!llm) return { score: rule.score, category: rule.category, llm: null };
+  let score;
+  if (rule.score >= 0.85) score = Math.max(rule.score, llm.risk);
+  else score = Math.max(llm.risk * 0.9, rule.score * 0.65 + llm.risk * 0.35);
+  let category = rule.category;
+  if ((!category || llm.risk > rule.score) && llm.category !== 'none') category = llm.category;
+  return { score: +score.toFixed(3), category, llm };
+}
+
+module.exports = { status, classify, combine, parseVerdict, SYSTEM_PROMPT };

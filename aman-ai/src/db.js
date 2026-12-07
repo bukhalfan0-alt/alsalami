@@ -1,0 +1,151 @@
+'use strict';
+// SQLite storage (Node's built-in node:sqlite - no native modules to compile).
+// Sensitive text columns end in _enc and are AES-256-GCM sealed with the family key.
+const fs = require('node:fs');
+const path = require('node:path');
+const { DatabaseSync } = require('node:sqlite');
+const config = require('./config');
+
+const SCHEMA = `
+CREATE TABLE IF NOT EXISTS families (
+  id INTEGER PRIMARY KEY,
+  name TEXT NOT NULL,
+  family_code TEXT NOT NULL UNIQUE,
+  dek_wrapped TEXT NOT NULL,
+  settings TEXT NOT NULL DEFAULT '{}',
+  created_at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS users (
+  id INTEGER PRIMARY KEY,
+  family_id INTEGER NOT NULL REFERENCES families(id) ON DELETE CASCADE,
+  role TEXT NOT NULL CHECK (role IN ('parent','child')),
+  name TEXT NOT NULL,
+  email TEXT UNIQUE,
+  username TEXT,
+  secret_hash TEXT NOT NULL,
+  age INTEGER,
+  avatar TEXT DEFAULT '🙂',
+  lang TEXT DEFAULT 'ar',
+  sensitivity TEXT DEFAULT 'balanced',
+  failed_logins INTEGER NOT NULL DEFAULT 0,
+  locked_until INTEGER NOT NULL DEFAULT 0,
+  created_at INTEGER NOT NULL,
+  UNIQUE (family_id, username)
+);
+CREATE TABLE IF NOT EXISTS sessions (
+  token_hash TEXT PRIMARY KEY,
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  expires_at INTEGER NOT NULL,
+  created_at INTEGER NOT NULL,
+  ip TEXT
+);
+CREATE TABLE IF NOT EXISTS devices (
+  id INTEGER PRIMARY KEY,
+  family_id INTEGER NOT NULL REFERENCES families(id) ON DELETE CASCADE,
+  child_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  name TEXT NOT NULL,
+  kind TEXT NOT NULL,
+  token_hash TEXT NOT NULL UNIQUE,
+  ip TEXT,
+  created_at INTEGER NOT NULL,
+  last_seen INTEGER
+);
+CREATE TABLE IF NOT EXISTS alerts (
+  id INTEGER PRIMARY KEY,
+  family_id INTEGER NOT NULL REFERENCES families(id) ON DELETE CASCADE,
+  child_id INTEGER REFERENCES users(id) ON DELETE CASCADE,
+  source TEXT NOT NULL,
+  platform TEXT,
+  category TEXT NOT NULL,
+  severity TEXT NOT NULL,
+  score REAL NOT NULL,
+  reasons TEXT NOT NULL DEFAULT '[]',
+  excerpt_enc TEXT,
+  ai_enc TEXT,
+  location_enc TEXT,
+  note_enc TEXT,
+  status TEXT NOT NULL DEFAULT 'new',
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER
+);
+CREATE INDEX IF NOT EXISTS idx_alerts_family ON alerts(family_id, created_at);
+CREATE INDEX IF NOT EXISTS idx_alerts_child ON alerts(child_id, created_at);
+CREATE TABLE IF NOT EXISTS signals (
+  child_id INTEGER NOT NULL,
+  peer_hash TEXT NOT NULL,
+  rule_id TEXT NOT NULL,
+  category TEXT NOT NULL,
+  ts INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_signals ON signals(child_id, peer_hash, ts);
+CREATE TABLE IF NOT EXISTS stats (
+  day TEXT NOT NULL,
+  family_id INTEGER NOT NULL,
+  child_id INTEGER NOT NULL DEFAULT 0,
+  analyzed INTEGER NOT NULL DEFAULT 0,
+  flagged INTEGER NOT NULL DEFAULT 0,
+  dns_queries INTEGER NOT NULL DEFAULT 0,
+  dns_blocked INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY (day, family_id, child_id)
+);
+CREATE TABLE IF NOT EXISTS dns_events (
+  id INTEGER PRIMARY KEY,
+  family_id INTEGER NOT NULL,
+  child_id INTEGER,
+  client_ip TEXT,
+  domain TEXT NOT NULL,
+  category TEXT NOT NULL,
+  created_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_dns_family ON dns_events(family_id, created_at);
+CREATE TABLE IF NOT EXISTS dns_rules (
+  id INTEGER PRIMARY KEY,
+  family_id INTEGER NOT NULL REFERENCES families(id) ON DELETE CASCADE,
+  domain TEXT NOT NULL,
+  action TEXT NOT NULL CHECK (action IN ('block','allow')),
+  created_at INTEGER NOT NULL,
+  UNIQUE (family_id, domain)
+);
+CREATE TABLE IF NOT EXISTS reports (
+  id INTEGER PRIMARY KEY,
+  family_id INTEGER NOT NULL REFERENCES families(id) ON DELETE CASCADE,
+  period TEXT NOT NULL,
+  period_start TEXT NOT NULL,
+  data_enc TEXT NOT NULL,
+  created_at INTEGER NOT NULL,
+  UNIQUE (family_id, period, period_start)
+);
+CREATE TABLE IF NOT EXISTS audit (
+  id INTEGER PRIMARY KEY,
+  family_id INTEGER,
+  user_id INTEGER,
+  action TEXT NOT NULL,
+  detail TEXT,
+  ip TEXT,
+  created_at INTEGER NOT NULL
+);
+`;
+
+let db = null;
+function getDb() {
+  if (db) return db;
+  fs.mkdirSync(config.dataDir, { recursive: true, mode: 0o700 });
+  const file = process.env.AMAN_DB_FILE || path.join(config.dataDir, 'aman.db');
+  db = new DatabaseSync(file);
+  db.exec('PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000; PRAGMA synchronous = NORMAL;');
+  db.exec(SCHEMA);
+  try { fs.chmodSync(file, 0o600); } catch { /* ignore */ }
+  return db;
+}
+
+const q = (sql) => getDb().prepare(sql);
+const all = (sql, ...p) => q(sql).all(...p);
+const get = (sql, ...p) => q(sql).get(...p);
+const run = (sql, ...p) => q(sql).run(...p);
+function tx(fn) {
+  const d = getDb();
+  d.exec('BEGIN');
+  try { const r = fn(); d.exec('COMMIT'); return r; } catch (e) { d.exec('ROLLBACK'); throw e; }
+}
+
+module.exports = { getDb, all, get, run, tx };

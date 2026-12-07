@@ -1,0 +1,297 @@
+'use strict';
+const config = require('./config');
+const db = require('./db');
+const C = require('./crypto');
+const engine = require('./detector/engine');
+const ollama = require('./detector/ollama');
+const notify = require('./notify');
+const { CATEGORY_LABELS } = require('./blocklist');
+
+const DAY = 86400000;
+const UAE_OFFSET = 4 * 3600000; // Asia/Dubai, no DST
+const dayKey = (ts = Date.now()) => new Date(ts + UAE_OFFSET).toISOString().slice(0, 10);
+const dayStart = (key) => Date.parse(key + 'T00:00:00Z') - UAE_OFFSET;
+const SEV_RANK = { none: 0, low: 1, medium: 2, high: 3, critical: 4 };
+
+// ─── Families & keys ─────────────────────────────────────────────
+const keyCache = new Map();
+function familyKey(familyId) {
+  if (keyCache.has(familyId)) return keyCache.get(familyId);
+  const f = db.get('SELECT dek_wrapped FROM families WHERE id = ?', familyId);
+  if (!f) throw new Error('family not found');
+  const k = C.unwrapDek(f.dek_wrapped);
+  keyCache.set(familyId, k);
+  return k;
+}
+const enc = (familyId, v, aad) => (v === null || v === undefined ? null : C.seal(familyKey(familyId), typeof v === 'string' ? v : JSON.stringify(v), aad));
+function dec(familyId, v, aad, json = false) {
+  if (!v) return null;
+  try { const s = C.open(familyKey(familyId), v, aad); return json ? JSON.parse(s) : s; } catch { return null; }
+}
+
+function newFamilyCode() {
+  const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  let s = '';
+  for (let i = 0; i < 6; i++) s += alphabet[require('node:crypto').randomInt(0, alphabet.length)];
+  return s;
+}
+
+function createFamily(name) {
+  let code;
+  do { code = newFamilyCode(); } while (db.get('SELECT 1 FROM families WHERE family_code = ?', code));
+  const r = db.run('INSERT INTO families (name, family_code, dek_wrapped, created_at) VALUES (?,?,?,?)', name, code, C.newWrappedDek(), Date.now());
+  return { id: Number(r.lastInsertRowid), family_code: code };
+}
+
+function deleteFamily(familyId) {
+  db.tx(() => {
+    for (const t of ['alerts', 'dns_events', 'stats', 'reports', 'audit']) db.run(`DELETE FROM ${t} WHERE family_id = ?`, familyId);
+    db.run('DELETE FROM signals WHERE child_id IN (SELECT id FROM users WHERE family_id = ?)', familyId);
+    db.run('DELETE FROM families WHERE id = ?', familyId); // cascades users, devices, sessions, rules
+  });
+  keyCache.delete(familyId);
+}
+
+function audit(familyId, userId, action, detail, ip) {
+  db.run('INSERT INTO audit (family_id, user_id, action, detail, ip, created_at) VALUES (?,?,?,?,?,?)', familyId ?? null, userId ?? null, action, detail ? String(detail).slice(0, 300) : null, ip || null, Date.now());
+}
+
+function bumpStats(familyId, childId, field, n = 1, ts = Date.now()) {
+  if (!['analyzed', 'flagged', 'dns_queries', 'dns_blocked'].includes(field)) throw new Error('bad field');
+  db.run(`INSERT INTO stats (day, family_id, child_id, ${field}) VALUES (?,?,?,?)
+          ON CONFLICT(day, family_id, child_id) DO UPDATE SET ${field} = ${field} + excluded.${field}`, dayKey(ts), familyId, childId || 0, n);
+}
+
+// ─── Alerts ──────────────────────────────────────────────────────
+function childById(id) { return db.get("SELECT * FROM users WHERE id = ? AND role = 'child'", id); }
+
+async function createAlert({ familyId, childId, source, platform, category, severity, score, reasons = [], excerpt = null, ai = null, location = null }) {
+  const now = Date.now();
+  const r = db.run(`INSERT INTO alerts (family_id, child_id, source, platform, category, severity, score, reasons, excerpt_enc, ai_enc, location_enc, created_at)
+                    VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`,
+  familyId, childId ?? null, source, platform || null, category, severity, score, JSON.stringify(reasons),
+  enc(familyId, excerpt, 'excerpt'), enc(familyId, ai, 'ai'), enc(familyId, location, 'location'), now);
+  const id = Number(r.lastInsertRowid);
+  const child = childId ? childById(childId) : null;
+  const evt = { type: 'alert', id, child_id: childId, child_name: child?.name || null, category, severity, source, platform, score, created_at: now };
+  notify.publish(familyId, evt);
+  const cat = { ...CATEGORY_LABELS, ...engine.CATEGORIES }[category] || { ar: category, en: category };
+  notify.pushExternal({
+    title: `AMAN ${severity.toUpperCase()}: ${child?.name || ''} - ${cat.en}`,
+    message: `${cat.ar} | ${cat.en} — ${child?.name || ''} (${platform || source}). افتح لوحة أمان للتفاصيل / Open AMAN for details.`,
+    severity, tags: [severity === 'critical' ? 'rotating_light' : 'warning'],
+  });
+  return id;
+}
+
+function alertView(row, { forChild = false } = {}) {
+  const base = {
+    id: row.id, child_id: row.child_id, source: row.source, platform: row.platform, category: row.category,
+    severity: row.severity, score: row.score, reasons: JSON.parse(row.reasons || '[]'), status: row.status, created_at: row.created_at,
+  };
+  if (forChild) return base; // children see that a warning exists, never parent notes
+  return {
+    ...base,
+    excerpt: dec(row.family_id, row.excerpt_enc, 'excerpt', true),
+    ai: dec(row.family_id, row.ai_enc, 'ai', true),
+    location: dec(row.family_id, row.location_enc, 'location', true),
+    note: dec(row.family_id, row.note_enc, 'note'),
+    updated_at: row.updated_at,
+  };
+}
+
+// ─── Message analysis pipeline ───────────────────────────────────
+let domainChecker = () => null;
+function setDomainChecker(fn) { domainChecker = fn; }
+
+/**
+ * Analyse a batch of messages for one child. Only risky messages are stored (encrypted);
+ * everything else is analysed in memory and discarded — only counted.
+ * messages: [{ sender, text, direction: 'in'|'out', ts }]
+ */
+async function processMessages({ familyId, child, platform, source = 'chat', messages, useLlm = true }) {
+  const ctx = { age: child.age, sensitivity: child.sensitivity, domainCheck: domainChecker };
+  const t = engine.thresholdsFor(ctx);
+  const results = [];
+  const alerts = [];
+  const history = [];
+  for (const m of messages.slice(0, 200)) {
+    const text = String(m.text || '').slice(0, 4000);
+    if (!text.trim()) continue;
+    const direction = m.direction === 'out' ? 'out' : 'in';
+    const rule = engine.analyzeText(text, { ...ctx, direction });
+    let combined = { score: rule.score, category: rule.category, llm: null };
+    const wantLlm = useLlm && (config.ollama.mode === 'all' || (config.ollama.mode === 'flagged' && rule.score >= 0.25));
+    if (wantLlm) {
+      const llm = await ollama.classify(text, history.slice(-3));
+      combined = ollama.combine(rule, llm);
+    }
+    // Conversation-level grooming escalation, tracked per sender without storing text
+    let escalation = null;
+    if (direction === 'in' && rule.stages.length) {
+      const peer = C.sha256(`${child.id}|${platform || ''}|${m.sender || ''}`).slice(0, 32);
+      const now = Date.now();
+      for (const st of rule.stages) db.run('INSERT INTO signals (child_id, peer_hash, rule_id, category, ts) VALUES (?,?,?,?,?)', child.id, peer, st, 'grooming', now);
+      const rows = db.all('SELECT DISTINCT rule_id FROM signals WHERE child_id = ? AND peer_hash = ? AND ts > ?', child.id, peer, now - 7 * DAY);
+      escalation = engine.groomingEscalation(rows.map((r) => r.rule_id));
+      if (escalation && escalation.score > combined.score) combined = { ...combined, score: escalation.score, category: 'grooming' };
+    }
+    const severity = engine.severityOf(combined.score, t);
+    bumpStats(familyId, child.id, 'analyzed');
+    const res = { score: combined.score, category: combined.category, severity, matches: rule.matches, escalation, llm: combined.llm };
+    results.push(res);
+    if (SEV_RANK[severity] >= SEV_RANK.medium) {
+      bumpStats(familyId, child.id, 'flagged');
+      const reasons = rule.matches.map((x) => ({ id: x.id, ar: x.d_ar, en: x.d_en }));
+      if (escalation) reasons.push({ id: 'escalation', ar: `نمط استدراج متدرّج من نفس الشخص (${escalation.stages.length} مراحل)`, en: `Progressive grooming pattern from the same sender (${escalation.stages.length} stages)`, stages: escalation.stages });
+      if (combined.llm) reasons.push({ id: 'llm', ar: combined.llm.explanation_ar, en: combined.llm.explanation_en });
+      const excerpt = { context: history.slice(-2), message: { sender: m.sender || null, direction, text }, platform };
+      const id = await createAlert({ familyId, childId: child.id, source, platform, category: combined.category || 'harmful', severity, score: combined.score, reasons, excerpt, ai: combined.llm });
+      alerts.push(id);
+    }
+    history.push(`${m.sender || (direction === 'out' ? 'child' : 'other')}: ${text.slice(0, 300)}`);
+  }
+  return { analyzed: results.length, alerts, results };
+}
+
+// ─── SOS ──────────────────────────────────────────────────────────
+async function sos({ familyId, child, message, location }) {
+  const reasons = [{ id: 'sos', ar: 'الطفل ضغط زر الاستغاثة', en: 'The child pressed the SOS button' }];
+  const id = await createAlert({
+    familyId, childId: child.id, source: 'sos', platform: null, category: 'sos', severity: 'critical', score: 1, reasons,
+    excerpt: message ? { message: { sender: child.name, direction: 'out', text: String(message).slice(0, 1000) } } : null,
+    location: location && Number.isFinite(+location.lat) ? { lat: +location.lat, lng: +location.lng, accuracy: +location.accuracy || null } : null,
+  });
+  return id;
+}
+
+// ─── DNS events ──────────────────────────────────────────────────
+const dnsAlertDebounce = new Map();
+const dnsEventDedupe = new Map();
+function deviceByIp(ip) {
+  const clean = String(ip || '').replace(/^::ffff:/, '');
+  return db.get('SELECT d.*, u.name AS child_name FROM devices d JOIN users u ON u.id = d.child_id WHERE d.ip = ? ORDER BY d.last_seen DESC LIMIT 1', clean);
+}
+function defaultFamilyId() { return db.get('SELECT id FROM families ORDER BY id LIMIT 1')?.id || null; }
+
+async function recordDnsBlock({ domain, category, clientIp, alertCategories }) {
+  const dev = deviceByIp(clientIp);
+  const familyId = dev?.family_id || defaultFamilyId();
+  if (!familyId) return;
+  const childId = dev?.child_id || null;
+  bumpStats(familyId, childId, 'dns_blocked');
+  // Apps retry lookups constantly: log the same client+domain at most once a minute.
+  const evKey = `${clientIp}|${domain}`;
+  const lastEv = dnsEventDedupe.get(evKey) || 0;
+  if (Date.now() - lastEv < 60000) return;
+  dnsEventDedupe.set(evKey, Date.now());
+  if (dnsEventDedupe.size > 50000) dnsEventDedupe.clear();
+  db.run('INSERT INTO dns_events (family_id, child_id, client_ip, domain, category, created_at) VALUES (?,?,?,?,?,?)', familyId, childId, String(clientIp).replace(/^::ffff:/, ''), domain, category, Date.now());
+  notify.publish(familyId, { type: 'dns', domain, category, child_id: childId, created_at: Date.now() });
+  if (alertCategories.has(category)) {
+    const key = `${familyId}|${childId}|${domain}`;
+    if (Date.now() - (dnsAlertDebounce.get(key) || 0) > 3600000) {
+      dnsAlertDebounce.set(key, Date.now());
+      const lbl = CATEGORY_LABELS[category] || { ar: category, en: category };
+      const sev = ['adult', 'extremism', 'selfharm'].includes(category) ? 'high' : 'medium';
+      await createAlert({ familyId, childId, source: 'dns', platform: 'network', category: 'network', severity: sev, score: sev === 'high' ? 0.75 : 0.55,
+        reasons: [{ id: 'dns_' + category, ar: `محاولة فتح موقع محظور: ${lbl.ar}`, en: `Attempt to open a blocked site: ${lbl.en}` }],
+        excerpt: { domain, category } });
+    }
+  }
+}
+
+// ─── Reports ─────────────────────────────────────────────────────
+function buildReport(familyId, period, startKey) {
+  const start = dayStart(startKey);
+  const days = period === 'weekly' ? 7 : 1;
+  const end = start + days * DAY;
+  const endKey = dayKey(end - 1);
+  const children = db.all("SELECT id, name, age, avatar FROM users WHERE family_id = ? AND role = 'child' ORDER BY id", familyId);
+  const perChild = children.map((c) => {
+    const alerts = db.all('SELECT category, severity, source, status FROM alerts WHERE family_id = ? AND child_id = ? AND created_at >= ? AND created_at < ?', familyId, c.id, start, end);
+    const st = db.get('SELECT COALESCE(SUM(analyzed),0) a, COALESCE(SUM(flagged),0) f, COALESCE(SUM(dns_blocked),0) b FROM stats WHERE family_id = ? AND child_id = ? AND day >= ? AND day <= ?', familyId, c.id, startKey, endKey);
+    const byCat = {}; const bySev = { low: 0, medium: 0, high: 0, critical: 0 };
+    for (const a of alerts) { byCat[a.category] = (byCat[a.category] || 0) + 1; bySev[a.severity] = (bySev[a.severity] || 0) + 1; }
+    const dns = db.all('SELECT category, COUNT(*) n FROM dns_events WHERE family_id = ? AND child_id = ? AND created_at >= ? AND created_at < ? GROUP BY category', familyId, c.id, start, end);
+    const level = bySev.critical ? 'critical' : bySev.high ? 'high' : bySev.medium ? 'medium' : alerts.length ? 'low' : 'none';
+    return {
+      child: c, analyzed: st.a, flagged: st.f, dns_blocked: st.b, alerts: alerts.length, open: alerts.filter((a) => a.status !== 'resolved').length,
+      by_category: byCat, by_severity: bySev, sos: byCat.sos || 0, dns_by_category: Object.fromEntries(dns.map((d) => [d.category, d.n])), level,
+      recommendations: recommendations(byCat, c.age),
+    };
+  });
+  const unassigned = db.get('SELECT COUNT(*) n FROM dns_events WHERE family_id = ? AND child_id IS NULL AND created_at >= ? AND created_at < ?', familyId, start, end).n;
+  const daily = [];
+  for (let i = 0; i < days; i++) {
+    const k = dayKey(start + i * DAY);
+    const s = db.get('SELECT COALESCE(SUM(analyzed),0) a, COALESCE(SUM(flagged),0) f, COALESCE(SUM(dns_blocked),0) b FROM stats WHERE family_id = ? AND day = ?', familyId, k);
+    const al = db.get('SELECT COUNT(*) n FROM alerts WHERE family_id = ? AND created_at >= ? AND created_at < ?', familyId, start + i * DAY, start + (i + 1) * DAY).n;
+    daily.push({ day: k, analyzed: s.a, flagged: s.f, dns_blocked: s.b, alerts: al });
+  }
+  return { period, start: startKey, end: endKey, generated_at: Date.now(), children: perChild, unassigned_dns_blocks: unassigned, daily };
+}
+
+const ADVICE = {
+  grooming: { ar: 'تحدث مع طفلك بهدوء عن الغرباء الذين يطلبون السرية أو الانتقال لتطبيق آخر، وراجع قائمة أصدقائه في اللعبة.', en: 'Calmly talk about strangers who ask for secrecy or to move apps; review their in-game friends list.' },
+  sextortion: { ar: 'لا تدفع أي مبلغ، احتفظ بالأدلة، وأبلغ الجهات المختصة فوراً. طمئن طفلك أنه ليس مخطئاً.', en: "Don't pay, keep evidence and report to authorities immediately. Reassure your child it is not their fault." },
+  harassment: { ar: 'احظر الحساب وأبلغ المنصة، وناقش مع طفلك حدود الخصوصية الجسدية.', en: 'Block and report the account; discuss body-privacy boundaries.' },
+  bullying: { ar: 'استمع لطفلك دون لوم، وثّق الرسائل، وتواصل مع المدرسة أو مشرفي الخادم.', en: 'Listen without blame, document messages, contact the school or server moderators.' },
+  scam: { ar: 'ذكّر طفلك بعدم مشاركة كلمات المرور أو الرموز، وفعّل التحقق بخطوتين.', en: 'Remind your child never to share passwords/codes; enable 2-step verification.' },
+  threat: { ar: 'قيّم جدية التهديد، واحتفظ بالأدلة، وتواصل مع الشرطة عند ذكر أماكن حقيقية.', en: 'Assess seriousness, keep evidence, contact police if real places are mentioned.' },
+  selfharm: { ar: 'تحدث مع طفلك اليوم بلطف واطلب دعماً متخصصاً. في الخطر الفوري اتصل بـ 999.', en: 'Talk gently with your child today and seek professional support. In immediate danger call 999.' },
+  harmful: { ar: 'ناقش مخاطر المحتوى مع طفلك وراجع إعدادات المحتوى في الأجهزة.', en: 'Discuss the content risks and review device content settings.' },
+  network: { ar: 'تمت محاولة فتح مواقع محظورة؛ راجع الموضوع مع طفلك بأسلوب مناسب لعمره.', en: 'Blocked sites were attempted; discuss with your child in an age-appropriate way.' },
+  privacy: { ar: 'علّم طفلك عدم مشاركة رقم الهاتف أو العنوان أو المدرسة مع أشخاص عبر الإنترنت.', en: 'Teach your child not to share phone, address or school online.' },
+  sos: { ar: 'استخدم طفلك زر الاستغاثة؛ تابع معه مباشرة.', en: 'Your child used SOS; follow up directly.' },
+};
+function recommendations(byCat) {
+  return Object.keys(byCat).filter((k) => ADVICE[k]).map((k) => ({ category: k, ...ADVICE[k] }));
+}
+
+function storeReport(familyId, period, startKey) {
+  const data = buildReport(familyId, period, startKey);
+  db.run(`INSERT INTO reports (family_id, period, period_start, data_enc, created_at) VALUES (?,?,?,?,?)
+          ON CONFLICT(family_id, period, period_start) DO UPDATE SET data_enc = excluded.data_enc, created_at = excluded.created_at`,
+  familyId, period, startKey, enc(familyId, data, 'report'), Date.now());
+  return data;
+}
+
+/** Called hourly: daily report for yesterday, weekly report (Mon–Sun) every Monday; data retention purge. */
+async function scheduledJobs(now = Date.now()) {
+  const yesterday = dayKey(now - DAY);
+  const families = db.all('SELECT id FROM families');
+  for (const { id } of families) {
+    if (!db.get("SELECT 1 FROM reports WHERE family_id = ? AND period = 'daily' AND period_start = ?", id, yesterday)) {
+      const r = storeReport(id, 'daily', yesterday);
+      notify.publish(id, { type: 'report', period: 'daily', start: yesterday });
+      const total = r.children.reduce((a, c) => a + c.alerts, 0);
+      notify.pushExternal({ title: 'AMAN - التقرير اليومي / Daily report', message: `${yesterday}: ${total} تنبيه / alerts`, severity: 'low', tags: ['memo'] });
+    }
+    const d = new Date(now + UAE_OFFSET);
+    if (d.getUTCDay() === 1) {
+      const weekStart = dayKey(now - 7 * DAY);
+      if (!db.get("SELECT 1 FROM reports WHERE family_id = ? AND period = 'weekly' AND period_start = ?", id, weekStart)) {
+        storeReport(id, 'weekly', weekStart);
+        notify.publish(id, { type: 'report', period: 'weekly', start: weekStart });
+      }
+    }
+  }
+  purgeOld(now);
+}
+
+function purgeOld(now = Date.now()) {
+  const cutoff = now - config.retentionDays * DAY;
+  // Keep metadata for statistics; destroy the encrypted content.
+  const r1 = db.run('UPDATE alerts SET excerpt_enc = NULL, ai_enc = NULL, location_enc = NULL WHERE created_at < ? AND excerpt_enc IS NOT NULL', cutoff);
+  const r2 = db.run('DELETE FROM dns_events WHERE created_at < ?', cutoff);
+  const r3 = db.run('DELETE FROM signals WHERE ts < ?', now - 14 * DAY);
+  db.run('DELETE FROM sessions WHERE expires_at < ?', Date.now()); // always real clock
+  db.run('DELETE FROM audit WHERE created_at < ?', now - 365 * DAY);
+  return { alerts: Number(r1.changes), dns: Number(r2.changes), signals: Number(r3.changes) };
+}
+
+module.exports = {
+  dayKey, dayStart, familyKey, enc, dec, createFamily, deleteFamily, audit, bumpStats, createAlert, alertView,
+  processMessages, setDomainChecker, sos, recordDnsBlock, buildReport, storeReport, scheduledJobs, purgeOld, childById, deviceByIp, SEV_RANK,
+};

@@ -1,0 +1,42 @@
+{
+  "generated_at": "2026-12-07T13:37:20.624Z",
+  "machine": {
+    "cpus": 4,
+    "cpu": "Intel(R) Xeon(R) Processor @ 2.30GHz",
+    "mem_gb": 15.7,
+    "node": "v22.23.5"
+  },
+  "detector": {
+    "messages": 20000,
+    "msgs_per_sec": 9656,
+    "p50_ms": 0.07,
+    "p99_ms": 0.262
+  },
+  "http_ingest": {
+    "requests": 2000,
+    "concurrency": 50,
+    "messages": 10000,
+    "errors": 0,
+    "req_per_sec": 344,
+    "msgs_per_sec": 1722,
+    "p50_ms": 102.448,
+    "p95_ms": 152.282,
+    "p99_ms": 1060.781,
+    "alerts_created": 7011
+  },
+  "dns_blocked": {
+    "queries": 20000,
+    "answered": 20000,
+    "qps": 5447,
+    "p50_ms": 9.746,
+    "p99_ms": 58.791
+  },
+  "dns_forwarded_mock_upstream": {
+    "queries": 20000,
+    "answered": 20000,
+    "qps": 10684,
+    "p50_ms": 4.979,
+    "p99_ms": 29.476
+  },
+  "memory_rss_mb": 221
+}

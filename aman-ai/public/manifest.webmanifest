@@ -1,0 +1,15 @@
+{
+  "name": "AMAN AI – أمان",
+  "short_name": "أمان",
+  "description": "حماية الأطفال من مخاطر الألعاب والإنترنت بالذكاء الاصطناعي المحلي",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "dir": "rtl",
+  "lang": "ar",
+  "background_color": "#f4f7f9",
+  "theme_color": "#0b3b4f",
+  "icons": [
+    { "src": "/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any maskable" }
+  ]
+}
