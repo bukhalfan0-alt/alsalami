@@ -398,3 +398,13 @@ body { background: radial-gradient(900px 500px at 100% -10%, rgba(20, 184, 166, 
 .app-chk:has(input:checked) { border-color: var(--bad, #b3261e); background: var(--serious-bg, #fdecea); }
 .app-grid { grid-template-columns: repeat(auto-fill, minmax(9.5rem, 1fr)); }
 .ai-out select, .card select { max-width: 22rem; }
+
+/* live listen */
+.rec-banner { position: sticky; top: 0; z-index: 50; display: flex; gap: .5rem; align-items: center; justify-content: center; background: var(--crit); color: #fff; font-weight: 700; padding: .4rem .75rem; }
+.rec-dot { width: .75rem; height: .75rem; border-radius: 50%; background: #fff; animation: blip 1.2s infinite; }
+.live-meter { flex: 1 1 8rem; min-width: 8rem; height: .5rem; background: var(--surface-2); border-radius: 99px; overflow: hidden; align-self: center; }
+.live-meter span { display: block; height: 100%; width: 0; background: var(--good, #2a9d5b); transition: width .1s; }
+.live-lines { display: grid; gap: .4rem; max-height: 26rem; overflow-y: auto; margin-top: .5rem; }
+.live-line { max-width: 100%; }
+.warn-text { color: var(--warn, #b26b00); }
+[hidden] { display: none !important; }

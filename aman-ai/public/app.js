@@ -75,6 +75,7 @@
     ['dashboard', 'radar'], ['alerts', 'bell'], ['children', 'users'], ['analyze', 'scan'], ['network', 'wifi'], ['time', 'clock'], ['devices', 'devices'], ['reports', 'chart'], ['integrations', 'plug'], ['download', 'download'], ['settings', 'sliders'],
   ];
   function go(hash) { if (location.hash !== hash) location.hash = hash; else render(); }
+  window.addEventListener('hashchange', () => { if (liveStop) liveStop(); }); // leaving the page always turns the microphone off
   window.addEventListener('hashchange', render);
 
   function applyLang() {
@@ -416,6 +417,110 @@
       card(t('nav_alerts'), alerts.length ? el('div', { class: 'alert-list' }, alerts.map((a) => alertRow(a))) : el('p', { class: 'muted' }, t('no_alerts'))));
   }
 
+
+  // ─── live listen (visible, opt-in, local speech-to-text) ────
+  // The microphone of THIS device only, while this page is open and the red banner shows.
+  // Audio goes to the AMAN server on the home network, is transcribed locally and deleted at once.
+  let liveStop = null;
+  function liveListenCard() {
+    const consent = el('input', { type: 'checkbox' });
+    const child = el('select', {}, S.children.map((c) => el('option', { value: c.id }, c.name)));
+    const lines = el('div', { class: 'live-lines' });
+    const status = el('div', { class: 'live-status' });
+    const meter = el('div', { class: 'live-meter' }, el('span'));
+    const startB = btn(t('live_start'), () => start(), 'btn btn-primary', 'mic');
+    const stopB = btn(t('live_stop'), () => liveStop && liveStop(), 'btn btn-danger');
+    stopB.hidden = true;
+    const secure = !!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia);
+    const say = (txt, cls) => status.replaceChildren(el('p', { class: cls || 'muted' }, txt));
+    if (!secure) say(t('live_insecure').replace('{url}', `http://localhost:${location.port || 80}`), 'warn-text');
+
+    function wav16k(chunks, rate) {
+      let n = 0; for (const c of chunks) n += c.length;
+      const all = new Float32Array(n); let o = 0; for (const c of chunks) { all.set(c, o); o += c.length; }
+      const ratio = rate / 16000, len = Math.floor(n / ratio);
+      const buf = new ArrayBuffer(44 + len * 2), v = new DataView(buf);
+      const w = (off, str) => { for (let i = 0; i < str.length; i++) v.setUint8(off + i, str.charCodeAt(i)); };
+      w(0, 'RIFF'); v.setUint32(4, 36 + len * 2, true); w(8, 'WAVE'); w(12, 'fmt ');
+      v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true); v.setUint32(24, 16000, true);
+      v.setUint32(28, 32000, true); v.setUint16(32, 2, true); v.setUint16(34, 16, true); w(36, 'data'); v.setUint32(40, len * 2, true);
+      for (let i = 0; i < len; i++) {
+        const a = Math.floor(i * ratio), b = Math.min(n, Math.floor((i + 1) * ratio));
+        let sum = 0; for (let j = a; j < b; j++) sum += all[j];
+        const x = Math.max(-1, Math.min(1, sum / Math.max(1, b - a)));
+        v.setInt16(44 + i * 2, x < 0 ? x * 0x8000 : x * 0x7fff, true);
+      }
+      return new Blob([buf], { type: 'audio/wav' });
+    }
+
+    async function start() {
+      if (!child.value) return toast(t('none_selected'), 'warn');
+      if (!consent.checked) return toast(t('err_consent_required'), 'warn');
+      let stream;
+      try { stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } }); }
+      catch (e) { return say(t('live_denied'), 'error'); }
+      const ctx = new (window.AudioContext || window.webkitAudioContext)();
+      const src = ctx.createMediaStreamSource(stream);
+      const proc = ctx.createScriptProcessor(4096, 1, 1);
+      const sink = ctx.createGain(); sink.gain.value = 0;
+      let chunks = [], loud = 0, quietRun = 0, seq = 0, sending = Promise.resolve(), stopped = false;
+      const CHUNK = 8 * ctx.sampleRate, MIN = 2 * ctx.sampleRate;
+      const bar = meter.firstChild;
+      let collected = 0;
+      const flush = () => {
+        const had = chunks, voiced = loud; chunks = []; collected = 0; loud = 0; quietRun = 0;
+        if (voiced < 3) return; // nothing but silence: don't send
+        const blob = wav16k(had, ctx.sampleRate); const mySeq = seq++; const ch = child.value;
+        sending = sending.then(async () => {
+          try {
+            const r = await api('POST', `/api/audio/analyze?child_id=${ch}&consent=yes&live=1&seq=${mySeq}`, blob, { type: 'audio/wav' });
+            if (!r.transcript) return;
+            const sev = r.results && r.results[0] && r.results[0].severity;
+            const time = new Date().toLocaleTimeString(S.lang === 'ar' ? 'ar-AE' : 'en-GB', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+            lines.prepend(el('div', { class: 'bubble live-line' + (r.alerts && r.alerts.length ? ' flagged' : '') }, el('div', { class: 'bubble-head' }, el('span', { class: 'muted' }, time), sev && sev !== 'none' && sev !== 'low' ? sevBadge(sev) : null), r.transcript));
+            while (lines.childNodes.length > 200) lines.lastChild.remove();
+          } catch (e) {
+            say(e.status === 503 ? `${t('whisper')}: ${t('not_configured')} (AMAN_WHISPER_CMD)` : errMsg(e), 'error');
+            if (e.status === 503) liveStop && liveStop();
+          }
+        });
+      };
+      proc.onaudioprocess = (ev) => {
+        if (stopped) return;
+        const d = new Float32Array(ev.inputBuffer.getChannelData(0));
+        let sq = 0; for (let i = 0; i < d.length; i++) sq += d[i] * d[i];
+        const rms = Math.sqrt(sq / d.length);
+        bar.style.width = Math.min(100, Math.round(rms * 600)) + '%';
+        if (rms > 0.015) { loud++; quietRun = 0; } else quietRun++;
+        chunks.push(d); collected += d.length;
+        // send at a pause after speech, or every 8 seconds
+        if (collected >= CHUNK || (collected >= MIN && loud >= 3 && quietRun >= 6)) flush();
+        else if (!loud && collected >= MIN) { chunks = []; collected = 0; }
+      };
+      src.connect(proc); proc.connect(sink); sink.connect(ctx.destination);
+      const autoOff = setTimeout(() => liveStop && liveStop(), 30 * 60 * 1000);
+      document.body.classList.add('rec-on');
+      const banner = el('div', { class: 'rec-banner', role: 'status' }, el('span', { class: 'rec-dot' }), t('live_on'));
+      document.body.prepend(banner);
+      startB.hidden = true; stopB.hidden = false; child.disabled = true;
+      say(t('live_listening'));
+      liveStop = () => {
+        if (stopped) return; stopped = true; liveStop = null;
+        flush(); clearTimeout(autoOff);
+        try { proc.disconnect(); src.disconnect(); } catch {}
+        stream.getTracks().forEach((tr) => tr.stop()); ctx.close();
+        banner.remove(); document.body.classList.remove('rec-on');
+        startB.hidden = false; stopB.hidden = true; child.disabled = false; bar.style.width = '0';
+        say(t('live_stopped'));
+      };
+    }
+    return card(t('live_title'), el('p', { class: 'muted' }, t('live_help')),
+      el('div', { class: 'row gap wrap' }, field(t('for_child'), child)),
+      el('label', { class: 'check' }, consent, ' ', t('live_consent')),
+      el('div', { class: 'row gap wrap' }, startB, stopB, meter),
+      status, lines);
+  }
+
   // ─── analyze ─────────────────────────────────────────────────
   async function viewAnalyze() {
     const ta = el('textarea', { rows: 8, class: 'mono-ish', placeholder: 'Name: message' });
@@ -451,6 +556,7 @@
         ta,
         el('div', { class: 'row gap wrap' }, field(t('for_child'), childSel), el('label', { class: 'check' }, save, ' ', t('save_alerts')), btn(t('analyze_btn'), run, 'btn btn-primary', 'scan')),
         out),
+      liveListenCard(),
       card(t('audio_title'), el('p', { class: 'muted' }, t('audio_help')),
         el('div', { class: 'row gap wrap' }, field(t('for_child'), audioChild), field(t('audio_file'), file)),
         el('label', { class: 'check' }, consent, ' ', t('consent')),

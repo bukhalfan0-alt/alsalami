@@ -574,6 +574,24 @@ test('audio: requires consent; transcribes locally (fake whisper) and analyses',
   assert.ok(!fs.readdirSync(os.tmpdir()).some((f) => f.startsWith('aman-audio-')), 'temp audio deleted');
 });
 
+test('live listen: browser 16 kHz WAV chunk is transcribed without ffmpeg; silence hallucinations dropped', async () => {
+  const n = 16000; const b = Buffer.alloc(44 + n * 2);
+  b.write('RIFF', 0); b.writeUInt32LE(36 + n * 2, 4); b.write('WAVE', 8); b.write('fmt ', 12); b.writeUInt32LE(16, 16);
+  b.writeUInt16LE(1, 20); b.writeUInt16LE(1, 22); b.writeUInt32LE(16000, 24); b.writeUInt32LE(32000, 28); b.writeUInt16LE(2, 32); b.writeUInt16LE(16, 34);
+  b.write('data', 36); b.writeUInt32LE(n * 2, 40);
+  for (let i = 0; i < n; i++) b.writeInt16LE(Math.round(8000 * Math.sin(i / 5)), 44 + i * 2);
+  const audioMod = require('../src/audio');
+  assert.ok(audioMod.isWav16kMono(b));
+  assert.equal(audioMod.dropHallucinations('شكراً للمشاهدة.'), '');
+  let r = await req('POST', `/api/audio/analyze?child_id=${ids.hamdan}&live=1&seq=0`, { jar: 'p1', raw: true, body: b, headers: { 'content-type': 'audio/wav' } });
+  assert.equal(r.status, 400, 'consent still required');
+  r = await req('POST', `/api/audio/analyze?child_id=${ids.hamdan}&consent=yes&live=1&seq=0`, { jar: 'p1', raw: true, body: b, headers: { 'content-type': 'audio/wav' } });
+  assert.equal(r.status, 200, JSON.stringify(r.data));
+  assert.match(r.data.transcript, /بنشر صورك/);
+  assert.equal(r.data.results[0].category, 'sextortion');
+  assert.ok(!fs.readdirSync(os.tmpdir()).some((f) => f.startsWith('aman-audio-')), 'temp audio deleted');
+});
+
 test('Minecraft connector: synthetic server log is forwarded and analysed', async () => {
   const log = path.join(TMP, 'latest.log');
   fs.writeFileSync(log, [

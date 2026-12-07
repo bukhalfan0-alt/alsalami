@@ -17,7 +17,7 @@ const { startDnsServer } = require('./src/dns');
 const portal = require('./src/portal');
 const crypto = require('node:crypto');
 
-const VERSION = '1.4.0';
+const VERSION = '1.5.0';
 const MAX_JSON = 1024 * 1024;
 const MAX_AUDIO = 25 * 1024 * 1024;
 
@@ -35,7 +35,7 @@ const SECURITY_HEADERS = {
   'X-Content-Type-Options': 'nosniff',
   'X-Frame-Options': 'DENY',
   'Referrer-Policy': 'no-referrer',
-  'Permissions-Policy': 'geolocation=(self), microphone=(), camera=(), payment=()',
+  'Permissions-Policy': 'geolocation=(self), microphone=(self), camera=(), payment=()',
   'Cross-Origin-Opener-Policy': 'same-origin',
   'Cross-Origin-Resource-Policy': 'same-origin',
 };
@@ -418,16 +418,20 @@ route('POST', '/api/analyze', { auth: 'parent' }, async (req, res, ctx) => {
 });
 
 route('POST', '/api/audio/analyze', { auth: 'parent' }, async (req, res, ctx) => {
-  rateLimit('audio:' + ctx.user.id, 10, 60000);
+  const live = ctx.url.searchParams.get('live') === '1';
+  rateLimit((live ? 'audio-live:' : 'audio:') + ctx.user.id, live ? 30 : 10, 60000);
   const child = childOfFamily(ctx.user.family_id, ctx.url.searchParams.get('child_id'));
   if (ctx.url.searchParams.get('consent') !== 'yes') throw bad('consent_required', 'Confirm the child agreed to this recording being analysed');
   const ct = String(req.headers['content-type'] || '');
   if (!/^(audio|video)\//.test(ct) && ct !== 'application/octet-stream') throw new HttpError(415, 'audio_required');
   const buf = await readBody(req, MAX_AUDIO);
   if (!buf.length) throw bad('empty_audio');
-  const transcript = await audio.transcribe(buf);
-  const out = await S.processMessages({ familyId: ctx.user.family_id, child, platform: 'audio', source: 'audio', messages: [{ sender: 'audio', text: transcript, direction: 'in' }] });
-  S.audit(ctx.user.family_id, ctx.user.id, 'audio_analyzed', `${buf.length} bytes`, ctx.ip);
+  const raw = await audio.transcribe(buf);
+  const transcript = live ? audio.dropHallucinations(raw) : raw;
+  if (!transcript) return { transcript: '', results: [], alerts: [] };
+  // Only text that raises an alert is stored (encrypted); ordinary speech is shown once and forgotten.
+  const out = await S.processMessages({ familyId: ctx.user.family_id, child, platform: 'audio', source: 'audio', messages: [{ sender: live ? 'mic' : 'audio', text: transcript, direction: 'in' }] });
+  if (!live || ctx.url.searchParams.get('seq') === '0') S.audit(ctx.user.family_id, ctx.user.id, live ? 'audio_live_started' : 'audio_analyzed', live ? `child ${child.id}` : `${buf.length} bytes`, ctx.ip);
   return { transcript, ...out };
 });
 
