@@ -75,6 +75,7 @@ async function classify(text, contextLines = []) {
       model: config.ollama.model,
       stream: false,
       format: 'json',
+      ...(config.ollama.think !== undefined ? { think: config.ollama.think } : {}),
       options: { temperature: 0, num_ctx: 4096 },
       messages: [{ role: 'system', content: SYSTEM_PROMPT }, { role: 'user', content: user.slice(0, 6000) }],
     }, config.ollama.timeoutMs);

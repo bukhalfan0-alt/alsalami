@@ -28,6 +28,8 @@ module.exports = {
     // off | flagged (only messages the rules engine finds suspicious) | all
     mode: env.OLLAMA_MODE || 'flagged',
     timeoutMs: int(env.OLLAMA_TIMEOUT_MS, 30000),
+    // Reasoning models (qwen3, deepseek-r1 …): OLLAMA_THINK=false skips the hidden reasoning step (faster, same JSON)
+    think: env.OLLAMA_THINK === 'true' ? true : env.OLLAMA_THINK === 'false' ? false : undefined,
   },
 
   dns: {
