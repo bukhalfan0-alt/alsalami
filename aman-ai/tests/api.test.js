@@ -357,6 +357,63 @@ test('consent portal: unconsented device is redirected, consent / exempt / revok
   await req('PATCH', '/api/portal/settings', { jar: 'p1', body: { enabled: false } });
 });
 
+test('parent pairing code: one-time, links + watches the device, protected iOS profile, offline alert', async () => {
+  const dev = (method, p, body, from = '127.0.0.3') => new Promise((resolve, reject) => {
+    const data = body ? JSON.stringify(body) : null;
+    const r = http.request({ host: '127.0.0.1', port: app.port, path: p, method, localAddress: from, headers: { 'x-aman': '1', 'content-type': 'application/json', 'user-agent': 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0)' } }, (res) => {
+      let b = ''; res.on('data', (c) => { b += c; }); res.on('end', () => resolve({ status: res.statusCode, headers: res.headers, body: b, json: () => JSON.parse(b) }));
+    });
+    r.on('error', reject); if (data) r.write(data); r.end();
+  });
+  // only a parent can create a code
+  assert.equal((await req('POST', '/api/pairing', { body: { child_id: ids.hamdan } })).status, 401);
+  assert.equal((await req('POST', '/api/pairing', { jar: 'c1', body: { child_id: ids.hamdan } })).status, 403);
+  assert.equal((await req('POST', '/api/pairing', { jar: 'p1', body: { child_id: ids.hamdan, removal_password: '12' } })).status, 400);
+  let r = await req('POST', '/api/pairing', { jar: 'p1', body: { child_id: ids.hamdan, removal_password: 'Parent-Lock-77' } });
+  assert.equal(r.status, 200); assert.match(r.data.code, /^\d{6}$/); assert.equal(r.data.with_profile, true); assert.equal(r.data.child_name, 'Hamdan');
+  const code = r.data.code;
+  const stored = db().getDb().prepare('SELECT * FROM pairing_codes').all();
+  assert.ok(stored.length >= 1 && stored.every((x) => !JSON.stringify(x).includes(code)), 'code is stored only as a hash');
+  assert.ok(stored.every((x) => !String(x.removal_pw_enc || '').includes('Parent-Lock-77')), 'removal password encrypted at rest');
+  // wrong code rejected
+  const wrong = code === '000000' ? '111111' : '000000';
+  assert.equal((await dev('POST', '/api/portal/pair', { code: wrong })).status, 401);
+  // right code links the device, watched, with a parent consent
+  r = await dev('POST', '/api/portal/pair', { code, name: 'Hamdan iPhone' });
+  assert.equal(r.status, 200, r.body);
+  const out = r.json(); assert.equal(out.child_name, 'Hamdan'); assert.match(out.profile_url, /^\/download\/aman-child\.mobileconfig\?t=/);
+  // single use
+  assert.equal((await dev('POST', '/api/portal/pair', { code }, '127.0.0.4')).status, 401);
+  const devs = (await req('GET', '/api/devices', { jar: 'p1' })).data;
+  const d = devs.find((x) => x.ip === '127.0.0.3');
+  assert.ok(d && d.child_id === ids.hamdan && d.watch === true && d.kind === 'iphone', JSON.stringify(d));
+  const cons = (await req('GET', '/api/consents', { jar: 'p1' })).data.consents.find((x) => x.ip === '127.0.0.3' && x.active);
+  assert.equal(cons.kind, 'parent');
+  // protected profile: not removable without the parent password; token + password are one-time
+  r = await req('GET', out.profile_url);
+  assert.equal(r.status, 200);
+  assert.match(r.data, /com\.apple\.profileRemovalPassword/);
+  assert.match(r.data, /<key>RemovalPassword<\/key><string>Parent-Lock-77<\/string>/);
+  assert.match(r.data, /<key>IsRemovable<\/key><false\/>/);
+  assert.notEqual((await req('GET', out.profile_url)).status, 200, 'profile link works once');
+  assert.ok(db().getDb().prepare('SELECT removal_pw_enc FROM pairing_codes').all().every((x) => x.removal_pw_enc === null), 'server forgets the password');
+  // rate limit on guessing (5/min per device)
+  let limited = false;
+  for (let i = 0; i < 6; i++) if ((await dev('POST', '/api/portal/pair', { code: '123456' }, '127.0.0.5')).status === 429) limited = true;
+  assert.ok(limited, 'guessing is rate limited');
+  // offline watch → one tamper alert, then quiet; back online resets
+  const devRow = db().getDb().prepare("SELECT * FROM devices WHERE ip = '127.0.0.3'").get();
+  db().getDb().prepare('UPDATE devices SET last_seen = ? WHERE id = ?').run(Date.now() - 30 * 3600000, devRow.id);
+  assert.equal(await S().checkOfflineDevices(Date.now(), 24), 1);
+  assert.equal(await S().checkOfflineDevices(Date.now(), 24), 0, 'alerts once');
+  const tamper = db().getDb().prepare("SELECT * FROM alerts WHERE category = 'tamper'").all();
+  assert.equal(tamper.length, 1); assert.equal(tamper[0].severity, 'high');
+  S().touchDevice(db().getDb().prepare('SELECT * FROM devices WHERE id = ?').get(devRow.id));
+  assert.equal(db().getDb().prepare('SELECT offline_alerted FROM devices WHERE id = ?').get(devRow.id).offline_alerted, 0);
+  const audit = (await req('GET', '/api/audit', { jar: 'p1' })).data;
+  assert.ok(audit.some((a) => a.action === 'pairing_code_created') && audit.some((a) => a.action === 'device_paired'));
+});
+
 test('downloads: Windows setup and iOS profile are generated and transparent', async () => {
   let r = await req('GET', '/download/windows-setup.cmd');
   assert.equal(r.status, 200);

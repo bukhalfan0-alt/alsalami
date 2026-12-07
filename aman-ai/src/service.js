@@ -291,7 +291,31 @@ function purgeOld(now = Date.now()) {
   return { alerts: Number(r1.changes), dns: Number(r2.changes), signals: Number(r3.changes) };
 }
 
+/**
+ * Tamper / offline watch: a device paired by a parent that stops using the home network for
+ * longer than the configured period raises one alert (protection removed, bypassed, device off or away).
+ */
+function touchDevice(dev, now = Date.now()) {
+  if (!dev || now - (dev.last_seen || 0) < 60000) return;
+  db.run('UPDATE devices SET last_seen = ?, offline_alerted = 0 WHERE id = ?', now, dev.id);
+  if (dev.watch && dev.offline_alerted) notify.publish(dev.family_id, { type: 'device_online', device: dev.name, child_name: dev.child_name, created_at: now });
+}
+async function checkOfflineDevices(now = Date.now(), hours = 24) {
+  const cutoff = now - hours * 3600000;
+  const rows = db.all('SELECT d.*, u.name AS child_name FROM devices d JOIN users u ON u.id = d.child_id WHERE d.watch = 1 AND d.offline_alerted = 0 AND COALESCE(d.last_seen, d.created_at) < ?', cutoff);
+  for (const d of rows) {
+    db.run('UPDATE devices SET offline_alerted = 1 WHERE id = ?', d.id);
+    await createAlert({
+      familyId: d.family_id, childId: d.child_id, source: 'device', platform: d.kind, category: 'tamper', severity: 'high', score: 0.75,
+      reasons: [{ id: 'offline', ar: `الجهاز "${d.name}" لم يستخدم شبكة البيت منذ أكثر من ${hours} ساعة: ربما حُذفت الحماية أو تم تجاوزها (VPN/بيانات الجوال)، أو الجهاز مطفأ أو خارج البيت.`, en: `Device "${d.name}" has not used the home network for over ${hours} h: protection may have been removed or bypassed (VPN/mobile data), or the device is off or away.` }],
+      excerpt: { device: d.name, kind: d.kind, ip: d.ip, last_seen: d.last_seen || d.created_at },
+    });
+  }
+  return rows.length;
+}
+
 module.exports = {
+  touchDevice, checkOfflineDevices,
   dayKey, dayStart, familyKey, enc, dec, createFamily, deleteFamily, audit, bumpStats, createAlert, alertView,
   processMessages, setDomainChecker, sos, recordDnsBlock, buildReport, storeReport, scheduledJobs, purgeOld, childById, deviceByIp, SEV_RANK,
 };

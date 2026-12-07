@@ -62,6 +62,9 @@
     server: [R(3, 3, 18, 8, 2), R(3, 13, 18, 8, 2), P('M7 7h.01 M7 17h.01')],
     message: [P('M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z')],
     clock: [C(12, 12, 9), P('M12 7v5l3 2')],
+    crosshair: [C(12, 12, 8), P('M12 2v4 M12 18v4 M2 12h4 M18 12h4')],
+    pill: [P('M10.5 20.5a5 5 0 0 1-7-7l10-10a5 5 0 0 1 7 7z M8.5 8.5l7 7')],
+    flame: [P('M12 22c4 0 7-3 7-7 0-4-3-6-4-9-1 2-2 3-4 3 0-2 0-4-2-6-1 3-4 6-4 11 0 5 3 8 7 8z')],
     external: [P('M15 3h6v6 M10 14L21 3 M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6')],
   };
   const NS = 'http://www.w3.org/2000/svg';
@@ -85,6 +88,6 @@
   }
   icon.names = Object.keys(ICONS);
   // category → icon (detector categories)
-  icon.CATEGORY = { grooming: 'hook', sextortion: 'link', harassment: 'ban', bullying: 'frown', scam: 'tag', threat: 'alert', harmful: 'octagon', selfharm: 'heart', privacy: 'unlock', network: 'globe', sos: 'lifebuoy', report: 'flag' };
+  icon.CATEGORY = { grooming: 'hook', sextortion: 'link', harassment: 'ban', bullying: 'frown', scam: 'tag', threat: 'alert', harmful: 'octagon', selfharm: 'heart', privacy: 'unlock', network: 'globe', sos: 'lifebuoy', report: 'flag', tamper: 'shieldAlert', extremism: 'flame', violence: 'crosshair', drugs: 'pill', imitation: 'copy' };
   window.AmanIcon = icon;
 })();

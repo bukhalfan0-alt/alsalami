@@ -119,7 +119,7 @@ CREATE TABLE IF NOT EXISTS consents (
   id INTEGER PRIMARY KEY,
   family_id INTEGER NOT NULL REFERENCES families(id) ON DELETE CASCADE,
   ip TEXT NOT NULL,
-  kind TEXT NOT NULL DEFAULT 'consent' CHECK (kind IN ('consent','exempt')),
+  kind TEXT NOT NULL DEFAULT 'consent' CHECK (kind IN ('consent','exempt','parent')),
   name TEXT,
   role TEXT,
   child_id INTEGER,
@@ -130,6 +130,19 @@ CREATE TABLE IF NOT EXISTS consents (
   revoked_at INTEGER
 );
 CREATE INDEX IF NOT EXISTS idx_consents_ip ON consents(ip, revoked_at, expires_at);
+-- One-time device pairing codes issued by a parent (consent on behalf of a minor)
+CREATE TABLE IF NOT EXISTS pairing_codes (
+  id INTEGER PRIMARY KEY,
+  family_id INTEGER NOT NULL REFERENCES families(id) ON DELETE CASCADE,
+  child_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  code_hash TEXT NOT NULL UNIQUE,
+  removal_pw_enc TEXT,
+  created_by INTEGER,
+  created_at INTEGER NOT NULL,
+  expires_at INTEGER NOT NULL,
+  used_at INTEGER,
+  used_ip TEXT
+);
 CREATE TABLE IF NOT EXISTS settings (
   key TEXT PRIMARY KEY,
   value TEXT NOT NULL
@@ -153,6 +166,23 @@ function getDb() {
   db = new DatabaseSync(file);
   db.exec('PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000; PRAGMA synchronous = NORMAL;');
   db.exec(SCHEMA);
+  // additive migrations for databases created by older versions
+  const cols = new Set(db.prepare('PRAGMA table_info(devices)').all().map((c) => c.name));
+  if (!cols.has('watch')) db.exec('ALTER TABLE devices ADD COLUMN watch INTEGER NOT NULL DEFAULT 0');
+  if (!cols.has('offline_alerted')) db.exec('ALTER TABLE devices ADD COLUMN offline_alerted INTEGER NOT NULL DEFAULT 0');
+  // v1.2: consents.kind gained 'parent' — SQLite cannot alter a CHECK, so rebuild the table once
+  const csql = db.prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'consents'").get()?.sql || '';
+  if (!csql.includes("'parent'")) {
+    db.exec('PRAGMA foreign_keys = OFF');
+    db.exec(`BEGIN;
+      ALTER TABLE consents RENAME TO consents_old;
+      ${SCHEMA.match(/CREATE TABLE IF NOT EXISTS consents \([\s\S]*?\n\);/)[0]}
+      INSERT INTO consents SELECT * FROM consents_old;
+      DROP TABLE consents_old;
+      CREATE INDEX IF NOT EXISTS idx_consents_ip ON consents(ip, revoked_at, expires_at);
+      COMMIT;`);
+    db.exec('PRAGMA foreign_keys = ON');
+  }
   try { fs.chmodSync(file, 0o600); } catch { /* ignore */ }
   return db;
 }

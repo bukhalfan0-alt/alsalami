@@ -24,6 +24,8 @@
       done: 'تمت الموافقة — أنت متصل', done_text: 'قد تحتاج لإعادة فتح المتصفح أو الانتظار بضع ثوانٍ. شكراً لمساعدتنا في حماية الأطفال.',
       linked: 'تم ربط الجهاز بحساب الطفل.', app: 'تنزيل تطبيق أمان', open: 'فتح أمان',
       already: 'هذا الجهاز وافق مسبقاً', until: 'سارية حتى', help: 'أرقام المساعدة', policy: 'إصدار السياسة',
+      pc_title: 'لديك كود من ولي الأمر؟', pc_help: 'لربط جهاز الطفل بحسابه مباشرة. موافقة ولي الأمر تكفي.', pc_code: 'كود ولي الأمر (6 أرقام)', pc_btn: 'ربط الجهاز', pc_or: 'أو وافق بنفسك (للبالغين والضيوف):',
+      pc_done: 'تم ربط الجهاز بحساب {name}', pc_kid: 'جهازك الآن محمي بأمان. لا أحد يقرأ رسائلك؛ نوقف فقط المواقع والكلام الخطير. إذا ضايقك أحد اضغط زر الاستغاثة في تطبيق أمان.', pc_profile: 'تثبيت ملف الحماية (iPhone/iPad)', pc_profile_hint: 'افتح هذه الصفحة في Safari ثم: الإعدادات ← تم تنزيل ملف التعريف ← تثبيت.', err_invalid_code: 'الكود غير صحيح أو انتهت صلاحيته.',
       off: 'بوابة الموافقة غير مفعّلة حالياً على هذه الشبكة.', err: 'حدث خطأ، حاول مرة أخرى.', err_invalid_credentials: 'بيانات الطفل غير صحيحة.', err_rate_limited: 'محاولات كثيرة، انتظر دقيقة.', err_locked: 'الحساب مقفل مؤقتاً.', err_not_setup: 'لم يُعدّ نظام أمان بعد.', err_invalid_name: 'اكتب اسماً.',
     },
     en: {
@@ -47,6 +49,8 @@
       done: 'Consent recorded — you are connected', done_text: 'You may need to reopen the browser or wait a few seconds. Thank you for helping keep children safe.',
       linked: 'Device linked to the child\'s account.', app: 'Download the AMAN app', open: 'Open AMAN',
       already: 'This device has already agreed', until: 'Valid until', help: 'Helplines', policy: 'Policy version',
+      pc_title: 'Have a code from your parent?', pc_help: 'Links the child\'s device to their account directly. The parent\'s consent is enough.', pc_code: 'Parent code (6 digits)', pc_btn: 'Link device', pc_or: 'Or agree yourself (adults and guests):',
+      pc_done: 'Device linked to {name}\'s account', pc_kid: 'Your device is now protected by AMAN. Nobody reads your messages; we only stop dangerous sites and words. If anyone bothers you, press the SOS button in the AMAN app.', pc_profile: 'Install protection profile (iPhone/iPad)', pc_profile_hint: 'Open this page in Safari, then: Settings → Profile Downloaded → Install.', err_invalid_code: 'The code is wrong or has expired.',
       off: 'The consent portal is not currently enabled on this network.', err: 'Something went wrong, please try again.', err_invalid_credentials: 'Child details are incorrect.', err_rate_limited: 'Too many attempts, wait a minute.', err_locked: 'Account temporarily locked.', err_not_setup: 'AMAN has not been set up yet.', err_invalid_name: 'Please enter a name.',
     },
   };
@@ -122,6 +126,28 @@
       el('div', { class: 'p-actions' }, acceptBtn, el('button', { class: 'p-btn p-ghost', type: 'button', onclick: () => { view = 'declined'; draw(); } }, icon('x', 18), t('decline'))));
   }
 
+  function parentCode() {
+    const err = el('p', { class: 'p-err', role: 'alert' });
+    const code = el('input', { inputmode: 'numeric', pattern: '[0-9 ]{6,7}', maxlength: 7, dir: 'ltr', class: 'mono p-code', placeholder: '000 000', autocomplete: 'one-time-code' });
+    const go = el('button', { class: 'p-btn p-primary', type: 'submit' }, icon('key', 18), t('pc_btn'));
+    const submit = async (e) => {
+      e.preventDefault(); err.textContent = ''; go.disabled = true;
+      try { result = await api('POST', '/api/portal/pair', { code: code.value }); view = 'paired'; draw(); }
+      catch (ex) { err.textContent = t('err_' + ex.code) !== 'err_' + ex.code ? t('err_' + ex.code) : t('err'); go.disabled = false; }
+    };
+    return el('form', { class: 'p-card p-pc', onsubmit: submit },
+      el('h2', {}, icon('key', 20), t('pc_title')), el('p', { class: 'p-muted' }, t('pc_help')),
+      el('div', { class: 'p-pc-row' }, el('label', { class: 'p-field' }, el('span', {}, t('pc_code')), code), go), err);
+  }
+  function paired() {
+    return el('section', { class: 'p-card p-done' },
+      el('div', { class: 'p-done-ic' }, icon('shieldCheck', 40)),
+      el('h2', {}, t('pc_done').replace('{name}', result.child_name)),
+      el('p', {}, t('pc_kid')),
+      result.profile_url ? el('div', { class: 'p-profile' }, el('a', { class: 'p-btn p-primary', href: result.profile_url }, icon('download', 18), t('pc_profile')), el('p', { class: 'p-muted p-small' }, t('pc_profile_hint'))) : null,
+      el('div', { class: 'p-actions' }, el('a', { class: 'p-btn p-ghost', href: result.app_url + '/' }, icon('external', 18), t('open'))));
+  }
+
   function terms() {
     return el('section', { class: 'p-terms' },
       el('div', { class: 'p-card' }, el('h2', {}, icon('eye', 20), t('what')), el('ul', { class: 'p-list' }, li('globe', t('w1')), li('shieldAlert', t('w2')), li('bell', t('w3')))),
@@ -149,10 +175,11 @@
     document.documentElement.lang = lang; document.documentElement.dir = lang === 'ar' ? 'rtl' : 'ltr';
     const body = [];
     if (!st.enabled && !st.consented && view === 'form') body.push(el('div', { class: 'p-card p-info' }, icon('info', 20), t('off')));
-    if (view === 'done') body.push(done(false));
+    if (view === 'paired') body.push(paired());
+    else if (view === 'done') body.push(done(false));
     else if (st.consented && view === 'form') body.push(done(true), terms());
     else if (view === 'declined') body.push(el('section', { class: 'p-card p-declined' }, icon('octagon', 36), el('p', {}, t('declined')), el('button', { class: 'p-btn', type: 'button', onclick: () => { view = 'form'; draw(); } }, t('back'))));
-    else body.push(terms(), form());
+    else body.push(parentCode(), terms(), el('p', { class: 'p-or' }, t('pc_or')), form());
     root.replaceChildren(header(), el('div', { class: 'p-body' }, body), footer());
   }
 

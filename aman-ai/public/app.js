@@ -164,6 +164,8 @@
       if (S.me?.role === 'child') { toast(t('sos_ack'), 'ok'); const n = $('#sos-ack'); if (n) n.textContent = `${t('sos_ack')} (${a.by})`; }
     });
     es.addEventListener('report', () => toast(t('nav_reports') + ' ✓'));
+    es.addEventListener('device_paired', (ev) => { const d = JSON.parse(ev.data); toast(`${t('device_paired_toast')}: ${d.child_name} (${d.kind})`, 'ok'); const p = (location.hash || '').split('/')[1]; if (['devices', 'child', 'network'].includes(p)) render(); });
+    es.addEventListener('device_online', (ev) => { const d = JSON.parse(ev.data); toast(`${t('device_back_online')}: ${d.device}`, 'ok'); });
   }
   function beep() {
     try {
@@ -324,6 +326,7 @@
     if (a.excerpt) {
       const ex = a.excerpt;
       if (ex.domain) body.append(el('p', {}, el('code', { class: 'mono' }, ex.domain), ' — ', L(S.meta.dns_categories[ex.category]) || ex.category));
+      if (ex.device) body.append(el('p', {}, ic('devices', 16), ` ${ex.device} · ${ex.ip || ''} · ${t('last_seen')}: ${fmtTime(ex.last_seen)}`), el('div', { class: 'advice' }, el('strong', {}, ic('bulb', 16), ' ' + t('advice') + ' '), t('tamper_advice')));
       if (ex.message) {
         body.append(el('h4', {}, t('excerpt')), el('div', { class: 'chat' },
           (ex.context || []).map((c) => el('div', { class: 'bubble ctx' }, c)),
@@ -409,6 +412,7 @@
         card(t('edit'), childForm(() => render(), c), el('hr'), btn(t('delete'), async () => { if (confirm(t('delete_child_confirm'))) { await api('DELETE', '/api/children/' + c.id); go('#/children'); } }, 'btn btn-danger btn-sm', 'trash')),
         card(t('how_protects'), el('p', { class: 'muted' }, t('child_view_note')), el('ul', { class: 'kid-list' }, Array.from({ length: n }, (_, i) => el('li', {}, t(`kid_${band}_${i + 1}`)))),
           el('h3', {}, t('devices')), myDevices.length ? el('ul', {}, myDevices.map((d) => el('li', {}, `${d.name} (${d.kind}) ${d.ip ? '· ' + d.ip : ''}`))) : el('p', { class: 'muted' }, '—'), el('a', { href: '#/devices', class: 'btn btn-sm btn-ghost' }, t('add_device')))),
+      pairingCard(c),
       card(t('nav_alerts'), alerts.length ? el('div', { class: 'alert-list' }, alerts.map((a) => alertRow(a))) : el('p', { class: 'muted' }, t('no_alerts'))));
   }
 
@@ -504,7 +508,8 @@
   function portalCard(c) {
     const enabled = el('input', { type: 'checkbox', checked: c.settings.enabled, class: 'switch' });
     const days = el('input', { type: 'number', min: 1, max: 365, value: c.settings.consent_days, class: 'input-sm' });
-    const save = async () => { try { await api('PATCH', '/api/portal/settings', { enabled: enabled.checked, consent_days: Number(days.value) }); toast(t('saved'), 'ok'); render(); } catch (e) { toast(errMsg(e), 'warn'); } };
+    const hours = el('input', { type: 'number', min: 1, max: 720, value: c.settings.offline_hours, class: 'input-sm' });
+    const save = async () => { try { await api('PATCH', '/api/portal/settings', { enabled: enabled.checked, consent_days: Number(days.value), offline_hours: Number(hours.value) }); toast(t('saved'), 'ok'); render(); } catch (e) { toast(errMsg(e), 'warn'); } };
     enabled.addEventListener('change', save);
     const exIp = el('input', { placeholder: '192.168.1.50', dir: 'ltr' });
     const exName = el('input', { placeholder: t('exempt_name_ph'), maxlength: 60 });
@@ -519,6 +524,7 @@
       el('div', { class: 'kv-grid' },
         el('div', { class: 'kv' }, el('span', { class: 'muted' }, t('portal_url')), el('a', { href: c.portal_url, target: '_blank', rel: 'noopener', dir: 'ltr' }, c.portal_url)),
         el('div', { class: 'kv' }, el('span', { class: 'muted' }, t('consent_days')), el('div', { class: 'row gap center' }, days, btn(t('save'), save, 'btn btn-sm'))),
+        el('div', { class: 'kv' }, el('span', { class: 'muted' }, t('offline_hours')), el('div', { class: 'row gap center' }, hours, btn(t('save'), save, 'btn btn-sm'))),
         el('div', { class: 'kv' }, el('span', { class: 'muted' }, t('consented_devices')), el('strong', {}, String(active.length))),
         el('div', { class: 'kv' }, el('span', { class: 'muted' }, t('pending_devices')), el('strong', {}, String(c.pending.length)))),
       c.dns_port !== 53 || c.portal_port !== 80 ? el('p', { class: 'notice' }, ic('info', 16), t('portal_ports_note').replace('{dns}', c.dns_port).replace('{http}', c.portal_port)) : null,
@@ -533,7 +539,7 @@
           el('td', {}, x.name || '—', x.child_name ? el('small', { class: 'muted' }, ` → ${x.child_name}`) : null),
           el('td', {}, el('span', { class: 'role-tag' }, ic(roleIc[x.role] || 'users', 14), t('role_' + x.role))),
           el('td', { dir: 'ltr' }, x.ip), el('td', {}, ago(x.accepted_at)),
-          el('td', {}, x.active ? el('span', { class: 'badge sev-none' }, ic('check', 13), x.kind === 'exempt' ? t('exempt') : t('active')) : el('span', { class: 'pill' }, x.revoked_at ? t('revoked') : t('expired'))),
+          el('td', {}, x.active ? el('span', { class: 'badge sev-none' }, ic('check', 13), x.kind === 'exempt' ? t('exempt') : x.kind === 'parent' ? t('by_parent') : t('active')) : el('span', { class: 'pill' }, x.revoked_at ? t('revoked') : t('expired'))),
           el('td', {}, x.active ? btn(t('revoke'), async () => { if (confirm(t('revoke') + '?')) { await api('DELETE', '/api/consents/' + x.id); render(); } }, 'btn btn-sm btn-ghost', 'x') : null)))))) : el('p', { class: 'muted' }, '—'),
       el('details', { class: 'how' }, el('summary', {}, t('exempt_add')), el('p', { class: 'muted small' }, t('exempt_help')),
         el('div', { class: 'row gap wrap' }, exIp, exName, btn(t('exempt'), () => exempt(exIp.value.trim(), exName.value.trim() || t('exempt_device')), 'btn btn-primary', 'plus'))));
@@ -580,6 +586,34 @@
   };
   DL_STEPS.ipad = DL_STEPS.iphone; DL_STEPS.other = DL_STEPS.android;
 
+  // ─── pairing by parent code ──────────────────────────────────
+  function pairingCard(fixedChild) {
+    const childSel = fixedChild ? null : el('select', {}, S.children.map((c) => el('option', { value: c.id }, c.name)));
+    const pw = el('input', { type: 'password', minlength: 4, maxlength: 64, autocomplete: 'new-password', placeholder: t('removal_pw_ph') });
+    const out = el('div');
+    let timer = null;
+    const make = async () => {
+      try {
+        const r = await api('POST', '/api/pairing', { child_id: Number(fixedChild?.id || childSel.value), removal_password: pw.value || undefined });
+        const left = el('span', { class: 'mono' });
+        clearInterval(timer);
+        const tick = () => { const s = Math.max(0, Math.round((r.expires_at - Date.now()) / 1000)); left.textContent = `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; if (!s) { clearInterval(timer); out.replaceChildren(el('p', { class: 'muted' }, t('code_expired'))); } };
+        timer = setInterval(tick, 1000); tick();
+        out.replaceChildren(el('div', { class: 'pair-box' },
+          el('div', { class: 'pair-code', dir: 'ltr' }, r.code.slice(0, 3), el('span', {}, ' '), r.code.slice(3)),
+          el('p', { class: 'muted' }, `${r.child_name} · ${t('valid_for')} `, left, ` · ${t('one_time')}`),
+          el('ol', { class: 'steps' }, el('li', {}, t('pair_step_1')), el('li', {}, t('pair_step_2'), ' ', el('code', { dir: 'ltr' }, r.portal_url)), el('li', {}, t('pair_step_3')), r.with_profile ? el('li', {}, t('pair_step_ios')) : null)));
+        pw.value = '';
+      } catch (e) { toast(errMsg(e), 'warn'); }
+    };
+    return el('section', { class: 'card pair-card' },
+      el('h2', { class: 'card-title' }, el('span', { class: 'title-ic' }, ic('key', 18)), t('pair_title')),
+      el('p', { class: 'muted' }, t('pair_help')),
+      el('div', { class: 'row gap wrap' }, childSel ? field(t('child'), childSel) : null, field(t('removal_pw'), pw, t('removal_pw_hint')), btn(t('pair_btn'), make, 'btn btn-primary', 'key')),
+      out,
+      el('details', { class: 'how' }, el('summary', {}, t('lock_title')), el('ul', { class: 'check-list' }, ['lock_ios', 'lock_android', 'lock_windows', 'lock_router'].map((k) => el('li', {}, ic('lock', 16), t(k))))));
+  }
+
   // ─── devices ─────────────────────────────────────────────────
   const DEVICE_STEPS = {
     windows: { ar: ['افتح رابط أمان في Edge/Chrome على جهاز الطفل وسجّل دخوله كطفل.', 'من قائمة المتصفح اختر "تثبيت التطبيق" ليظهر أمان مع زر الاستغاثة.', 'اضبط DNS في إعدادات الشبكة على عنوان السيرفر (أو من الراوتر).'], en: ['Open the AMAN link in Edge/Chrome on the child\'s PC and sign in as the child.', 'From the browser menu choose "Install app" to get AMAN with the SOS button.', 'Set DNS in network settings to the server address (or via the router).'] },
@@ -612,16 +646,17 @@
     field(t('ip_optional'), el('input', { name: 'ip', dir: 'ltr', placeholder: '192.168.1.23' })),
     el('div', { class: 'form-actions' }, el('button', { class: 'btn btn-primary', type: 'submit' }, t('add_device'))));
     const deviceTable = (list) => list.length ? el('div', { class: 'table-wrap' }, el('table', { class: 'table' },
-      el('thead', {}, el('tr', {}, el('th', {}, t('name')), el('th', {}, t('child')), el('th', {}, t('kind')), el('th', {}, 'IP'), el('th', {}, t('last_seen')), el('th', {}, ''))),
+      el('thead', {}, el('tr', {}, el('th', {}, t('name')), el('th', {}, t('child')), el('th', {}, t('kind')), el('th', {}, 'IP'), el('th', {}, t('last_seen')), el('th', {}, t('protection')), el('th', {}, ''))),
       el('tbody', {}, list.map((d) => {
         const ip = el('input', { value: d.ip || '', dir: 'ltr', class: 'input-sm', placeholder: '192.168.x.x' });
         return el('tr', {}, el('td', {}, d.name), el('td', {}, childName(d.child_id)), el('td', {}, d.kind),
           el('td', {}, ip, btn('', async () => { try { await api('PATCH', '/api/devices/' + d.id, { ip: ip.value }); toast(t('saved'), 'ok'); } catch (e) { toast(errMsg(e), 'warn'); } }, 'btn btn-sm btn-ghost btn-icon', 'check')),
           el('td', {}, d.last_seen ? ago(d.last_seen) : t('never')),
+          el('td', {}, d.watch ? (d.offline ? el('span', { class: 'badge sev-high' }, ic('shieldAlert', 13), t('dev_offline')) : el('span', { class: 'badge sev-none' }, ic('shieldCheck', 13), t('dev_watched'))) : el('span', { class: 'pill' }, '—')),
           el('td', {}, btn('', async () => { if (confirm(t('delete') + '?')) { await api('DELETE', '/api/devices/' + d.id); render(); } }, 'btn btn-sm btn-ghost btn-icon', 'trash')));
       })))) : el('p', { class: 'muted' }, '—');
     const listBox = el('div', {}, deviceTable(devices));
-    return el('div', { class: 'stack' }, icard('plus', t('add_device'), S.children.length ? form : el('p', { class: 'muted' }, t('no_children')), result), icard('devices', t('devices'), listBox));
+    return el('div', { class: 'stack' }, S.children.length ? pairingCard() : null, icard('devices', t('devices'), listBox), el('details', { class: 'card how' }, el('summary', {}, t('add_device_manual')), S.children.length ? form : el('p', { class: 'muted' }, t('no_children')), result));
   }
 
   // ─── integrations ────────────────────────────────────────────

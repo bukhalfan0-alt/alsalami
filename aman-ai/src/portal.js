@@ -25,7 +25,7 @@ const SERVER_IP = detectServerIp();
 const LOCAL_IPS = new Set(['127.0.0.1', '::1', SERVER_IP, ...Object.values(os.networkInterfaces()).flat().map((a) => a && a.address).filter(Boolean)]);
 
 // ─── settings (global, stored in DB) ───────────────────────────────
-const DEFAULTS = { enabled: false, consent_days: 30 };
+const DEFAULTS = { enabled: false, consent_days: 30, offline_hours: 24 };
 let cache = null;
 function settings() {
   if (cache) return cache;
@@ -40,6 +40,11 @@ function updateSettings(patch) {
     const d = Number(patch.consent_days);
     if (!Number.isInteger(d) || d < 1 || d > 365) throw Object.assign(new Error('invalid_consent_days'), { status: 400, code: 'invalid_consent_days' });
     next.consent_days = d;
+  }
+  if (patch.offline_hours !== undefined) {
+    const h = Number(patch.offline_hours);
+    if (!Number.isInteger(h) || h < 1 || h > 720) throw Object.assign(new Error('invalid_offline_hours'), { status: 400, code: 'invalid_offline_hours' });
+    next.offline_hours = h;
   }
   db.run("INSERT INTO settings (key, value) VALUES ('portal', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value", JSON.stringify(next));
   cache = next; allowCache.clear();
@@ -84,7 +89,8 @@ function recordConsent({ familyId, ip, kind = 'consent', name, role, childId = n
   const clean = cleanIp(ip);
   // a new consent replaces any older one for the same address
   db.run('UPDATE consents SET revoked_at = ? WHERE ip = ? AND revoked_at IS NULL', now, clean);
-  const days = kind === 'exempt' ? 3650 : settings().consent_days;
+  // exempt devices and a parent's consent for a minor's device last until revoked
+  const days = kind === 'exempt' || kind === 'parent' ? 3650 : settings().consent_days;
   const r = db.run('INSERT INTO consents (family_id, ip, kind, name, role, child_id, user_agent, policy_version, accepted_at, expires_at) VALUES (?,?,?,?,?,?,?,?,?,?)',
     familyId, clean, kind, name || null, role || null, childId, userAgent ? String(userAgent).slice(0, 200) : null, POLICY_VERSION, now, now + days * DAY);
   allowCache.delete(clean); pending.delete(clean);

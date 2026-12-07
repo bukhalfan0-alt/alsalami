@@ -360,6 +360,15 @@ body { background: radial-gradient(900px 500px at 100% -10%, rgba(20, 184, 166, 
 .check-list li { display: flex; gap: .5rem; align-items: flex-start; } .check-list .ic { color: var(--good); margin-top: .2rem; }
 @media (max-width: 560px) { .dl-hero { flex-direction: column; text-align: center; } .dl-hero .row { justify-content: center; } }
 
+/* pairing */
+.pair-card { border-top: 4px solid var(--brand-2); }
+.pair-box { margin-top: .8rem; padding: 1rem; border-radius: 14px; background: var(--surface-2); border: 1px dashed var(--brand-2); }
+.pair-code { font-family: ui-monospace, Consolas, monospace; font-size: 2.6rem; font-weight: 800; letter-spacing: .18em; color: var(--brand-2); text-align: center; }
+.cat-extremism .cat-ic, .cat-violence .cat-ic { background: var(--crit-bg); color: var(--crit); }
+.cat-drugs .cat-ic { background: var(--serious-bg); color: var(--serious); }
+.cat-imitation .cat-ic { background: var(--serious-bg); color: var(--serious); }
+.cat-tamper .cat-ic { background: var(--serious-bg); color: var(--serious); }
+
 /* kid */
 .kid-shield { display: flex; gap: .6rem; align-items: center; padding: .8rem 1rem; border-radius: 14px; color: #e6fffb; font-weight: 600; background: linear-gradient(135deg, #0b3b4f, #0f766e); }
 .kid .card-title { font-size: 1.1rem; }

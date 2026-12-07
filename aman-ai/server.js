@@ -15,8 +15,9 @@ const integrations = require('./src/integrations');
 const { Blocklist, decide, CATEGORY_LABELS, ALERT_CATEGORIES } = require('./src/blocklist');
 const { startDnsServer } = require('./src/dns');
 const portal = require('./src/portal');
+const crypto = require('node:crypto');
 
-const VERSION = '1.1.0';
+const VERSION = '1.2.0';
 const MAX_JSON = 1024 * 1024;
 const MAX_AUDIO = 25 * 1024 * 1024;
 
@@ -412,7 +413,7 @@ route('POST', '/api/audio/analyze', { auth: 'parent' }, async (req, res, ctx) =>
 
 // ─── Devices ──────────────────────────────────────────────────────
 const DEVICE_KINDS = ['windows', 'android', 'iphone', 'ipad', 'mac', 'console', 'connector', 'other'];
-const deviceView = (d) => ({ id: d.id, child_id: d.child_id, name: d.name, kind: d.kind, ip: d.ip, created_at: d.created_at, last_seen: d.last_seen });
+const deviceView = (d) => ({ id: d.id, child_id: d.child_id, name: d.name, kind: d.kind, ip: d.ip, created_at: d.created_at, last_seen: d.last_seen, watch: Boolean(d.watch), offline: Boolean(d.offline_alerted) });
 route('GET', '/api/devices', { auth: 'parent' }, (req, res, ctx) => db.all('SELECT * FROM devices WHERE family_id = ? ORDER BY id', ctx.user.family_id).map(deviceView));
 const validIp = (ip) => /^(\d{1,3}\.){3}\d{1,3}$/.test(ip) || /^[0-9a-f:]{2,39}$/i.test(ip);
 route('POST', '/api/devices', { auth: 'parent' }, async (req, res, ctx) => {
@@ -581,6 +582,15 @@ route('POST', '/api/child/report', { auth: 'child' }, async (req, res, ctx) => {
 
 
 // ─── Network consent portal ───────────────────────────────────────
+const uaKind = (ua) => { ua = String(ua || ''); return /iPad/.test(ua) ? 'ipad' : /iPhone/.test(ua) ? 'iphone' : /Android/.test(ua) ? 'android' : /Windows/.test(ua) ? 'windows' : /Mac OS/.test(ua) ? 'mac' : 'other'; };
+/** Attach the device at `ip` to a child (one device row per address). */
+function linkDevice(child, ip, ua, name, watch) {
+  const kind = uaKind(ua);
+  db.run('UPDATE devices SET ip = NULL WHERE ip = ? AND family_id = ?', ip, child.family_id);
+  const r = db.run('INSERT INTO devices (family_id, child_id, name, kind, token_hash, ip, created_at, last_seen, watch) VALUES (?,?,?,?,?,?,?,?,?)',
+    child.family_id, child.id, name || `${kind} (${ip})`, kind, C.sha256(C.randomToken(32)), ip, Date.now(), Date.now(), watch ? 1 : 0);
+  return { id: Number(r.lastInsertRowid), kind };
+}
 const PORTAL_ROLES = ['child', 'adult', 'guest'];
 const appUrl = (req) => {
   const h = String(req.headers.host || '');
@@ -617,16 +627,68 @@ route('POST', '/api/portal/accept', {}, async (req, res, ctx) => {
     if (!child || !C.verifySecret(String(b.pin || ''), child.secret_hash)) loginFailed(child, ctx, 'portal_link');
     db.run('UPDATE users SET failed_logins = 0, locked_until = 0 WHERE id = ?', child.id);
     childId = child.id;
-    const ua = String(req.headers['user-agent'] || '');
-    const kind = /iPad/.test(ua) ? 'ipad' : /iPhone/.test(ua) ? 'iphone' : /Android/.test(ua) ? 'android' : /Windows/.test(ua) ? 'windows' : /Mac OS/.test(ua) ? 'mac' : 'other';
-    db.run('UPDATE devices SET ip = NULL WHERE ip = ? AND family_id = ?', ctx.ip, child.family_id);
-    db.run('INSERT INTO devices (family_id, child_id, name, kind, token_hash, ip, created_at, last_seen) VALUES (?,?,?,?,?,?,?,?)',
-      child.family_id, child.id, `${kind} (${ctx.ip})`, kind, C.sha256(C.randomToken(32)), ctx.ip, Date.now(), Date.now());
+    linkDevice(child, ctx.ip, req.headers['user-agent'], null, false);
   }
   const id = portal.recordConsent({ familyId: childId ? db.get('SELECT family_id FROM users WHERE id = ?', childId).family_id : fam.id, ip: ctx.ip, name, role, childId, userAgent: req.headers['user-agent'] });
   S.audit(fam.id, null, 'network_consent', `${role} ${name} ${ctx.ip}`, ctx.ip);
   notify.publish(fam.id, { type: 'consent', ip: ctx.ip, name, role, created_at: Date.now() });
   return { ok: true, id, app_url: appUrl(req), linked_child: Boolean(childId) };
+});
+
+
+// ─── Parent pairing codes (consent given by the parent for a minor) ───
+const PAIR_TTL = 15 * 60000;
+const pairHash = (code) => C.sha256('aman-pair:' + code);
+const profileTokens = new Map(); // one-time iOS profile download tokens (memory only, 15 min)
+route('POST', '/api/pairing', { auth: 'parent' }, async (req, res, ctx) => {
+  const b = await readJson(req);
+  const child = childOfFamily(ctx.user.family_id, b.child_id);
+  let pw = null;
+  if (b.removal_password) {
+    pw = String(b.removal_password);
+    if (pw.length < 4 || pw.length > 64) throw bad('invalid_removal_password');
+  }
+  const now = Date.now();
+  db.run('DELETE FROM pairing_codes WHERE expires_at < ? AND used_at IS NULL', now - 86400000);
+  let code;
+  for (let i = 0; i < 20; i++) {
+    code = String(crypto.randomInt(0, 1000000)).padStart(6, '0');
+    if (!db.get('SELECT 1 FROM pairing_codes WHERE code_hash = ?', pairHash(code))) break;
+  }
+  db.run('INSERT INTO pairing_codes (family_id, child_id, code_hash, removal_pw_enc, created_by, created_at, expires_at) VALUES (?,?,?,?,?,?,?)',
+    child.family_id, child.id, pairHash(code), pw ? S.enc(child.family_id, pw, 'pairing') : null, ctx.user.id, now, now + PAIR_TTL);
+  S.audit(ctx.user.family_id, ctx.user.id, 'pairing_code_created', `${child.username}${pw ? ' +removal-password' : ''}`, ctx.ip);
+  return { code, expires_at: now + PAIR_TTL, child_name: child.name, portal_url: portalUrl(), with_profile: Boolean(pw) };
+});
+
+route('POST', '/api/portal/pair', {}, async (req, res, ctx) => {
+  rateLimit('pair:' + ctx.ip, 5, 60000);
+  rateLimit('pair:all', 60, 60000); // caps guessing across the whole network
+  const b = await readJson(req);
+  const code = String(b.code || '').replace(/\D/g, '');
+  if (code.length !== 6) throw bad('invalid_code');
+  const now = Date.now();
+  const row = db.get('SELECT * FROM pairing_codes WHERE code_hash = ? AND used_at IS NULL AND expires_at > ?', pairHash(code), now);
+  if (!row) { S.audit(null, null, 'pairing_failed', null, ctx.ip); throw new HttpError(401, 'invalid_code'); }
+  const child = db.get("SELECT * FROM users WHERE id = ? AND role = 'child'", row.child_id);
+  const name = b.name ? String(b.name).slice(0, 60) : null;
+  const dev = db.tx(() => {
+    const used = db.run('UPDATE pairing_codes SET used_at = ?, used_ip = ? WHERE id = ? AND used_at IS NULL', now, ctx.ip, row.id);
+    if (!used.changes) throw new HttpError(401, 'invalid_code'); // lost a race with another device
+    const d = linkDevice(child, ctx.ip, req.headers['user-agent'], name ? `${name}` : `${child.name} – ${uaKind(req.headers['user-agent'])}`, true);
+    portal.recordConsent({ familyId: child.family_id, ip: ctx.ip, kind: 'parent', name: name || child.name, role: 'child', childId: child.id, userAgent: req.headers['user-agent'] });
+    return d;
+  });
+  S.audit(child.family_id, row.created_by, 'device_paired', `${child.username} ${ctx.ip} ${dev.kind}`, ctx.ip);
+  notify.publish(child.family_id, { type: 'device_paired', child_name: child.name, kind: dev.kind, ip: ctx.ip, created_at: now });
+  let profileUrl = null;
+  if (row.removal_pw_enc) {
+    const token = C.randomToken(24);
+    profileTokens.set(token, { id: row.id, exp: now + PAIR_TTL });
+    for (const [k, v] of profileTokens) if (v.exp < now) profileTokens.delete(k);
+    profileUrl = `/download/aman-child.mobileconfig?t=${token}`;
+  }
+  return { ok: true, child_name: child.name, device_kind: dev.kind, app_url: appUrl(req), profile_url: profileUrl };
 });
 
 route('GET', '/api/consents', { auth: 'parent' }, (req, res, ctx) => ({
@@ -637,7 +699,7 @@ route('GET', '/api/consents', { auth: 'parent' }, (req, res, ctx) => ({
 }));
 route('PATCH', '/api/portal/settings', { auth: 'parent' }, async (req, res, ctx) => {
   const b = await readJson(req);
-  const st = portal.updateSettings({ enabled: b.enabled, consent_days: b.consent_days });
+  const st = portal.updateSettings({ enabled: b.enabled, consent_days: b.consent_days, offline_hours: b.offline_hours });
   S.audit(ctx.user.family_id, ctx.user.id, 'portal_settings', JSON.stringify(st), ctx.ip);
   return st;
 });
@@ -711,6 +773,56 @@ route('GET', '/download/aman.mobileconfig', {}, (req, res) => {
 </dict></plist>
 `;
   send(res, 200, plist, { 'Content-Type': 'application/x-apple-aspen-config', 'Content-Disposition': 'attachment; filename="AMAN.mobileconfig"' });
+});
+
+// iOS/iPadOS profile for a paired child device: AMAN icon + a removal password chosen by the parent.
+route('GET', '/download/aman-child.mobileconfig', {}, (req, res, ctx) => {
+  const t = profileTokens.get(String(ctx.url.searchParams.get('t') || ''));
+  if (!t || t.exp < Date.now()) throw new HttpError(404, 'expired');
+  profileTokens.delete(ctx.url.searchParams.get('t'));
+  const row = db.get('SELECT * FROM pairing_codes WHERE id = ?', t.id);
+  const pw = row?.removal_pw_enc ? S.dec(row.family_id, row.removal_pw_enc, 'pairing') : null;
+  if (!pw) throw new HttpError(404, 'expired');
+  db.run('UPDATE pairing_codes SET removal_pw_enc = NULL WHERE id = ?', row.id); // the server forgets the password
+  const child = db.get('SELECT name FROM users WHERE id = ?', row.child_id);
+  const url = appUrl(req) + '/';
+  let icon = '';
+  try { icon = fs.readFileSync(path.join(config.publicDir, 'icon-192.png')).toString('base64'); } catch { /* optional */ }
+  const plist = `<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+<key>PayloadContent</key><array>
+<dict>
+<key>PayloadType</key><string>com.apple.webClip.managed</string>
+<key>PayloadVersion</key><integer>1</integer>
+<key>PayloadIdentifier</key><string>ae.aman.child.webclip</string>
+<key>PayloadUUID</key><string>${uuidFrom('cclip' + row.id)}</string>
+<key>PayloadDisplayName</key><string>AMAN</string>
+<key>Label</key><string>أمان</string>
+<key>URL</key><string>${xml(url)}</string>
+<key>IsRemovable</key><false/>
+<key>FullScreen</key><true/>${icon ? `\n<key>Icon</key><data>${icon}</data>` : ''}
+</dict>
+<dict>
+<key>PayloadType</key><string>com.apple.profileRemovalPassword</string>
+<key>PayloadVersion</key><integer>1</integer>
+<key>PayloadIdentifier</key><string>ae.aman.child.removal</string>
+<key>PayloadUUID</key><string>${uuidFrom('crem' + row.id)}</string>
+<key>PayloadDisplayName</key><string>AMAN removal password</string>
+<key>RemovalPassword</key><string>${xml(pw)}</string>
+</dict>
+</array>
+<key>PayloadDisplayName</key><string>AMAN AI – حماية ${xml(child?.name || '')}</string>
+<key>PayloadDescription</key><string>حماية أمان العائلية بإشراف ولي الأمر. تضيف أيقونة أمان، ولا يمكن إزالتها إلا برمز ولي الأمر. لا تقرأ الرسائل ولا تتجاوز التشفير. Family protection managed by the parent; removable only with the parent's password.</string>
+<key>PayloadIdentifier</key><string>ae.aman.child.${row.id}</string>
+<key>PayloadOrganization</key><string>AMAN AI</string>
+<key>PayloadType</key><string>Configuration</string>
+<key>PayloadUUID</key><string>${uuidFrom('cprofile' + row.id)}</string>
+<key>PayloadVersion</key><integer>1</integer>
+</dict></plist>
+`;
+  S.audit(row.family_id, null, 'child_profile_downloaded', String(row.child_id), ctx.ip);
+  send(res, 200, plist, { 'Content-Type': 'application/x-apple-aspen-config', 'Content-Disposition': 'attachment; filename="AMAN-Child.mobileconfig"' });
 });
 
 // ─── Server-Sent Events ───────────────────────────────────────────
@@ -817,6 +929,7 @@ async function start(opts = {}) {
         decide: (domain, ip) => {
           if (!portal.isAllowed(ip)) { portal.notePending(ip); return { portal: portal.SERVER_IP }; }
           const dev = S.deviceByIp(ip);
+          if (dev) S.touchDevice(dev);
           const fid = dev?.family_id || db.get('SELECT id FROM families ORDER BY id LIMIT 1')?.id;
           return decide(blocklist, familyRules(fid), domain);
         },
@@ -846,6 +959,8 @@ async function start(opts = {}) {
   }, 60000);
   const hb = setInterval(notify.heartbeat, 25000);
   const jobs = setInterval(() => S.scheduledJobs().catch((e) => console.error('[aman] jobs', e)), 3600000);
+  const watch = setInterval(() => S.checkOfflineDevices(Date.now(), portal.settings().offline_hours).catch((e) => console.error('[aman] watch', e)), 10 * 60000);
+  watch.unref();
   setTimeout(() => S.scheduledJobs().catch((e) => console.error('[aman] jobs', e)), 5000).unref();
   [flush, hb, jobs].forEach((t) => t.unref());
 

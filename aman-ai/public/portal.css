@@ -59,3 +59,10 @@ input { font: inherit; color: var(--ink); background: transparent; border: 1px s
 .p-foot { text-align: center; padding: 1rem; color: var(--muted); font-size: .88rem; display: grid; gap: .3rem; }
 .p-help { display: flex; justify-content: center; align-items: center; flex-wrap: wrap; gap: .5rem; }
 .p-help a { color: var(--brand); font-weight: 700; text-decoration: none; }
+
+.p-pc { border: 2px solid var(--brand-2); }
+.p-pc-row { display: flex; gap: .6rem; align-items: flex-end; flex-wrap: wrap; }
+.p-pc-row .p-field { flex: 1; min-width: 180px; }
+.p-code { font-size: 1.6rem; letter-spacing: .25em; text-align: center; }
+.p-or { text-align: center; color: var(--muted); font-weight: 600; margin: .2rem 0 -.4rem; }
+.p-profile { display: grid; justify-items: center; gap: .2rem; margin: .4rem 0; }
