@@ -177,7 +177,8 @@
     if (!st.enabled && !st.consented && view === 'form') body.push(el('div', { class: 'p-card p-info' }, icon('info', 20), t('off')));
     if (view === 'paired') body.push(paired());
     else if (view === 'done') body.push(done(false));
-    else if (st.consented && view === 'form') body.push(done(true), terms());
+    // an already-allowed device (consent / exempt) can still be linked to a child with the parent's code
+    else if (st.consented && view === 'form') body.push(done(true), st.consent?.kind === 'parent' ? null : parentCode(), terms());
     else if (view === 'declined') body.push(el('section', { class: 'p-card p-declined' }, icon('octagon', 36), el('p', {}, t('declined')), el('button', { class: 'p-btn', type: 'button', onclick: () => { view = 'form'; draw(); } }, t('back'))));
     else body.push(parentCode(), terms(), el('p', { class: 'p-or' }, t('pc_or')), form());
     root.replaceChildren(header(), el('div', { class: 'p-body' }, body), footer());
