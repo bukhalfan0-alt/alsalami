@@ -718,7 +718,7 @@
       card(t('system_status'), el('div', { class: 'kv-grid' },
         kv(t('ollama'), el('span', { class: 'st ' + (sys.ollama.ok ? 'st-on' : 'st-off') }, `${sys.ollama.model} (${sys.ollama.mode})${sys.ollama.error ? ' — ' + sys.ollama.error : ''}`)),
         kv('DNS', el('span', { class: 'st ' + (sys.dns.running ? 'st-on' : 'st-off') }, sys.dns.running ? `UDP ${sys.dns.port}` : (sys.dns.error || ''))), kv(t('layer_portal'), ok(sys.portal.enabled)),
-        kv(t('whisper'), ok(sys.whisper.configured)), kv(t('push'), ok(sys.notifications.ntfy)), kv('SSE', el('span', { class: 'st st-on' }, t('live'))), kv('Version', sys.version))),
+        kv(t('whisper'), ok(sys.whisper.configured)), kv(t('push'), ok(sys.notifications.ntfy)), kv(t('live_updates'), el('span', { class: 'st st-on' }, t('live'))), kv(t('version'), sys.version))),
       card(t('privacy'), el('p', {}, t('privacy_text')), el('div', { class: 'kv-grid' }, kv(t('retention'), `${sys.privacy.retention_days} ${t('days')}`), kv(t('layer_crypto'), sys.privacy.encryption)),
         el('a', { class: 'btn', href: '/api/export', download: true }, ic('download', 16), t('export'))),
       el('div', { class: 'grid-2' },
