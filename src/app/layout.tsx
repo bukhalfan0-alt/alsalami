@@ -1,7 +1,6 @@
-import type { Metadata } from "next";
+import type { Metadata, Viewport } from "next";
 import { Cairo } from "next/font/google";
 import { AppShell } from "@/components/AppShell";
-import { PatientProvider } from "@/components/PatientContext";
 import "./globals.css";
 
 const cairo = Cairo({
@@ -11,9 +10,21 @@ const cairo = Cairo({
 });
 
 export const metadata: Metadata = {
-  title: "Glucose AI — منصة عائلية لمتابعة السكري",
+  title: "مذكّر — ملاحظات ومواعيد مع سيري",
   description:
-    "متابعة السكر والوجبات والتحاليل والأنسولين مع مساعد عربي وملف مستقل لكل مصاب",
+    "مساعد عربي للملاحظات والمواعيد مع التذكير والإشعارات وعرض اليوم والتاريخ والوقت، وربطه بسيري عبر الاختصارات",
+  applicationName: "مذكّر",
+  appleWebApp: {
+    capable: true,
+    title: "مذكّر",
+    statusBarStyle: "black-translucent",
+  },
+};
+
+export const viewport: Viewport = {
+  themeColor: "#0f1c24",
+  width: "device-width",
+  initialScale: 1,
 };
 
 export default function RootLayout({
@@ -24,9 +35,7 @@ export default function RootLayout({
   return (
     <html lang="ar" dir="rtl">
       <body className={`${cairo.variable} antialiased`}>
-        <PatientProvider>
-          <AppShell>{children}</AppShell>
-        </PatientProvider>
+        <AppShell>{children}</AppShell>
       </body>
     </html>
   );

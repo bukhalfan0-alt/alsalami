@@ -2,38 +2,25 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
+import { ReminderWatcher } from "./ReminderWatcher";
 
 const links = [
-  { href: "/", label: "الرئيسية" },
-  { href: "/log", label: "تسجيل" },
-  { href: "/devices", label: "أجهزة" },
-  { href: "/meals", label: "وجبات" },
-  { href: "/labs", label: "تحاليل" },
-  { href: "/alerts", label: "تنبيهات" },
-  { href: "/ai", label: "المساعد" },
-  { href: "/family", label: "العائلة" },
-  { href: "/kids", label: "أطفال" },
-  { href: "/backup", label: "نسخ" },
-  { href: "/deploy", label: "نشر" },
+  { href: "/", label: "اليوم" },
+  { href: "/notes", label: "ملاحظات" },
+  { href: "/appointments", label: "مواعيد" },
+  { href: "/siri", label: "سيري" },
 ];
 
-export function AppShell({
-  children,
-  brandLarge = false,
-}: {
-  children: React.ReactNode;
-  brandLarge?: boolean;
-}) {
+export function AppShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
 
   return (
     <div className="shell">
+      <ReminderWatcher />
       <header className="topbar">
-        <div className="brand-wrap">
-          <Link href="/" className={brandLarge ? "brand brand-hero" : "brand"}>
-            Glucose AI
-          </Link>
-          <p className="brand-sub">منصة عائلية لمتابعة السكري</p>
+        <div className="brand-mark">
+          <div className="brand">مذكّر</div>
+          <p className="brand-sub">ملاحظات ومواعيد وتذكير بالصوت</p>
         </div>
         <nav className="nav" aria-label="التنقل الرئيسي">
           {links.map((link) => {
@@ -45,7 +32,7 @@ export function AppShell({
               <Link
                 key={link.href}
                 href={link.href}
-                className={active ? "nav-link active" : "nav-link"}
+                className={`nav-link${active ? " active" : ""}`}
               >
                 {link.label}
               </Link>
@@ -55,10 +42,8 @@ export function AppShell({
       </header>
       <main className="main">{children}</main>
       <footer className="footer">
-        <p>
-          Glucose AI V9.5 — تحليل محلي بالعربية. لا يغيّر الجرعات ولا يصف علاجاً.
-          لا يغني عن تنبيهات الحساس الأصلية.
-        </p>
+        التوقيت الافتراضي: آسيا/دبي · الإشعارات تعمل أثناء فتح التطبيق · سيري عبر
+        الاختصارات برمزك الشخصي
       </footer>
     </div>
   );

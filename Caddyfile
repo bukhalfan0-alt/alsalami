@@ -1,3 +1,0 @@
-glucose.uaehi.me {
-	reverse_proxy app:3000
-}
