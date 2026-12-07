@@ -366,6 +366,7 @@ body { background: radial-gradient(900px 500px at 100% -10%, rgba(20, 184, 166, 
 .pair-code { font-family: ui-monospace, Consolas, monospace; font-size: 2.6rem; font-weight: 800; letter-spacing: .18em; color: var(--brand-2); text-align: center; }
 .cat-extremism .cat-ic, .cat-violence .cat-ic { background: var(--crit-bg); color: var(--crit); }
 .cat-drugs .cat-ic { background: var(--serious-bg); color: var(--serious); }
+.cat-adult .cat-ic { background: var(--serious-bg); color: var(--serious); }
 .cat-imitation .cat-ic { background: var(--serious-bg); color: var(--serious); }
 .cat-tamper .cat-ic { background: var(--serious-bg); color: var(--serious); }
 

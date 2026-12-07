@@ -1,0 +1,10 @@
+{
+  "manifest_version": 3,
+  "name": "أمان – حماية البحث · AMAN Search Safety",
+  "version": "1.0.0",
+  "description": "Visible family safety: checks search words on this browser with the AMAN home server. Does not read messages, passwords or page contents.",
+  "permissions": ["webNavigation", "storage", "alarms"],
+  "host_permissions": ["__SERVER__/*"],
+  "background": { "service_worker": "bg.js" },
+  "action": { "default_title": "أمان · AMAN", "default_popup": "popup.html" }
+}

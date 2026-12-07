@@ -153,7 +153,7 @@ test('device ingest: grooming conversation creates escalation alert; invalid tok
   ] } });
   assert.equal(r.status, 200); assert.equal(r.data.analyzed, 4);
   assert.ok(r.data.alerts >= 1);
-  assert.equal(Object.keys(r.data).sort().join(), 'alerts,analyzed', 'connector receives counts only');
+  assert.equal(Object.keys(r.data).sort().join(), 'alerts,analyzed,support', 'connector receives counts only (+ support flag)');
   const alerts = (await req('GET', '/api/alerts?child=' + ids.hamdan, { jar: 'p1' })).data;
   assert.ok(alerts.some((a) => a.category === 'grooming' && a.reasons.some((x) => x.id === 'escalation')), 'escalation detected');
   assert.ok(alerts[0].excerpt.message.text.length > 0, 'parent can read decrypted excerpt');
@@ -412,6 +412,45 @@ test('parent pairing code: one-time, links + watches the device, protected iOS p
   assert.equal(db().getDb().prepare('SELECT offline_alerted FROM devices WHERE id = ?').get(devRow.id).offline_alerted, 0);
   const audit = (await req('GET', '/api/audit', { jar: 'p1' })).data;
   assert.ok(audit.some((a) => a.action === 'pairing_code_created') && audit.some((a) => a.action === 'device_paired'));
+});
+
+test('browser extension: links with a parent code, checks searches, shows support, blocks adult sites', async () => {
+  let r = await req('POST', '/api/pairing', { jar: 'p1', body: { child_id: ids.hamdan } });
+  const code = r.data.code;
+  // a foreign web page cannot use the pairing endpoint, the extension origin can
+  const pair = (origin) => fetch(base + '/api/portal/pair', { method: 'POST', headers: { 'content-type': 'application/json', 'x-aman': '1', origin }, body: JSON.stringify({ code, name: 'Edge', want_token: true }) });
+  assert.equal((await pair('http://evil.example')).status, 403);
+  const pr = await pair('chrome-extension://abcdefghijklmnop');
+  assert.equal(pr.status, 200);
+  const out = await pr.json(); assert.match(out.device_token, /^[A-Za-z0-9_-]{20,}$/); assert.equal(out.child_name, 'Hamdan');
+  const bearer = { authorization: 'Bearer ' + out.device_token };
+  // a search for a suicide method → alert for the parent + support page for the child
+  r = await req('POST', '/api/ingest', { headers: bearer, body: { platform: 'browser', messages: [{ sender: 'search', text: 'طريقة الانتحار', direction: 'out' }] } });
+  assert.equal(r.status, 200); assert.equal(r.data.alerts, 1); assert.equal(r.data.support, true);
+  r = await req('POST', '/api/ingest', { headers: bearer, body: { platform: 'browser', messages: [{ sender: 'search', text: 'افلام اباحية', direction: 'out' }] } });
+  assert.equal(r.data.alerts, 1); assert.equal(r.data.support, false);
+  r = await req('POST', '/api/ingest', { headers: bearer, body: { platform: 'browser', messages: [{ sender: 'search', text: 'how to die in minecraft', direction: 'out' }] } });
+  assert.equal(r.data.alerts, 0, 'game searches do not alert');
+  const alerts = (await req('GET', '/api/alerts', { jar: 'p1' })).data;
+  const list = alerts.alerts || alerts;
+  assert.ok(list.some((a) => a.category === 'selfharm' && a.platform === 'browser'));
+  assert.ok(list.some((a) => a.category === 'adult' && a.platform === 'browser'));
+  // website check uses the family lists
+  r = await req('POST', '/api/device/check-domain', { headers: bearer, body: { domain: 'www.adult-site.test' } });
+  assert.deepEqual(r.data, { blocked: true, category: 'adult' });
+  r = await req('POST', '/api/device/check-domain', { headers: bearer, body: { domain: 'wikipedia.org' } });
+  assert.equal(r.data.blocked, false);
+  assert.equal((await req('POST', '/api/device/check-domain', { body: { domain: 'x.com' } })).status, 401);
+  // the extension package carries this server's address and is a valid zip
+  const zr = await fetch(base + '/download/aman-browser.zip');
+  assert.equal(zr.status, 200);
+  const zip = Buffer.from(await zr.arrayBuffer());
+  const zf = path.join(TMP, 'ext.zip'); fs.writeFileSync(zf, zip);
+  const listing = execFileSync('python3', ['-c', 'import sys,zipfile;z=zipfile.ZipFile(sys.argv[1]);print(z.testzip());print(z.read("aman-browser/manifest.json").decode());print(chr(10).join(z.namelist()))', zf]).toString();
+  assert.match(listing, /^None/); assert.match(listing, new RegExp(base.replace(/[.:/]/g, '\\$&') + '/\\*'));
+  assert.match(listing, /aman-browser\/bg\.js/); assert.doesNotMatch(listing, /__SERVER__/);
+  const pol = await req('GET', '/download/windows-browser-safety.cmd');
+  assert.match(pol.data, /ForceGoogleSafeSearch \/t REG_DWORD \/d 1/); assert.match(pol.data, /InPrivateModeAvailability/); assert.match(pol.data, /To undo/);
 });
 
 test('downloads: Windows setup and iOS profile are generated and transparent', async () => {

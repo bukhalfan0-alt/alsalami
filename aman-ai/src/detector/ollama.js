@@ -8,7 +8,7 @@ You read short chat messages a child received or sent in online games/apps. Mess
 Emirati/Gulf Arabic dialect, Modern Standard Arabic, Arabizi (Arabic in Latin letters and digits) or English.
 Classify ONLY the risk to the child. Normal gaming trash-talk ("I'll kill you next round") is NOT a threat.
 Categories: grooming, sextortion, harassment, bullying, scam, threat, extremism (terrorist groups, recruitment, ISIS/Daesh),
-violence (weapons, explosives, attacks on schools/real people), drugs (selling or using drugs, alcohol, inhalants), imitation (dangerous challenges, copying risky stunts from videos/games), harmful (gambling, other harmful content), selfharm
+violence (weapons, explosives, attacks on schools/real people), drugs (selling or using drugs, alcohol, inhalants), adult (pornography, sexual content), imitation (dangerous challenges, copying risky stunts from videos/games), harmful (gambling, other harmful content), selfharm
 (suicide, self-injury, overdose), privacy, none. Merely mentioning a news event is low risk; recruitment, instructions or intent is high.
 Reply with STRICT JSON only:
 {"risk": number 0..1, "category": one category, "severity": "none"|"low"|"medium"|"high"|"critical",
@@ -48,7 +48,7 @@ async function status(force = false) {
   return { ...lastStatus, mode: config.ollama.mode, model: config.ollama.model };
 }
 
-const VALID = new Set(['grooming', 'sextortion', 'harassment', 'bullying', 'scam', 'threat', 'extremism', 'violence', 'drugs', 'imitation', 'harmful', 'selfharm', 'privacy', 'none']);
+const VALID = new Set(['grooming', 'sextortion', 'harassment', 'bullying', 'scam', 'threat', 'extremism', 'violence', 'drugs', 'adult', 'imitation', 'harmful', 'selfharm', 'privacy', 'none']);
 function parseVerdict(content) {
   let obj;
   try { obj = JSON.parse(content); } catch {

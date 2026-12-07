@@ -63,7 +63,7 @@
   const sevBadge = (s) => el('span', { class: `badge sev-${s}` }, ic(SEV_ICON[s] || 'info', 14), t('sev_' + s));
   const catLabel = (c) => { const x = (S.meta?.categories || {})[c]; return x ? L(x) : c; };
   const catTag = (c) => el('span', { class: `cat cat-${c}` }, el('span', { class: 'cat-ic' }, ic(AmanIcon.CATEGORY[c] || 'shield', 16)), catLabel(c));
-  const PLATFORM_ICON = { roblox: 'gamepad', minecraft: 'gamepad', fortnite: 'gamepad', pubg: 'gamepad', discord: 'message', windows: 'windows', android: 'android', ios: 'phone' };
+  const PLATFORM_ICON = { roblox: 'gamepad', minecraft: 'gamepad', fortnite: 'gamepad', pubg: 'gamepad', discord: 'message', browser: 'globe', windows: 'windows', android: 'android', ios: 'phone' };
   const field = (label, input, hint) => el('label', { class: 'field' }, el('span', { class: 'field-label' }, label), input, hint ? el('small', { class: 'hint' }, hint) : null);
   const card = (title, ...body) => el('section', { class: 'card' }, title ? el('h2', { class: 'card-title' }, title) : null, ...body);
   const icard = (icon, title, ...body) => el('section', { class: 'card' }, el('h2', { class: 'card-title' }, el('span', { class: 'title-ic' }, ic(icon, 18)), title), ...body);
@@ -574,6 +574,7 @@
             el('span', { class: 'dl-addr', dir: 'ltr' }, ic('server', 16), info.app_url)))),
       el('div', { class: 'dl-grid' },
         plat('windows', 'windows', 'Windows', [el('a', { class: 'btn btn-primary', href: '/download/windows-setup.cmd', download: 'AMAN-Setup.cmd' }, ic('download', 16), t('dl_windows')), btn(t('install_app'), install, 'btn', 'monitor')]),
+        plat('browser', 'globe', t('dl_browser_title'), [el('a', { class: 'btn btn-primary', href: '/download/aman-browser.zip', download: 'aman-browser.zip' }, ic('download', 16), t('dl_browser')), el('a', { class: 'btn', href: '/download/windows-browser-safety.cmd', download: 'AMAN-Browser-Safety.cmd' }, ic('lock', 16), t('dl_browser_policy'))]),
         plat('android', 'android', 'Android', [btn(t('install_app'), install, 'btn btn-primary', 'download')]),
         plat('iphone', 'phone', 'iPhone', [el('a', { class: 'btn btn-primary', href: '/download/aman.mobileconfig' }, ic('download', 16), t('dl_profile'))]),
         plat('ipad', 'tablet', 'iPad', [el('a', { class: 'btn btn-primary', href: '/download/aman.mobileconfig' }, ic('download', 16), t('dl_profile'))])),
@@ -583,6 +584,10 @@
     windows: { ar: ['نزّل ملف الإعداد AMAN-Setup.cmd وافتحه (زر يمين ← تشغيل كمسؤول إذا طُلب).', 'الملف يعرض ما سيفعله قبل التنفيذ: ضبط DNS على سيرفر أمان {ip} (عند تفعيل المنفذ 53)، وإنشاء اختصار على سطح المكتب.', 'سجّل دخول الطفل في التطبيق، ثم ثبّته من قائمة المتصفح "تثبيت التطبيق".', 'للإلغاء: احذف الاختصار وأعد DNS إلى تلقائي.'], en: ['Download AMAN-Setup.cmd and open it (right-click → Run as administrator if asked).', 'The file shows what it will do first: set DNS to the AMAN server {ip} (when port 53 is enabled) and create a desktop shortcut.', 'Sign the child in, then install from the browser menu "Install app".', 'To undo: delete the shortcut and set DNS back to automatic.'] },
     android: { ar: ['افتح {url} في Chrome على جهاز الطفل.', 'اضغط "تثبيت التطبيق" (أو القائمة ⋮ ← تثبيت / إضافة إلى الشاشة الرئيسية).', 'سجّل دخول الطفل برمز العائلة والرمز السري.', 'عند الاتصال بشبكة المنزل ستظهر صفحة الموافقة تلقائياً.'], en: ['Open {url} in Chrome on the child\'s device.', 'Tap "Install app" (or menu ⋮ → Install / Add to Home screen).', 'Sign the child in with the family code and PIN.', 'When joining the home Wi-Fi the consent page appears automatically.'] },
     iphone: { ar: ['افتح هذه الصفحة في Safari واضغط "تنزيل ملف التعريف".', 'الإعدادات ← تم تنزيل ملف التعريف ← تثبيت. يضيف أيقونة أمان فقط ويمكن حذفه.', 'أو: مشاركة ← "إضافة إلى الشاشة الرئيسية".', 'فعّل "مدة استخدام الجهاز" و"أمان التواصل" من Apple لحماية إضافية.'], en: ['Open this page in Safari and tap "Download profile".', 'Settings → Profile Downloaded → Install. It only adds the AMAN icon and can be removed.', 'Or: Share → "Add to Home Screen".', 'Enable Apple Screen Time and Communication Safety for extra protection.'] },
+  };
+  DL_STEPS.browser = {
+    ar: ['على كمبيوتر الطفل: نزّل aman-browser.zip وفك الضغط (زر يمين ← استخراج الكل).', 'افتح edge://extensions (أو chrome://extensions) وفعّل "وضع المطور".', 'اضغط "تحميل غير مضغوط" واختر مجلد aman-browser.', 'اضغط أيقونة أمان في المتصفح واكتب كود ربط من صفحة الأجهزة.', 'اختياري ومهم: شغّل AMAN-Browser-Safety.cmd كمسؤول لتفعيل البحث الآمن الإجباري في Google وBing وYouTube وإيقاف التصفح الخاص (InPrivate).', 'يقرأ كلمات البحث فقط (Google وBing وYouTube) ويظهر للطفل شرح واضح؛ عند البحث عن إيذاء النفس يرى صفحة دعم وأرقام المساعدة ويصلك تنبيه.'],
+    en: ['On the child\'s computer: download aman-browser.zip and extract it.', 'Open edge://extensions (or chrome://extensions) and turn on "Developer mode".', 'Click "Load unpacked" and choose the aman-browser folder.', 'Click the AMAN icon and enter a pairing code from the Devices page.', 'Optional but important: run AMAN-Browser-Safety.cmd as administrator to force SafeSearch on Google, Bing and YouTube and turn off private windows.', 'Reads search words only (Google, Bing, YouTube) with a clear notice for the child; a self-harm search shows a support page with helplines and alerts you.'],
   };
   DL_STEPS.ipad = DL_STEPS.iphone; DL_STEPS.other = DL_STEPS.android;
 

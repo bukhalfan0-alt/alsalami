@@ -126,7 +126,7 @@ const intIn = (v, field, min, max) => {
 };
 const oneOf = (v, field, list) => { if (!list.includes(v)) throw bad('invalid_' + field); return v; };
 const validEmail = (e) => /^[^\s@]{1,64}@[^\s@]{1,190}\.[^\s@]{2,}$/.test(e);
-const PLATFORMS = ['roblox', 'minecraft', 'fortnite', 'discord', 'pubg', 'other', 'manual', 'audio', 'child_report'];
+const PLATFORMS = ['roblox', 'minecraft', 'fortnite', 'discord', 'pubg', 'browser', 'other', 'manual', 'audio', 'child_report'];
 
 function childOfFamily(familyId, childId) {
   const c = db.get("SELECT * FROM users WHERE id = ? AND family_id = ? AND role = 'child'", Number(childId), familyId);
@@ -453,7 +453,19 @@ route('POST', '/api/ingest', { auth: 'device' }, async (req, res, ctx) => {
   db.run('UPDATE devices SET last_seen = ? WHERE id = ?', Date.now(), ctx.device.id);
   const out = await S.processMessages({ familyId: ctx.device.family_id, child, platform, source: 'chat', messages });
   // The connector gets only counts back — never other family data.
-  return { analyzed: out.analyzed, alerts: out.alerts.length };
+  // support: the browser extension shows the child a kind help page (helplines) for self-harm searches
+  const support = out.results.some((r) => r.category === 'selfharm' && (r.severity === 'high' || r.severity === 'critical'));
+  return { analyzed: out.analyzed, alerts: out.alerts.length, support };
+});
+// Browser extension: is this website blocked for the family? (same lists and rules as the DNS filter)
+route('POST', '/api/device/check-domain', { auth: 'device' }, async (req, res, ctx) => {
+  rateLimit('chk:' + ctx.device.id, 600, 60000);
+  const b = await readJson(req);
+  const domain = String(b.domain || '').toLowerCase().replace(/^www\./, '').slice(0, 253);
+  if (!/^[a-z0-9.-]+\.[a-z0-9-]{2,}$/.test(domain)) throw bad('invalid_domain');
+  const v = decide(blocklist, familyRules(ctx.device.family_id), domain);
+  if (v.blocked) S.recordDnsBlock({ domain, category: v.category, clientIp: ctx.ip, alertCategories: ALERT_CATEGORIES }).catch(() => {});
+  return { blocked: Boolean(v.blocked), category: v.category || null };
 });
 route('POST', '/api/device/heartbeat', { auth: 'device' }, (req, res, ctx) => {
   db.run('UPDATE devices SET last_seen = ?, ip = ? WHERE id = ?', Date.now(), ctx.ip, ctx.device.id);
@@ -681,6 +693,12 @@ route('POST', '/api/portal/pair', {}, async (req, res, ctx) => {
   });
   S.audit(child.family_id, row.created_by, 'device_paired', `${child.username} ${ctx.ip} ${dev.kind}`, ctx.ip);
   notify.publish(child.family_id, { type: 'device_paired', child_name: child.name, kind: dev.kind, ip: ctx.ip, created_at: now });
+  // the browser extension asks for its own device token (sent once, stored only as a hash)
+  let deviceToken = null;
+  if (b.want_token === true) {
+    deviceToken = C.randomToken(32);
+    db.run('UPDATE devices SET token_hash = ? WHERE id = ?', C.sha256(deviceToken), dev.id);
+  }
   let profileUrl = null;
   if (row.removal_pw_enc) {
     const token = C.randomToken(24);
@@ -688,7 +706,7 @@ route('POST', '/api/portal/pair', {}, async (req, res, ctx) => {
     for (const [k, v] of profileTokens) if (v.exp < now) profileTokens.delete(k);
     profileUrl = `/download/aman-child.mobileconfig?t=${token}`;
   }
-  return { ok: true, child_name: child.name, device_kind: dev.kind, app_url: appUrl(req), profile_url: profileUrl };
+  return { ok: true, child_name: child.name, device_kind: dev.kind, app_url: appUrl(req), profile_url: profileUrl, ...(deviceToken ? { device_token: deviceToken } : {}) };
 });
 
 route('GET', '/api/consents', { auth: 'parent' }, (req, res, ctx) => ({
@@ -741,6 +759,52 @@ route('GET', '/download/windows-setup.cmd', {}, (req, res) => {
     ...(dns53 ? ['echo   Get-NetAdapter ^| Set-DnsClientServerAddress -ResetServerAddresses'] : []),
     'pause');
   send(res, 200, lines.join('\r\n') + '\r\n', { 'Content-Type': 'application/octet-stream', 'Content-Disposition': 'attachment; filename="AMAN-Setup.cmd"' });
+});
+// Windows: browser safety policies for Edge and Chrome (visible, reversible, needs Administrator).
+route('GET', '/download/windows-browser-safety.cmd', {}, (req, res) => {
+  const pol = [
+    ['ForceGoogleSafeSearch', 1, 'Google SafeSearch always on'],
+    ['ForceBingSafeSearch', 2, 'Bing SafeSearch strict'],
+    ['ForceYouTubeRestrict', 1, 'YouTube Restricted Mode (moderate)'],
+    ['DnsOverHttpsMode', 'off', 'Encrypted DNS off, so the home filter cannot be skipped'],
+  ];
+  const keys = [['Edge', 'HKLM\\SOFTWARE\\Policies\\Microsoft\\Edge', 'InPrivateModeAvailability'], ['Chrome', 'HKLM\\SOFTWARE\\Policies\\Google\\Chrome', 'IncognitoModeAvailability']];
+  const add = (key, name, val) => typeof val === 'number' ? `reg add "${key}" /v ${name} /t REG_DWORD /d ${val} /f >nul` : `reg add "${key}" /v ${name} /t REG_SZ /d ${val} /f >nul`;
+  const lines = ['@echo off', 'title AMAN AI - Browser safety (Edge and Chrome)', 'echo ==================================================', 'echo   AMAN AI - Browser safety settings for Edge and Chrome', 'echo ==================================================', 'echo.',
+    'echo This file is visible and reversible. It turns on, for every user of this PC:',
+    ...pol.map(([, , d]) => `echo   - ${d}`), 'echo   - Private / Incognito windows off (so protection always applies)', 'echo.',
+    'echo Browsers will show "Managed by your organization" - that is these settings.', 'echo.', 'pause',
+    'net session >nul 2>&1', 'if errorlevel 1 (', '  echo.', '  echo Please right-click this file and choose "Run as administrator".', '  pause', '  exit /b 1', ')'];
+  for (const [, key, privateName] of keys) { for (const [n, v] of pol) lines.push(add(key, n, v)); lines.push(add(key, privateName, 1)); }
+  lines.push('echo Done. Close and reopen Edge / Chrome.', 'echo.', 'echo To undo, run as administrator:',
+    ...keys.map(([, key]) => `echo   reg delete "${key}" /f`), 'pause');
+  send(res, 200, lines.join('\r\n') + '\r\n', { 'Content-Type': 'application/octet-stream', 'Content-Disposition': 'attachment; filename="AMAN-Browser-Safety.cmd"' });
+});
+// Browser extension (Edge/Chrome), built with this server's address. Load it unpacked from the zip.
+function zipStore(files) { // minimal ZIP writer (stored, no compression)
+  const zlib = require('node:zlib');
+  const local = []; const central = []; let offset = 0;
+  for (const [name, data] of files) {
+    const n = Buffer.from(name); const crc = zlib.crc32(data) >>> 0;
+    const h = Buffer.alloc(30); h.writeUInt32LE(0x04034b50, 0); h.writeUInt16LE(20, 4); h.writeUInt16LE(0x0800, 6);
+    h.writeUInt32LE(crc, 14); h.writeUInt32LE(data.length, 18); h.writeUInt32LE(data.length, 22); h.writeUInt16LE(n.length, 26);
+    const c = Buffer.alloc(46); c.writeUInt32LE(0x02014b50, 0); c.writeUInt16LE(20, 4); c.writeUInt16LE(20, 6); c.writeUInt16LE(0x0800, 8);
+    c.writeUInt32LE(crc, 16); c.writeUInt32LE(data.length, 20); c.writeUInt32LE(data.length, 24); c.writeUInt16LE(n.length, 28); c.writeUInt32LE(offset, 42);
+    local.push(h, n, data); central.push(c, n); offset += 30 + n.length + data.length;
+  }
+  const cd = Buffer.concat(central); const end = Buffer.alloc(22);
+  end.writeUInt32LE(0x06054b50, 0); end.writeUInt16LE(files.length, 8); end.writeUInt16LE(files.length, 10); end.writeUInt32LE(cd.length, 12); end.writeUInt32LE(offset, 16);
+  return Buffer.concat([...local, cd, end]);
+}
+route('GET', '/download/aman-browser.zip', {}, (req, res) => {
+  const dir = path.join(__dirname, 'extension');
+  const server = appUrl(req);
+  const files = fs.readdirSync(dir).sort().map((f) => {
+    let data = fs.readFileSync(path.join(dir, f));
+    if (/\.(js|json)$/.test(f)) data = Buffer.from(data.toString('utf8').replaceAll('__SERVER__', server));
+    return ['aman-browser/' + f, data];
+  });
+  send(res, 200, zipStore(files), { 'Content-Type': 'application/zip', 'Content-Disposition': 'attachment; filename="aman-browser.zip"' });
 });
 const xml = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 const uuidFrom = (seed) => { const h = C.sha256(seed); return `${h.slice(0, 8)}-${h.slice(8, 12)}-4${h.slice(13, 16)}-a${h.slice(17, 20)}-${h.slice(20, 32)}`.toUpperCase(); };
@@ -879,7 +943,9 @@ async function handle(req, res) {
       if (origin) {
         let host = null;
         try { host = new URL(origin).host; } catch { /* "null" or malformed */ }
-        if (host !== req.headers.host) throw new HttpError(403, 'bad_origin');
+        // the AMAN browser extension links itself with a one-time parent code (no cookies involved)
+        const extPair = /^(chrome|extension)-extension:\/\//.test(origin) && ctx.url.pathname === '/api/portal/pair';
+        if (host !== req.headers.host && !extPair) throw new HttpError(403, 'bad_origin');
       }
     }
     const out = await r.handler(req, res, ctx);

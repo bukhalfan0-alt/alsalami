@@ -1,0 +1,26 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head><meta charset="utf-8"><title>أمان · AMAN</title><link rel="stylesheet" href="ext.css"></head>
+<body>
+  <header><span class="logo">🛡️</span><div><b>أمان</b><small>حماية البحث في هذا المتصفح</small></div></header>
+  <section id="linked" hidden>
+    <p class="ok">✔ البحث في هذا المتصفح محمي.</p>
+    <h3>ماذا يفعل أمان؟</h3>
+    <ul>
+      <li>يقرأ <b>كلمات البحث فقط</b> في Google وBing وYouTube.</li>
+      <li>إذا بحثت عن شيء خطير (مثل إيذاء النفس أو المخدرات أو شخص يهددك) يصل تنبيه لولي أمرك ليساعدك.</li>
+      <li><b>لا</b> يقرأ رسائلك أو كلمات السر أو الصفحات التي تفتحها.</li>
+      <li>كل شيء يبقى في جهاز البيت، ولا يُرسل لأي جهة خارجية.</li>
+    </ul>
+    <p class="help">إذا كنت حزيناً أو خائفاً: كلّم أحداً تثق به، أو اتصل بخط نجدة الطفل <b dir="ltr">116111</b>.</p>
+    <p id="state" class="muted"></p>
+  </section>
+  <section id="setup" hidden>
+    <h3>ربط المتصفح (لولي الأمر)</h3>
+    <p class="muted">من لوحة أمان: الأجهزة ← ربط جهاز طفل ← إنشاء كود، ثم اكتب الكود هنا.</p>
+    <form id="f"><input id="code" inputmode="numeric" maxlength="6" placeholder="000000" required><button>ربط</button></form>
+    <p id="err" class="err"></p>
+  </section>
+  <script src="popup.js"></script>
+</body>
+</html>
