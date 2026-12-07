@@ -959,7 +959,11 @@ async function start(opts = {}) {
   }, 60000);
   const hb = setInterval(notify.heartbeat, 25000);
   const jobs = setInterval(() => S.scheduledJobs().catch((e) => console.error('[aman] jobs', e)), 3600000);
-  const watch = setInterval(() => S.checkOfflineDevices(Date.now(), portal.settings().offline_hours).catch((e) => console.error('[aman] watch', e)), 10 * 60000);
+  // The offline/tamper watch needs the home network to use AMAN's DNS (port 53 + router setting);
+  // otherwise devices never show up and every paired device would raise a false alarm.
+  const watchOn = process.env.AMAN_OFFLINE_WATCH ? process.env.AMAN_OFFLINE_WATCH === 'true' : config.dns.enabled && config.dns.port === 53;
+  if (!watchOn) console.log('[aman] offline watch off: network DNS is not on port 53 (set AMAN_OFFLINE_WATCH=true to force)');
+  const watch = setInterval(() => watchOn && S.checkOfflineDevices(Date.now(), portal.settings().offline_hours).catch((e) => console.error('[aman] watch', e)), 10 * 60000);
   watch.unref();
   setTimeout(() => S.scheduledJobs().catch((e) => console.error('[aman] jobs', e)), 5000).unref();
   [flush, hb, jobs].forEach((t) => t.unref());
