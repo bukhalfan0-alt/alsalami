@@ -774,3 +774,5 @@ body.kiosk { background: #0b1f24; }
 .pill.warn { background: #fff7ed; color: #b45309; } .pill.ok { background: #dcfce7; color: #15803d; }
 
 .feed-err { display: block; color: var(--text-2); font-size: .72rem; word-break: break-all; margin-top: .1rem; }
+
+.check.guard-opt.sub { margin-inline-start: 1.6rem; }

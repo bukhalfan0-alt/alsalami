@@ -573,6 +573,7 @@
   function liveListenCard() {
     const consent = el('input', { type: 'checkbox' });
     const guard = el('input', { type: 'checkbox' });
+    const noSave = el('input', { type: 'checkbox', checked: true });
     const child = el('select', {}, S.children.map((c) => el('option', { value: c.id }, c.name)));
     const lines = el('div', { class: 'live-lines' });
     const status = el('div', { class: 'live-status' });
@@ -622,13 +623,13 @@
       const proc = ctx.createScriptProcessor(4096, 1, 1);
       const sink = ctx.createGain(); sink.gain.value = 0;
       let chunks = [], loud = 0, quietRun = 0, seq = 0, sending = Promise.resolve(), stopped = false;
-      const GUARD = guard.checked; let heard = 0, caught = 0;
+      const GUARD = guard.checked; const NOSAVE = noSave.checked; let heard = 0, caught = 0;
       // guard mode: remember the last pieces of speech; when one raises an alert, keep ≈30 s around it
       const recent = []; let pending = null;
       const saveEvidence = (p) => {
         pending = null;
         joinWav(p.blobs).then((clip) => api('POST', `/api/alerts/${p.id}/audio?consent=yes`, clip, { type: 'audio/wav' }))
-          .then(() => { caught++; toast(t('ev_saved'), 'ok'); guardInfo(); }).catch((e) => toast(errMsg(e), 'warn'));
+          .then(() => { toast(t('ev_saved'), 'ok'); guardInfo(); }).catch((e) => toast(errMsg(e), 'warn'));
       };
       const guardInfo = () => GUARD && say(t('guard_status').replace('{n}', heard).replace('{a}', caught));
       let wake = null;
@@ -644,10 +645,13 @@
           try {
             const r = await api('POST', `/api/audio/analyze?child_id=${ch}&consent=yes&live=1&seq=${mySeq}`, blob, { type: 'audio/wav' });
             if (GUARD) {
-              recent.push(blob); if (recent.length > 3) recent.shift();
-              if (pending) { pending.blobs.push(blob); if (--pending.wait <= 0) saveEvidence(pending); }
-              else if (r.alerts && r.alerts.length) { pending = { id: r.alerts[0], blobs: recent.slice(), wait: 1 }; }
+              if (!NOSAVE) { // keep ≈30 s of audio around a flagged moment
+                recent.push(blob); if (recent.length > 3) recent.shift();
+                if (pending) { pending.blobs.push(blob); if (--pending.wait <= 0) saveEvidence(pending); }
+                else if (r.alerts && r.alerts.length) { pending = { id: r.alerts[0], blobs: recent.slice(), wait: 1 }; }
+              }
               if (r.transcript) heard++;
+              if (r.alerts && r.alerts.length) caught++;
               guardInfo();
             }
             if (!r.transcript) return;
@@ -679,7 +683,7 @@
       document.body.classList.add('rec-on');
       const banner = el('div', { class: 'rec-banner' + (GUARD ? ' guard' : ''), role: 'status' }, el('span', { class: 'rec-dot' }), t(GUARD ? 'guard_on' : 'live_on'));
       document.body.prepend(banner);
-      startB.hidden = true; stopB.hidden = false; child.disabled = true; guard.disabled = true;
+      startB.hidden = true; stopB.hidden = false; child.disabled = true; guard.disabled = true; noSave.disabled = true;
       if (GUARD) guardInfo(); else say(t('live_listening'));
       liveStop = () => {
         if (stopped) return; stopped = true; liveStop = null;
@@ -689,13 +693,14 @@
         try { proc.disconnect(); src.disconnect(); } catch {}
         stream.getTracks().forEach((tr) => tr.stop()); ctx.close();
         banner.remove(); document.body.classList.remove('rec-on');
-        startB.hidden = false; stopB.hidden = true; child.disabled = false; guard.disabled = false; bar.style.width = '0';
+        startB.hidden = false; stopB.hidden = true; child.disabled = false; guard.disabled = false; noSave.disabled = false; bar.style.width = '0';
         say(t('live_stopped'));
       };
     }
     return card(t('live_title'), el('p', { class: 'muted' }, t('live_help')),
       el('div', { class: 'row gap wrap' }, field(t('for_child'), child)),
       el('label', { class: 'check guard-opt' }, guard, ' ', el('span', {}, el('strong', {}, t('guard_label')), el('span', { class: 'muted small' }, ' — ', t('guard_help')))),
+      el('label', { class: 'check guard-opt sub' }, noSave, ' ', el('span', {}, el('strong', {}, t('nosave_label')), el('span', { class: 'muted small' }, ' — ', t('nosave_help')))),
       el('label', { class: 'check' }, consent, ' ', t('live_consent')),
       el('div', { class: 'row gap wrap' }, startB, stopB, meter),
       status, lines);
