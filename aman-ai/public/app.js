@@ -530,8 +530,23 @@
       field(t('severity'), (sevSel = sel('severity', ['critical', 'high', 'medium', 'low'].map((s) => [s, t('sev_' + s)])))),
       field(t('status'), sel('status', ['new', 'ack', 'resolved'].map((s) => [s, t('st_' + s)]))),
       field(t('category'), sel('category', Object.keys(S.meta.categories).map((c) => [c, catLabel(c)]))));
+    // repeat-offender fingerprints (same account / link seen across children or over time)
+    const offBox = el('div', {});
+    api('GET', '/api/offenders').then(({ offenders }) => {
+      if (!offenders.length) return;
+      offBox.append(icard('fingerprint', t('offenders_title'),
+        el('p', { class: 'muted small' }, t('offenders_help')),
+        el('div', { class: 'offenders' }, offenders.slice(0, 12).map((o) => el('div', { class: 'offender' + (o.cross_child ? ' cross' : '') },
+          el('span', { class: 'off-ic' }, ic(o.kind === 'link' ? 'globe' : 'user', 16)),
+          el('div', { class: 'off-main' },
+            el('b', { dir: 'ltr' }, o.label),
+            el('span', { class: 'muted small' }, `${t('off_hits').replace('{n}', o.hits)}${o.platforms.length ? ' · ' + o.platforms.join(', ') : ''}`),
+            o.cross_child ? el('span', { class: 'off-cross' }, '⚠ ' + t('off_cross').replace('{n}', o.children) + (o.child_names.length ? ': ' + o.child_names.join('، ') : '')) : null),
+          el('div', { class: 'off-side' }, sevBadge(o.worst_severity), el('code', { class: 'mono tiny' }, o.fingerprint),
+            o.last_alert ? el('a', { class: 'btn btn-xs btn-ghost', href: '#/alerts/' + o.last_alert }, t('view')) : null))))));
+    }).catch(() => {});
     await load();
-    return el('div', { class: 'stack' }, summary, card(null, filters), list);
+    return el('div', { class: 'stack' }, summary, offBox, card(null, filters), list);
   }
 
   // ─── official incident report (print → PDF, for eCrime / police) ───
@@ -1618,7 +1633,13 @@
       el('div', { class: 'grid-2' },
         card(t('co_parent'), el('p', { class: 'muted small' }, t('co_parent_help')), el('ul', { class: 'parent-list' }, parents.map((p) => el('li', {}, el('span', {}, `${p.name} — `, el('span', { dir: 'ltr' }, p.email)), p.id === S.me.id ? el('span', { class: 'pill' }, t('you')) : btn(t('remove'), async () => { if (!confirm(t('co_remove_confirm').replace('{n}', p.name))) return; try { await api('DELETE', '/api/parents/' + p.id); toast(t('saved'), 'ok'); render(); } catch (err) { toast(errMsg(err), 'warn'); } }, 'btn btn-sm btn-ghost', 'trash')))), co),
         card(t('change_password'), el('p', { class: 'muted' }, `${t('family_code_label')}: `, el('code', { class: 'mono' }, me.family.family_code)), pw)),
-      card(t('audit'), el('div', { class: 'table-wrap' }, el('table', { class: 'table small' }, el('tbody', {}, audit.slice(0, 60).map((a) => el('tr', {}, el('td', {}, fmtTime(a.created_at)), el('td', {}, a.user_name || '—'), el('td', {}, a.action), el('td', { dir: 'ltr' }, a.detail || ''), el('td', { dir: 'ltr' }, a.ip || ''))))))),
+      (() => {
+        const badge = el('span', { class: 'muted small' });
+        const verify = async () => { badge.textContent = '…'; try { const v = await api('GET', '/api/audit/verify'); badge.replaceChildren(v.ok ? el('span', { class: 'ok' }, `✓ ${t('audit_ok').replace('{n}', v.checked)}`) : el('span', { class: 'err' }, `✗ ${t('audit_broken')}`)); } catch (e) { toast(errMsg(e), 'warn'); } };
+        return card(t('audit'),
+          el('div', { class: 'row gap center wrap' }, el('p', { class: 'muted small', style: 'flex:1 1 16rem' }, t('audit_chain_help')), btn(t('audit_verify'), verify, 'btn btn-sm', 'lock'), badge),
+          el('div', { class: 'table-wrap' }, el('table', { class: 'table small' }, el('tbody', {}, audit.slice(0, 60).map((a) => el('tr', {}, el('td', {}, fmtTime(a.created_at)), el('td', {}, a.user_name || '—'), el('td', {}, a.action), el('td', { dir: 'ltr' }, a.detail || ''), el('td', { dir: 'ltr' }, a.ip || '')))))));
+      })(),
       card(t('danger'), el('p', { class: 'muted' }, t('delete_family_help')), del));
   }
 

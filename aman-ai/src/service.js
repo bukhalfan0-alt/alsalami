@@ -52,8 +52,32 @@ function deleteFamily(familyId) {
   keyCache.delete(familyId);
 }
 
+// Tamper-evident audit log: each entry is hash-chained to the one before it, so any later edit
+// or deletion of a row breaks the chain and is detectable. Local only; proves integrity of evidence.
+function auditRowHash(prev, row) {
+  return C.sha256([prev || '', row.family_id ?? '', row.user_id ?? '', row.action, row.detail ?? '', row.ip ?? '', row.created_at].join('|'));
+}
 function audit(familyId, userId, action, detail, ip) {
-  db.run('INSERT INTO audit (family_id, user_id, action, detail, ip, created_at) VALUES (?,?,?,?,?,?)', familyId ?? null, userId ?? null, action, detail ? String(detail).slice(0, 300) : null, ip || null, Date.now());
+  const det = detail ? String(detail).slice(0, 300) : null;
+  const now = Date.now();
+  const last = db.get('SELECT hash FROM audit WHERE hash IS NOT NULL ORDER BY id DESC LIMIT 1');
+  const prev = last?.hash || 'GENESIS';
+  const row = { family_id: familyId ?? null, user_id: userId ?? null, action, detail: det, ip: ip || null, created_at: now };
+  const hash = auditRowHash(prev, row);
+  db.run('INSERT INTO audit (family_id, user_id, action, detail, ip, created_at, prev, hash) VALUES (?,?,?,?,?,?,?,?)', row.family_id, row.user_id, action, det, ip || null, now, prev, hash);
+}
+// Recompute the chain and report the first break (if any). Rows without a hash predate the chain.
+function verifyAudit() {
+  const rows = db.all('SELECT * FROM audit WHERE hash IS NOT NULL ORDER BY id ASC');
+  // anchor to the earliest remaining row's stored prev, so legitimate retention-purge of old rows
+  // does not read as tampering; any edit/deletion WITHIN the kept range still breaks the chain.
+  let prev = rows[0]?.prev || 'GENESIS', checked = 0;
+  for (const r of rows) {
+    const expect = auditRowHash(prev, r);
+    if (r.prev !== prev || r.hash !== expect) return { ok: false, checked, total: rows.length, broken_at: r.id, broken_time: r.created_at };
+    prev = r.hash; checked++;
+  }
+  return { ok: true, checked, total: rows.length, since: rows[0]?.created_at || null };
 }
 
 function bumpStats(familyId, childId, field, n = 1, ts = Date.now()) {
@@ -177,10 +201,51 @@ async function processMessages({ familyId, child, platform, source = 'chat', mes
       const excerpt = { context: history.slice(-2), message: { sender: m.sender || null, direction, text }, platform };
       const id = await createAlert({ familyId, childId: child.id, source, platform, category: combined.category || 'harmful', severity, score: combined.score, reasons, excerpt, ai: combined.llm });
       alerts.push(id);
+      // repeat-offender fingerprint: remember the sender account and any links in incoming risky messages
+      if (direction === 'in') {
+        if (m.sender) recordOffender(familyId, { kind: 'account', ident: `${platform || ''}|${m.sender}`.toLowerCase(), label: m.sender, platform, category: combined.category, severity, childId: child.id, alertId: id });
+        for (const host of engine.extractDomains(text)) recordOffender(familyId, { kind: 'link', ident: host, label: host, platform, category: combined.category, severity, childId: child.id, alertId: id });
+      }
     }
     history.push(`${m.sender || (direction === 'out' ? 'child' : 'other')}: ${text.slice(0, 300)}`);
   }
   return { analyzed: results.length, alerts, results };
+}
+
+// ─── Repeat-offender fingerprint (ideas 2 + 7) ─────────────────────
+function recordOffender(familyId, { kind, ident, label, platform, category, severity, childId, alertId }) {
+  if (!ident) return;
+  const h = C.sha256(`${kind}|${ident}`).slice(0, 40);
+  db.run('INSERT INTO offenders (family_id, kind, ident_hash, label_enc, platform, category, severity, child_id, alert_id, ts) VALUES (?,?,?,?,?,?,?,?,?,?)',
+    familyId, kind, h, enc(familyId, String(label).slice(0, 80), 'offender'), platform || null, category || null, severity || null, childId || null, alertId || null, Date.now());
+}
+// Cluster by fingerprint: how many children, how many alerts, worst severity, platforms, time span.
+// A fingerprint touching >= 2 children is a recruitment / shared-threat signal.
+function offenders(familyId, { days = 90, min = 2 } = {}) {
+  const since = Date.now() - days * DAY;
+  const groups = db.all(`SELECT kind, ident_hash,
+      COUNT(*) hits, COUNT(DISTINCT child_id) kids, MIN(ts) first_ts, MAX(ts) last_ts,
+      MAX(alert_id) last_alert,
+      GROUP_CONCAT(DISTINCT platform) platforms,
+      GROUP_CONCAT(DISTINCT category) categories
+    FROM offenders WHERE family_id = ? AND ts > ? GROUP BY kind, ident_hash
+    HAVING hits >= ? ORDER BY kids DESC, hits DESC LIMIT 100`, familyId, since, min);
+  const rank = { critical: 4, high: 3, medium: 2, low: 1, none: 0 };
+  return groups.map((g) => {
+    const rows = db.all('SELECT severity, label_enc, child_id FROM offenders WHERE family_id = ? AND ident_hash = ?', familyId, g.ident_hash);
+    let worst = 'low';
+    for (const r of rows) if ((rank[r.severity] || 0) > (rank[worst] || 0)) worst = r.severity;
+    const label = dec(familyId, rows[0]?.label_enc, 'offender') || '—';
+    const kids = [...new Set(rows.map((r) => r.child_id).filter(Boolean))].map((cid) => childById(cid)?.name).filter(Boolean);
+    return {
+      fingerprint: g.ident_hash.slice(0, 12), kind: g.kind, label,
+      hits: g.hits, children: g.kids, child_names: kids, worst_severity: worst,
+      platforms: (g.platforms || '').split(',').filter(Boolean),
+      categories: (g.categories || '').split(',').filter(Boolean),
+      first_ts: g.first_ts, last_ts: g.last_ts, last_alert: g.last_alert,
+      cross_child: g.kids >= 2,
+    };
+  });
 }
 
 // ─── SOS ──────────────────────────────────────────────────────────
@@ -317,6 +382,7 @@ function purgeOld(now = Date.now()) {
   const r1 = db.run('UPDATE alerts SET excerpt_enc = NULL, ai_enc = NULL, location_enc = NULL WHERE created_at < ? AND excerpt_enc IS NOT NULL', cutoff);
   const r2 = db.run('DELETE FROM dns_events WHERE created_at < ?', cutoff);
   const r3 = db.run('DELETE FROM signals WHERE ts < ?', now - 14 * DAY);
+  db.run('DELETE FROM offenders WHERE ts < ?', cutoff);
   db.run('DELETE FROM sessions WHERE expires_at < ?', Date.now()); // always real clock
   db.run('DELETE FROM audit WHERE created_at < ?', now - 365 * DAY);
   return { alerts: Number(r1.changes), dns: Number(r2.changes), signals: Number(r3.changes) };
@@ -368,6 +434,7 @@ async function checkEscalations(now = Date.now(), minutes = 30) {
 
 module.exports = {
   touchDevice, checkOfflineDevices, checkEscalations, recordFeedback, mutedRules, _bustMuted: (fid) => mutedCache.delete(fid),
+  verifyAudit, offenders,
   dayKey, dayStart, familyKey, enc, dec, createFamily, deleteFamily, audit, bumpStats, createAlert, alertView,
   processMessages, setDomainChecker, sos, recordDnsBlock, buildReport, storeReport, scheduledJobs, purgeOld, childById, deviceByIp, SEV_RANK,
 };

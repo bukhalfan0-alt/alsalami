@@ -17,7 +17,7 @@ const { startDnsServer } = require('./src/dns');
 const portal = require('./src/portal');
 const crypto = require('node:crypto');
 
-const VERSION = '2.10.0';
+const VERSION = '3.1.0';
 const MAX_JSON = 1024 * 1024;
 const MAX_AUDIO = 25 * 1024 * 1024;
 
@@ -996,6 +996,13 @@ route('GET', '/api/system', { auth: 'parent' }, async () => ({
   privacy: { retention_days: config.retentionDays, stored_when: 'severity >= medium (others analysed in memory only)', encryption: 'AES-256-GCM, per-family key' },
 }));
 route('GET', '/api/audit', { auth: 'parent' }, (req, res, ctx) => db.all('SELECT a.action, a.detail, a.ip, a.created_at, u.name AS user_name FROM audit a LEFT JOIN users u ON u.id = a.user_id WHERE a.family_id = ? ORDER BY a.id DESC LIMIT 200', ctx.user.family_id));
+// Tamper-evidence: recompute the hash chain and report whether the log is intact
+route('GET', '/api/audit/verify', { auth: 'parent' }, () => S.verifyAudit());
+// Repeat-offender fingerprints (same account/link across children or over time)
+route('GET', '/api/offenders', { auth: 'parent' }, (req, res, ctx) => {
+  const days = Math.min(365, Math.max(1, Number(ctx.url.searchParams.get('days')) || 90));
+  return { offenders: S.offenders(ctx.user.family_id, { days, min: 2 }) };
+});
 // Suspicious sites that devices tried to open (blocked by AMAN), grouped by site, with the full link
 const RULE_CATS = new Set(['bedtime', 'app_blocked', 'time_limit', 'bypass', 'paused', 'focus', 'study', 'prayer']);
 function suspiciousSites(fid, q) {

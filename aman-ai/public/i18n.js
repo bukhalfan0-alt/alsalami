@@ -99,6 +99,7 @@ window.I18N = {
     nav_pitch: 'المقترح', 
     back: 'رجوع', 
     guest_title: 'وضع الضيوف', guest_help: 'لمدة تختارها، أي جهاز زائر يدخل تحت حماية آمنة فوراً (بحث آمن وحظر التجاوز) بدون صفحة موافقة. مناسب لأطفال الضيوف والأقارب.', guest_on: 'وضع الضيوف شغّال — يتبقى {m}', guest_stop: 'إيقاف', minutes_short: 'دقيقة', hours_short: 'ساعة', 
+    offenders_title: 'المصادر المتكررة', offenders_help: 'حسابات أو روابط تكررت في التنبيهات — نفس المصدر عبر عدة أطفال أو على مدى أيام يُعتبر إشارة أقوى.', off_hits: '{n} تنبيه', off_cross: 'عبر {n} أطفال', audit_chain_help: 'كل إجراء في النظام مرتبط بالذي قبله بسلسلة تشفير، فأي تعديل أو حذف لاحق ينكشف.', audit_verify: 'تحقق من السلامة', audit_ok: 'السجل سليم ({n} إدخال)', audit_broken: 'تحذير: السجل مُعدّل', view: 'عرض', 
     sound_title: 'التنبيهات الصوتية', sound_on: 'الصوت شغّال', sound_off: 'الصوت مطفي', sound_volume: 'مستوى الصوت', sound_quiet: 'هدوء الليل (10م – 6ص): بدون صوت إلا للخطر الحرج و SOS',
     sound_help: 'لكل مستوى خطر نغمة مختلفة تعرفها بدون ما تشوف الشاشة. تشتغل وأمان مفتوح؛ للجوال وهو مسكّر فعّل إشعارات ntfy.', sound_try: 'جرّب النغمات',
     sound_critical: 'حرج', sound_high: 'عالي', sound_medium: 'متوسط', sound_low: 'منخفض', sound_sos: 'SOS',
@@ -259,6 +260,7 @@ window.I18N = {
     nav_pitch: 'Proposal', 
     back: 'Back', 
     guest_title: 'Guest mode', guest_help: 'For a chosen time, any visiting device is instantly placed under safe protection (safe search + bypass blocking) with no consent page. Good for guests’ and relatives’ children.', guest_on: 'Guest mode on — {m} left', guest_stop: 'Stop', minutes_short: 'min', hours_short: 'h', 
+    offenders_title: 'Repeat sources', offenders_help: 'Accounts or links that recurred across alerts — the same source across several children or over days is a stronger signal.', off_hits: '{n} alerts', off_cross: 'across {n} children', audit_chain_help: 'Every action is hash-chained to the one before it, so any later edit or deletion is detectable.', audit_verify: 'Verify integrity', audit_ok: 'Log intact ({n} entries)', audit_broken: 'Warning: log altered', view: 'View', 
     sound_title: 'Sound alerts', sound_on: 'Sound on', sound_off: 'Sound off', sound_volume: 'Volume', sound_quiet: 'Quiet night (10pm – 6am): silent except critical and SOS',
     sound_help: 'Each danger level has its own tone, so you know it without looking. Plays while AMAN is open; for a closed phone turn on ntfy notifications.', sound_try: 'Try the tones',
     sound_critical: 'Critical', sound_high: 'High', sound_medium: 'Medium', sound_low: 'Low', sound_sos: 'SOS',
@@ -320,6 +322,7 @@ window.I18N = {
     no_location: 'No location shared', guidance: 'Guidance', table_view: 'Table view', day: 'Day', count: 'Count', child_view_note: 'This is how the child sees the protection explained for their age.',
   },
   ur: {
+    offenders_title: 'بار بار آنے والے ذرائع', audit_verify: 'سالمیت جانچیں', view: 'دیکھیں', 
     guest_title: 'مہمان موڈ', guest_stop: 'بند کریں', hours_short: 'گھنٹے', minutes_short: 'منٹ', 
     app: 'امان',
     app_full: 'AMAN AI – امان',
@@ -364,6 +367,7 @@ window.I18N = {
     talk_btn: 'والدین کو بھیجیں',
   },
   hi: {
+    offenders_title: 'बार-बार आने वाले स्रोत', audit_verify: 'अखंडता जाँचें', view: 'देखें', 
     guest_title: 'अतिथि मोड', guest_stop: 'रोकें', hours_short: 'घंटे', minutes_short: 'मिनट', 
     app: 'अमान',
     app_full: 'AMAN AI – अमान',

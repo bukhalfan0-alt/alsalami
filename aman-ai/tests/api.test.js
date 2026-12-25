@@ -249,6 +249,33 @@ test('2.10: guest mode auto-admits + strict profile; language accepts ur/hi', as
   await req('PATCH', '/api/me', { jar: 'p1', body: { lang: 'ar' } });
 });
 
+test('3.1: audit hash-chain detects tampering; repeat-offender fingerprint clusters', async () => {
+  // audit chain intact after normal activity
+  let v = S().verifyAudit();
+  assert.equal(v.ok, true);
+  assert.ok(v.checked > 0);
+  // tamper with a middle row → chain breaks
+  const mid = db().get('SELECT id FROM audit WHERE hash IS NOT NULL ORDER BY id ASC LIMIT 1 OFFSET 2');
+  db().run("UPDATE audit SET action = action || '_tampered' WHERE id = ?", mid.id);
+  v = S().verifyAudit();
+  assert.equal(v.ok, false);
+  assert.equal(v.broken_at, mid.id);
+  db().run("UPDATE audit SET action = REPLACE(action, '_tampered', '') WHERE id = ?", mid.id); // restore chain
+  assert.equal(S().verifyAudit().ok, true);
+  // repeat-offender: same sender to two children -> cross_child fingerprint
+  const famId = db().get('SELECT family_id FROM users WHERE id = ?', ids.hamdan).family_id;
+  const dev = await req('POST', '/api/devices', { jar: 'p1', body: { child_id: ids.maitha, name: 'Tablet', kind: 'connector' } });
+  const tok2 = dev.data.token;
+  const msg = [{ sender: 'Predator_7', text: 'لا تقول لاهلك، خلها سر بينا وطرش لي صورتك', direction: 'in' }];
+  await req('POST', '/api/ingest', { headers: { authorization: 'Bearer ' + ids.token }, body: { platform: 'roblox', messages: msg } });
+  await req('POST', '/api/ingest', { headers: { authorization: 'Bearer ' + tok2 }, body: { platform: 'roblox', messages: msg } });
+  const { offenders } = (await req('GET', '/api/offenders', { jar: 'p1' })).data;
+  const p7 = offenders.find((o) => o.label === 'Predator_7');
+  assert.ok(p7, 'offender fingerprinted');
+  assert.equal(p7.cross_child, true, 'same account across two children flagged');
+  assert.ok(p7.children >= 2);
+});
+
 test('privacy: risky excerpt encrypted at rest; safe messages never stored', async () => {
   require('../src/db').getDb().exec('PRAGMA wal_checkpoint(TRUNCATE)');
   const dir = process.env.AMAN_DATA_DIR;

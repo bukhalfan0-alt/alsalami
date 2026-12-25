@@ -236,6 +236,22 @@ function getDb() {
   for (const [col, ty] of [['acked_at', 'INTEGER'], ['escalated_at', 'INTEGER'], ['feedback', 'TEXT'], ['feedback_at', 'INTEGER']]) {
     if (!acols.has(col)) db.exec(`ALTER TABLE alerts ADD COLUMN ${col} ${ty}`);
   }
+  // 3.1: tamper-evident audit chain — each row carries its own hash and the previous row's hash
+  const aucols = new Set(db.prepare('PRAGMA table_info(audit)').all().map((c) => c.name));
+  if (!aucols.has('hash')) db.exec('ALTER TABLE audit ADD COLUMN hash TEXT');
+  if (!aucols.has('prev')) db.exec('ALTER TABLE audit ADD COLUMN prev TEXT');
+  // 3.1: repeat-offender fingerprint — the same account/link seen across children or over time
+  db.exec(`CREATE TABLE IF NOT EXISTS offenders (
+    id INTEGER PRIMARY KEY,
+    family_id INTEGER NOT NULL REFERENCES families(id) ON DELETE CASCADE,
+    kind TEXT NOT NULL,                 -- 'account' | 'link'
+    ident_hash TEXT NOT NULL,           -- sha256(platform|sender) or sha256(domain)
+    label_enc TEXT,                     -- encrypted display (sender handle / domain)
+    platform TEXT, category TEXT, severity TEXT,
+    child_id INTEGER, alert_id INTEGER,
+    ts INTEGER NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS idx_offenders ON offenders(family_id, ident_hash, ts);`);
   // v1.2: consents.kind gained 'parent' — SQLite cannot alter a CHECK, so rebuild the table once
   const csql = db.prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'consents'").get()?.sql || '';
   if (!csql.includes("'parent'")) {

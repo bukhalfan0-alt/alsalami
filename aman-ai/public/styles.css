@@ -808,3 +808,15 @@ hr.soft { border: none; border-top: 1px solid var(--line, #e5e7eb); margin: .8re
 .road-n { flex: 0 0 auto; width: 1.9rem; height: 1.9rem; border-radius: 50%; display: grid; place-items: center; font-weight: 700; color: #fff; background: #0F2A3F; }
 :root[data-theme="dark"] .road-n { background: #0FA3A3; }
 .pitch-head h2 { display: flex; align-items: center; gap: .4rem; }
+
+/* 3.1: repeat-offender fingerprints + audit integrity */
+.offenders { display: grid; gap: .5rem; }
+.offender { display: flex; gap: .7rem; align-items: center; padding: .6rem .8rem; border-radius: .6rem; background: var(--card-2, #f3f4f6); }
+:root[data-theme="dark"] .offender { background: #1f2937; }
+.offender.cross { background: #fef3c7; } :root[data-theme="dark"] .offender.cross { background: #78350f; }
+.off-ic { color: var(--accent, #0FA3A3); flex: 0 0 auto; }
+.off-main { display: flex; flex-direction: column; gap: .1rem; flex: 1 1 auto; min-width: 0; }
+.off-main b { word-break: break-all; }
+.off-cross { color: #92400e; font-size: .8rem; font-weight: 600; } :root[data-theme="dark"] .off-cross { color: #fde68a; }
+.off-side { display: flex; gap: .4rem; align-items: center; flex: 0 0 auto; }
+.mono.tiny { font-size: .7rem; opacity: .7; } .btn-xs { padding: .15rem .5rem; font-size: .75rem; }
