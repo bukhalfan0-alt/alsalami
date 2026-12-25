@@ -676,6 +676,25 @@ test('age groups (UAE-based) and network gear: drag a device into a group, rules
   await req('PATCH', '/api/lan/10.77.0.50', { jar: 'p1', body: { grp: null } }); controls.forgetIp('10.77.0.50');
 });
 
+test('suspicious sites page: grouped by site with link, device and CSV', async () => {
+  const db = require('../src/db');
+  const fid = db.get('SELECT id FROM families ORDER BY id LIMIT 1').id;
+  const now = Date.now();
+  for (const [d, c, ip, ago] of [['bad-site.example', 'adult', '10.77.0.50', 60000], ['bad-site.example', 'adult', '10.77.0.50', 3600000], ['scam.example', 'phishing', '10.77.0.61', 120000], ['www.tiktok.com', 'app_blocked', '10.77.0.50', 1000]])
+    db.run('INSERT INTO dns_events (family_id, child_id, client_ip, domain, category, created_at) VALUES (?,?,?,?,?,?)', fid, null, ip, d, c, now - ago);
+  let r = await req('GET', '/api/sites?days=7', { jar: 'p1' });
+  assert.equal(r.status, 200);
+  const bad = r.data.sites.find((x) => x.domain === 'bad-site.example');
+  assert.equal(bad.count, 2); assert.equal(bad.url, 'https://bad-site.example'); assert.equal(bad.devices[0].ip, '10.77.0.50');
+  assert.ok(!r.data.sites.find((x) => x.domain === 'www.tiktok.com'), 'parent rules (blocked apps) are not "suspicious"');
+  r = await req('GET', '/api/sites?days=7&category=phishing', { jar: 'p1' });
+  assert.deepEqual(r.data.sites.map((x) => x.domain), ['scam.example']);
+  const csv = await fetch(base + '/api/sites.csv?days=7', { headers: { cookie: jars.p1 } });
+  assert.equal(csv.status, 200); assert.match(csv.headers.get('content-type'), /text\/csv/);
+  assert.match(await csv.text(), /bad-site\.example/);
+  assert.equal((await req('GET', '/api/sites')).status, 401);
+});
+
 test('served under /aman/ (Tailscale Serve / reverse proxy): pages, API and same-origin check work', async () => {
   let r = await fetch(base + '/aman', { redirect: 'manual' });
   assert.equal(r.status, 301); assert.equal(r.headers.get('location'), '/aman/');

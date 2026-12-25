@@ -17,7 +17,7 @@ const { startDnsServer } = require('./src/dns');
 const portal = require('./src/portal');
 const crypto = require('node:crypto');
 
-const VERSION = '1.9.2';
+const VERSION = '1.10.0';
 const MAX_JSON = 1024 * 1024;
 const MAX_AUDIO = 25 * 1024 * 1024;
 
@@ -686,6 +686,43 @@ route('GET', '/api/system', { auth: 'parent' }, async () => ({
   privacy: { retention_days: config.retentionDays, stored_when: 'severity >= medium (others analysed in memory only)', encryption: 'AES-256-GCM, per-family key' },
 }));
 route('GET', '/api/audit', { auth: 'parent' }, (req, res, ctx) => db.all('SELECT a.action, a.detail, a.ip, a.created_at, u.name AS user_name FROM audit a LEFT JOIN users u ON u.id = a.user_id WHERE a.family_id = ? ORDER BY a.id DESC LIMIT 200', ctx.user.family_id));
+// Suspicious sites that devices tried to open (blocked by AMAN), grouped by site, with the full link
+const RULE_CATS = new Set(['bedtime', 'app_blocked', 'time_limit', 'bypass']);
+function suspiciousSites(fid, q) {
+  const days = Math.min(90, Math.max(1, Number(q.get('days')) || 7));
+  const since = Date.now() - days * 86400000;
+  const cat = q.get('category') || '';
+  const child = q.get('child') ? Number(q.get('child')) : null;
+  const all = q.get('all') === '1';
+  const rows = db.all(`SELECT e.domain, e.category, e.client_ip, e.created_at, COALESCE(e.child_id, l.child_id) AS child_id
+    FROM dns_events e LEFT JOIN lan_clients l ON l.ip = e.client_ip WHERE e.family_id = ? AND e.created_at > ? ORDER BY e.created_at DESC LIMIT 20000`, fid, since);
+  const by = new Map();
+  for (const r of rows) {
+    if (!all && RULE_CATS.has(r.category)) continue;
+    if (cat && r.category !== cat) continue;
+    if (child && r.child_id !== child) continue;
+    const k = r.domain;
+    const s = by.get(k) || { domain: k, url: 'https://' + k, category: r.category, count: 0, first: r.created_at, last: r.created_at, devices: new Map() };
+    s.count++; s.first = Math.min(s.first, r.created_at); s.last = Math.max(s.last, r.created_at);
+    if (!s.devices.has(r.client_ip)) { const n = lan.nameOf(r.client_ip); s.devices.set(r.client_ip, { ip: r.client_ip, name: n.name, child_name: n.child_name }); }
+    by.set(k, s);
+  }
+  const sites = [...by.values()].map((s) => ({ ...s, devices: [...s.devices.values()] }))
+    .sort((a, b) => b.last - a.last);
+  const cats = {};
+  for (const s of sites) cats[s.category] = (cats[s.category] || 0) + 1;
+  return { days, total: sites.length, categories: cats, sites: sites.slice(0, 500) };
+}
+route('GET', '/api/sites', { auth: 'parent' }, (req, res, ctx) => suspiciousSites(ctx.user.family_id, ctx.url.searchParams));
+route('GET', '/api/sites.csv', { auth: 'parent' }, (req, res, ctx) => {
+  const r = suspiciousSites(ctx.user.family_id, ctx.url.searchParams);
+  const esc = (v) => '"' + String(v ?? '').replace(/"/g, '""') + '"';
+  const when = (ts) => new Date(ts).toLocaleString('en-GB', { timeZone: 'Asia/Dubai' });
+  const lines = [['domain', 'link', 'category', 'times', 'first', 'last', 'devices'].join(',')]
+    .concat(r.sites.map((s) => [s.domain, s.url, CATEGORY_LABELS[s.category]?.ar || s.category, s.count, when(s.first), when(s.last), s.devices.map((d) => `${d.name || d.ip}${d.child_name ? ' (' + d.child_name + ')' : ''}`).join(' | ')].map(esc).join(',')));
+  S.audit(ctx.user.family_id, ctx.user.id, 'export_sites', `${r.days}d`, ctx.ip);
+  send(res, 200, '\ufeff' + lines.join('\r\n'), { 'Content-Type': 'text/csv; charset=utf-8', 'Content-Disposition': `attachment; filename="aman-sites-${S.dayKey()}.csv"` });
+});
 route('GET', '/api/export', { auth: 'parent' }, (req, res, ctx) => {
   const fid = ctx.user.family_id;
   S.audit(fid, ctx.user.id, 'export', null, ctx.ip);

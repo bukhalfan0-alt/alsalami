@@ -512,3 +512,7 @@ body { background: radial-gradient(900px 500px at 100% -10%, rgba(20, 184, 166, 
 .seg-btn { white-space: nowrap; }
 .map-room.wide { grid-column: 1 / -1; }
 .infra-zone .map-devs { display: grid; grid-template-columns: repeat(auto-fill, minmax(118px, 1fr)); }
+.site-link { display: flex; align-items: center; gap: .3rem; }
+.site-link code { word-break: break-all; font-size: .85rem; }
+.chip.on { background: var(--brand, #0f9d8a); color: #fff; }
+.sites-table td { vertical-align: top; }

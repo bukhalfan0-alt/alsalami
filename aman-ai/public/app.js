@@ -74,7 +74,7 @@
 
   // ─── routing ─────────────────────────────────────────────────
   const PARENT_NAV = [
-    ['dashboard', 'radar'], ['alerts', 'bell'], ['children', 'users'], ['analyze', 'scan'], ['network', 'wifi'], ['map', 'home'], ['time', 'clock'], ['devices', 'devices'], ['reports', 'chart'], ['integrations', 'plug'], ['download', 'download'], ['settings', 'sliders'],
+    ['dashboard', 'radar'], ['alerts', 'bell'], ['sites', 'globe'], ['children', 'users'], ['analyze', 'scan'], ['network', 'wifi'], ['map', 'home'], ['time', 'clock'], ['devices', 'devices'], ['reports', 'chart'], ['integrations', 'plug'], ['download', 'download'], ['settings', 'sliders'],
   ];
   function go(hash) { if (location.hash !== hash) location.hash = hash; else render(); }
   window.addEventListener('hashchange', () => { if (liveStop) liveStop(); }); // leaving the page always turns the microphone off
@@ -130,7 +130,7 @@
       }
       if (S.me.role === 'child') return viewKid();
       S.children = await api('GET', '/api/children');
-      const views = { download: viewDownload, dashboard: viewDashboard, alerts: viewAlerts, children: viewChildren, child: viewChild, analyze: viewAnalyze, network: viewNetwork, map: viewMap, time: viewTime, devices: viewDevices, integrations: viewIntegrations, reports: viewReports, settings: viewSettings };
+      const views = { download: viewDownload, dashboard: viewDashboard, alerts: viewAlerts, children: viewChildren, child: viewChild, analyze: viewAnalyze, network: viewNetwork, sites: viewSites, map: viewMap, time: viewTime, devices: viewDevices, integrations: viewIntegrations, reports: viewReports, settings: viewSettings };
       const v = views[page] || viewDashboard;
       shell(views[page] ? (page === 'child' ? 'children' : page) : 'dashboard', el('div', { class: 'loading' }, t('loading')));
       const content = await v(arg);
@@ -739,6 +739,40 @@
           toast(t('grp_auto_done').replace('{n}', n), 'ok'); groupBy = 'age'; localStorage.setItem('aman_map_group', 'age'); render();
         }, 'btn btn-sm btn-ghost', 'sparkles'), el('span', { class: 'muted small' }, t('map_drag_hint'))),
         detail, box));
+  }
+
+  // ─── suspicious sites opened on the home network, with their links ───
+  async function viewSites() {
+    const st = JSON.parse(sessionStorage.getItem('aman_sites_q') || '{"days":"7","category":"","child":""}');
+    const qs = () => new URLSearchParams(Object.entries(st).filter(([, v]) => v)).toString();
+    const r = await api('GET', '/api/sites?' + qs());
+    const setQ = (k, v) => { st[k] = v; sessionStorage.setItem('aman_sites_q', JSON.stringify(st)); render(); };
+    const days = el('select', { onchange: (e) => setQ('days', e.target.value) }, [['1', t('sites_d1')], ['7', t('sites_d7')], ['30', t('sites_d30')], ['90', t('sites_d90')]].map(([v, l]) => el('option', { value: v, selected: st.days === v }, l)));
+    const cat = el('select', { onchange: (e) => setQ('category', e.target.value) }, el('option', { value: '' }, t('sites_all_cats')),
+      Object.keys(S.meta.dns_categories).filter((c) => !['bedtime', 'app_blocked', 'time_limit', 'bypass'].includes(c)).map((c) => el('option', { value: c, selected: st.category === c }, L(S.meta.dns_categories[c]))));
+    const kid = el('select', { onchange: (e) => setQ('child', e.target.value) }, el('option', { value: '' }, t('whole_family')), S.children.map((k) => el('option', { value: k.id, selected: String(k.id) === st.child }, k.name)));
+    const sev = (c) => ['adult', 'extremism', 'selfharm'].includes(c) ? 'sev-high' : ['phishing', 'malware', 'drugs', 'anonchat'].includes(c) ? 'sev-medium' : 'sev-low';
+    const allow = async (d) => {
+      if (!confirm(t('sites_allow_confirm').replace('{d}', d))) return;
+      try { await api('POST', '/api/network/rules', { domain: d, action: 'allow' }); toast(t('saved'), 'ok'); render(); } catch (e) { toast(errMsg(e), 'warn'); }
+    };
+    const row = (x) => el('tr', {},
+      el('td', {}, el('span', { class: 'badge ' + sev(x.category) }, L(S.meta.dns_categories[x.category]) || x.category)),
+      el('td', {}, el('div', { class: 'site-link' }, el('code', { class: 'mono', dir: 'ltr' }, x.url),
+        btn('', () => { navigator.clipboard?.writeText(x.url); toast(t('copied'), 'ok'); }, 'btn btn-sm btn-ghost btn-icon', 'copy'))),
+      el('td', {}, String(x.count)),
+      el('td', {}, x.devices.map((d) => el('div', { class: 'small' }, d.child_name ? el('strong', {}, d.child_name + ' · ') : null, d.name || t('unknown_device'), ' ', el('span', { class: 'muted', dir: 'ltr' }, d.ip)))),
+      el('td', {}, el('div', {}, ago(x.last)), x.count > 1 ? el('div', { class: 'muted small' }, t('sites_first') + ' ' + ago(x.first)) : null),
+      el('td', {}, btn(t('sites_allow'), () => allow(x.domain), 'btn btn-sm btn-ghost', 'unlock')));
+    return el('div', { class: 'stack' },
+      icard('globe', t('sites_title'), el('p', { class: 'muted' }, t('sites_help')),
+        el('div', { class: 'row gap center wrap' }, days, cat, kid,
+          el('a', { class: 'btn btn-sm', href: BASE + '/api/sites.csv?' + qs(), download: true }, ic('download', 15), t('sites_csv'))),
+        Object.keys(r.categories).length ? el('div', { class: 'chips' }, Object.entries(r.categories).map(([c, n]) => el('button', { type: 'button', class: 'chip' + (st.category === c ? ' on' : ''), onclick: () => setQ('category', st.category === c ? '' : c) }, `${L(S.meta.dns_categories[c]) || c}: ${n}`))) : null,
+        r.sites.length ? el('div', { class: 'table-wrap' }, el('table', { class: 'table sites-table' },
+          el('thead', {}, el('tr', {}, el('th', {}, t('category')), el('th', {}, t('sites_link')), el('th', {}, t('sites_times')), el('th', {}, t('sites_who')), el('th', {}, t('when')), el('th', {}, ''))),
+          el('tbody', {}, r.sites.map(row)))) : el('p', { class: 'muted' }, t('sites_none')),
+        el('p', { class: 'muted small' }, ic('info', 13), ' ', t('sites_note'))));
   }
 
   // ─── network ─────────────────────────────────────────────────
