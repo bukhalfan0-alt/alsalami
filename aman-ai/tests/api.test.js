@@ -543,7 +543,9 @@ test('time & games: per-child rules (bedtime, blocked app, game limit), usage mi
   assert.deepEqual(controls.verdict('www.tiktok.com', '192.168.50.21'), { blocked: true, category: 'app_blocked', app: 'tiktok' });
   assert.equal(controls.verdict('www.tiktok.com', '192.168.50.99'), null, 'other devices not affected');
   // usage: 3+ lookups in a minute = 1 online minute; roblox minutes count toward the game limit
-  const base0 = Math.floor(Date.now() / 60000) * 60000;
+  // anchor to 10:00 today (Asia/Dubai) so the 31 minutes never straddle midnight near a day boundary
+  const DUBAI = 4 * 3600000;
+  const base0 = Math.floor((Date.now() + DUBAI) / 86400000) * 86400000 - DUBAI + 10 * 3600000;
   for (let m = 0; m < 31; m++) for (let i = 0; i < 3; i++) controls.noteUsage('192.168.50.21', 'games.roblox.com', base0 + m * 60000 + i);
   controls.flush(base0 + 31 * 60000);
   assert.ok(controls.gameMinutesToday(ids.hamdan) >= 30);

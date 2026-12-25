@@ -107,6 +107,12 @@ CREATE INDEX IF NOT EXISTS idx_activity_family ON activity(family_id, created_at
 CREATE TABLE IF NOT EXISTS infra_domains (ip TEXT NOT NULL, domain TEXT NOT NULL, first_seen INTEGER NOT NULL, last_seen INTEGER NOT NULL, PRIMARY KEY (ip, domain));
 CREATE TABLE IF NOT EXISTS outages (id INTEGER PRIMARY KEY, started_at INTEGER NOT NULL, ended_at INTEGER);
 CREATE TABLE IF NOT EXISTS child_apps (who TEXT NOT NULL, app TEXT NOT NULL, first_seen INTEGER NOT NULL, PRIMARY KEY (who, app));
+-- parent feedback on alerts (true/false positive) — local learning to cut false alarms; no chat text
+CREATE TABLE IF NOT EXISTS feedback (
+  id INTEGER PRIMARY KEY, family_id INTEGER NOT NULL REFERENCES families(id) ON DELETE CASCADE,
+  alert_id INTEGER, category TEXT, rule_id TEXT, verdict TEXT NOT NULL CHECK (verdict IN ('tp','fp')), created_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_feedback ON feedback(family_id, rule_id, verdict);
 -- audio evidence: the clip around speech that raised an alert (guard mode), sealed with the family key
 CREATE TABLE IF NOT EXISTS alert_audio (
   alert_id INTEGER PRIMARY KEY REFERENCES alerts(id) ON DELETE CASCADE,
@@ -226,6 +232,10 @@ function getDb() {
     if (!lcols.has(col)) db.exec(`ALTER TABLE lan_clients ADD COLUMN ${col} ${ty}`);
   }
   if (!cols.has('offline_alerted')) db.exec('ALTER TABLE devices ADD COLUMN offline_alerted INTEGER NOT NULL DEFAULT 0');
+  const acols = new Set(db.prepare('PRAGMA table_info(alerts)').all().map((c) => c.name));
+  for (const [col, ty] of [['acked_at', 'INTEGER'], ['escalated_at', 'INTEGER'], ['feedback', 'TEXT'], ['feedback_at', 'INTEGER']]) {
+    if (!acols.has(col)) db.exec(`ALTER TABLE alerts ADD COLUMN ${col} ${ty}`);
+  }
   // v1.2: consents.kind gained 'parent' — SQLite cannot alter a CHECK, so rebuild the table once
   const csql = db.prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'consents'").get()?.sql || '';
   if (!csql.includes("'parent'")) {

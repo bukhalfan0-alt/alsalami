@@ -82,25 +82,27 @@ function ipsOfChild(childId) {
 }
 
 // ── usage (minutes with activity) ──
+// Each pending bucket is keyed by its own minute index, so a background flush (the 20 s
+// usage tick) and an explicitly-timestamped noteUsage never misattribute each other's minutes.
 let minute = Math.floor(Date.now() / 60000);
-const actIp = new Map(); // ip → queries this minute
-const actApp = new Set(); // ip|app this minute
+const actIp = new Map(); // "minuteIdx|ip" → queries in that minute
+const actApp = new Set(); // "minuteIdx|ip|app" in that minute
 function noteUsage(ip, domain, now = Date.now()) {
   const m = Math.floor(now / 60000);
-  if (m !== minute) flush(now);
-  actIp.set(ip, (actIp.get(ip) || 0) + 1);
+  actIp.set(m + '|' + ip, (actIp.get(m + '|' + ip) || 0) + 1);
   const a = apps.appOf(domain);
-  if (a) actApp.add(ip + '|' + a.id);
+  if (a) actApp.add(m + '|' + ip + '|' + a.id);
+  flush(now); // writes out every completed minute; the current minute stays pending
 }
 function flush(now = Date.now()) {
-  const day = dayOf(minute * 60000);
-  const add = (ip, app) => db.run('INSERT INTO usage (ip, day, app, minutes) VALUES (?,?,?,1) ON CONFLICT(ip, day, app) DO UPDATE SET minutes = minutes + 1', ip, day, app);
+  const cur = Math.floor(now / 60000);
+  const add = (ip, app, midx) => db.run('INSERT INTO usage (ip, day, app, minutes) VALUES (?,?,?,1) ON CONFLICT(ip, day, app) DO UPDATE SET minutes = minutes + 1', ip, dayOf(midx * 60000), app);
+  let changed = false;
   // a device counts as "online" in a minute with real activity (3+ lookups), not background pings
-  for (const [ip, n] of actIp) if (n >= 3) add(ip, '');
-  for (const k of actApp) { const [ip, app] = k.split('|'); add(ip, app); }
-  actIp.clear(); actApp.clear();
-  minute = Math.floor(now / 60000);
-  gameCache.clear();
+  for (const [k, n] of actIp) { const i = k.indexOf('|'); const midx = +k.slice(0, i); if (midx < cur) { if (n >= 3) add(k.slice(i + 1), '', midx); actIp.delete(k); changed = true; } }
+  for (const k of actApp) { const [mi, ip, app] = k.split('|'); if (+mi < cur) { add(ip, app, +mi); actApp.delete(k); changed = true; } }
+  minute = cur;
+  if (changed) gameCache.clear();
 }
 
 const gameCache = new Map();
