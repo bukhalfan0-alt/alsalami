@@ -164,8 +164,8 @@ function importRouterList(list, now = Date.now()) {
 // ── network gear (cameras, access points, switches, storage): a separate, protected group ──
 // Found by name / vendor and by a light check of a few well-known service ports on the home network only.
 const INFRA_RULES = [
-  ['camera', /\b(ip-?)?cam(era)?\b|ipc|nvr|dvr|hikvision|dahua|ezviz|imou|reolink|wyze|arlo|\bring\b|eufy|tapo[-_ ]?c|\byi[-_]|amcrest|uniview|axis|doorbell|foscam|annke|lorex|swann|blink/i],
-  ['ap', /\bap\b|access[-_ ]?point|unifi|\buap|u6[-_]|\beap\d|\bdeco\b|aimesh|zenwifi|\bxt[89]\b|\bxd[456]\b|\brp-|repeater|extender|\bmesh|aruba|ruckus|omada|mikrotik|cap ?ac|meraki|eero|orbi|velop|rt-[a-z]{1,3}\d/i],
+  ['camera', /\b(ip-?)?cam(era)?\b|ipc|nvr|dvr|hikvision|hangzhou|ezviz|tiandy|zhejiang dahua|dahua|ezviz|imou|reolink|wyze|arlo|\bring\b|eufy|tapo[-_ ]?c|\byi[-_]|amcrest|uniview|axis|doorbell|foscam|annke|lorex|swann|blink/i],
+  ['ap', /\bap\b|access[-_ ]?point|unifi|\buap|u6[-_]|\beap\d|\bdeco\b|aimesh|zenwifi|\bxt[89]\b|\bxd[456]\b|\brp-|repeater|extender|\bmesh|aruba|ruckus|omada|mikrotik|cap ?ac|meraki|eero|orbi|velop|rt-[a-z]{1,3}\d|ubiquiti|cambium|tp-?link.*(eap|deco)|h3c|ruijie|reyee|grandstream/i],
   ['switch', /switch|\busw|tl-sg|\bgs\d{3}|\bsg\d{3}|catalyst|procurve|\bcrs\d|\bcss\d|edgeswitch|netgear-?gs/i],
   ['nas', /\bnas\b|synology|diskstation|qnap|truenas|wd-?mycloud|terramaster/i],
 ];
@@ -195,7 +195,7 @@ function probe(ip, ports = PROBE_PORTS, timeout = 450) {
 const probeOn = () => process.env.AMAN_PROBE !== '0';
 /** Classify the home's devices; network gear goes to the 'infra' group unless the parent chose another. */
 async function classify(list, now = Date.now()) {
-  const todo = list.filter((n) => isPrivate(n.ip));
+  const todo = list.filter((n) => n && isPrivate(n.ip));
   for (let i = 0; i < todo.length; i += 16) {
     await Promise.all(todo.slice(i, i + 16).map(async (n) => {
       const row = db.get('SELECT name, hostname, vendor, ports, probed_at, grp, infra_kind FROM lan_clients WHERE ip = ?', n.ip);

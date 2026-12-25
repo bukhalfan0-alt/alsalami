@@ -665,7 +665,7 @@
       catch (e) { toast(errMsg(e), 'warn'); }
     };
     // what dropping a device into a box means, for the current view
-    const dropBody = (key) => groupBy === 'room' ? { room: key || null } : groupBy === 'child' ? { child_id: key ? Number(key) : null } : { grp: key || null };
+    const dropBody = (key) => key === 'infra' ? { grp: 'infra' } : groupBy === 'room' ? { room: key || null } : groupBy === 'child' ? { child_id: key ? Number(key) : null } : { grp: key || null };
     const chip = (c) => el('button', { type: 'button', draggable: 'true', class: 'map-dev ' + (c.protected ? 'ok' : 'warn') + (c.grp === 'infra' ? ' infra' : ''), title: `${label(c)} · ${c.ip}`, onclick: () => openDevice(c),
       ondragstart: (ev) => { ev.dataTransfer.setData('text/plain', c.ip); ev.dataTransfer.effectAllowed = 'move'; ev.currentTarget.classList.add('dragging'); },
       ondragend: (ev) => ev.currentTarget.classList.remove('dragging') },
@@ -690,22 +690,26 @@
         const by = (id) => list.filter((c) => (c.grp || '') === id);
         const kidsIn = (g) => S.children.filter((k) => k.age != null && k.age >= g.min && k.age <= (g.max ?? 200)).map((k) => k.name);
         box.replaceChildren(el('div', { class: 'map-rooms' },
+          zone('infra', h3('lock', t('grp_infra'), by('infra').length), by('infra'), 'infra-zone wide', el('p', { class: 'muted small' }, t('grp_infra_help'))),
           G.map((g) => zone(g.id, h3('users', gName(g.id), by(g.id).length), by(g.id), 'age-zone', el('div', {}, ruleLine(g.rule), kidsIn(g).length ? el('div', { class: 'muted small' }, ic('users', 13), ' ', kidsIn(g).join('، ')) : null))),
-          zone('infra', h3('lock', t('grp_infra'), by('infra').length), by('infra'), 'infra-zone', el('p', { class: 'muted small' }, t('grp_infra_help'))),
           zone('', h3('devices', t('grp_none'), by('').length), by(''), 'unassigned', el('p', { class: 'muted small' }, t('grp_none_help')))),
           el('p', { class: 'muted small' }, ic('info', 13), ' ', t('grp_law_note')));
         return;
       }
+      // cameras, access points and switches always sit in their own box, apart from the family's devices
+      const gear = list.filter((c) => c.grp === 'infra');
+      const fam = list.filter((c) => c.grp !== 'infra');
+      const gearZone = zone('infra', h3('lock', t('grp_infra'), gear.length), gear, 'infra-zone wide', el('p', { class: 'muted small' }, t('grp_infra_help')));
       const groups = new Map();
       const keyOf = (c) => groupBy === 'room' ? (c.room || '') : (c.child_id ? String(c.child_id) : '');
       if (groupBy === 'child') for (const k of S.children) groups.set(String(k.id), []);
       else for (const r of rooms()) groups.set(r, []);
-      for (const c of list) { const k = keyOf(c); if (!groups.has(k)) groups.set(k, []); groups.get(k).push(c); }
+      for (const c of fam) { const k = keyOf(c); if (!groups.has(k)) groups.set(k, []); groups.get(k).push(c); }
       if (!groups.has('')) groups.set('', []);
       const nameOfKey = (k) => groupBy === 'room' ? (k || t('map_no_room')) : (S.children.find((x) => String(x.id) === k)?.name || t('map_no_child'));
       // rooms with nobody in them are shown small, so a device can still be dropped there
       const order = [...groups.keys()].sort((a, b) => (a === '') - (b === '') || (groups.get(b).length > 0) - (groups.get(a).length > 0) || nameOfKey(a).localeCompare(nameOfKey(b), 'ar'));
-      box.replaceChildren(list.length ? el('div', { class: 'map-rooms' }, order.map((k) => zone(k, h3(groupBy === 'room' ? 'home' : 'users', nameOfKey(k), groups.get(k).length), groups.get(k), (k ? '' : 'unassigned') + (groups.get(k).length ? '' : ' empty')))) : el('p', { class: 'muted' }, t('no_home_devices')));
+      box.replaceChildren(list.length ? el('div', { class: 'map-rooms' }, gearZone, order.map((k) => zone(k, h3(groupBy === 'room' ? 'home' : 'users', nameOfKey(k), groups.get(k).length), groups.get(k), (k ? '' : 'unassigned') + (groups.get(k).length ? '' : ' empty')))) : el('p', { class: 'muted' }, t('no_home_devices')));
     };
     const seg = (v, txt) => el('button', { type: 'button', class: 'seg-btn' + (groupBy === v ? ' on' : ''), onclick: (ev) => { groupBy = v; localStorage.setItem('aman_map_group', v); ev.currentTarget.parentNode.querySelectorAll('.seg-btn').forEach((b) => b.classList.toggle('on', b === ev.currentTarget)); draw(); } }, txt);
     draw();

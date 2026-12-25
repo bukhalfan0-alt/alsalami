@@ -697,9 +697,10 @@ test('import device names from the (synthetic) ASUS router; password is not stor
       }
       if (rq.url === '/appGet.cgi') {
         if (rq.headers.cookie !== 'asus_token=tok123') { rs.statusCode = 403; return rs.end('{}'); }
-        return rs.end(JSON.stringify({ get_clientlist: { maclist: ['DA:5A:56:31:00:E3', 'AA:BB:CC:00:00:61', 'AA:BB:CC:00:00:99'],
+        return rs.end(JSON.stringify({ get_clientlist: { maclist: ['DA:5A:56:31:00:E3', 'AA:BB:CC:00:00:61', 'AA:BB:CC:00:00:99', 'AA:BB:CC:00:00:70'],
           'DA:5A:56:31:00:E3': { mac: 'DA:5A:56:31:00:E3', ip: '10.77.0.50', name: 'iPhone', nickName: 'iPhone Obaid', vendor: 'Apple', isOnline: '1', isWL: '1' },
           'AA:BB:CC:00:00:61': { mac: 'AA:BB:CC:00:00:61', ip: '10.77.0.61', name: 'PS5', nickName: '', vendor: 'Sony', isOnline: '0', isWL: '0' },
+          'AA:BB:CC:00:00:70': { mac: 'AA:BB:CC:00:00:70', ip: '10.77.0.70', name: 'BA2609414', nickName: '', vendor: 'Hangzhou Hikvision Digital Technology', isOnline: '1', isWL: '0' },
           'AA:BB:CC:00:00:99': { mac: 'AA:BB:CC:00:00:99', ip: '8.8.8.8', name: 'outside', isOnline: '1' } } }));
       }
       if (rq.url === '/Logout.asp') { loggedOut = true; return rs.end('{}'); }
@@ -713,13 +714,15 @@ test('import device names from the (synthetic) ASUS router; password is not stor
     assert.equal(r.status, 400); assert.equal(r.data.error, 'router_login_failed');
     r = await req('POST', '/api/lan/import-router', { jar: 'p1', body: { user: 'admin', pass: 'Router-Pass-1' } });
     assert.equal(r.status, 200, JSON.stringify(r.data));
-    assert.deepEqual([r.data.total, r.data.named], [2, 2], 'outside address ignored');
+    assert.deepEqual([r.data.total, r.data.named], [3, 3], 'outside address ignored');
     await new Promise((res) => setTimeout(res, 100));
     assert.ok(loggedOut, 'logs out of the router afterwards');
     r = await req('GET', '/api/network', { jar: 'p1' });
     const ps5 = r.data.protect.clients.find((c) => c.ip === '10.77.0.61');
     assert.ok(ps5 && ps5.name === 'PS5' && ps5.vendor === 'Sony', 'offline router device listed with its name');
     assert.equal(r.data.protect.clients.find((c) => c.ip === '10.77.0.50').name, 'آيباد', "parent's own name wins over the router's");
+    const cam = r.data.protect.clients.find((c) => c.ip === '10.77.0.70');
+    assert.equal(cam.infra_kind, 'camera', 'Hikvision vendor → camera'); assert.equal(cam.grp, 'infra', 'camera goes to the network-gear group');
     const dump = JSON.stringify(db().all('SELECT * FROM audit')) + JSON.stringify(db().all('SELECT * FROM settings'));
     assert.ok(!dump.includes('Router-Pass-1'), 'router password never stored');
   } finally { delete process.env.AMAN_ROUTER_URL; fake.close(); }

@@ -17,7 +17,7 @@ const { startDnsServer } = require('./src/dns');
 const portal = require('./src/portal');
 const crypto = require('node:crypto');
 
-const VERSION = '1.9.0';
+const VERSION = '1.9.1';
 const MAX_JSON = 1024 * 1024;
 const MAX_AUDIO = 25 * 1024 * 1024;
 
@@ -591,6 +591,7 @@ route('POST', '/api/lan/import-router', { auth: 'parent' }, async (req, res, ctx
   try { list = await require('./src/asus').clientList({ base, user, pass }); }
   catch (e) { throw bad(e.code || 'router_unreachable'); }
   const r = lan.importRouterList(list);
+  await lan.classify(list); // vendor names (e.g. Hikvision) put cameras and access points in their own group
   S.audit(ctx.user.family_id, ctx.user.id, 'home_devices_imported', `router: ${r.total} devices, ${r.named} named`, ctx.ip);
   return r;
 });

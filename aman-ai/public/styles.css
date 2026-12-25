@@ -510,3 +510,5 @@ body { background: radial-gradient(900px 500px at 100% -10%, rgba(20, 184, 166, 
 .admit-opt > span:last-child { display: flex; flex-direction: column; gap: .15rem; }
 .admit-ic { color: var(--brand, #0f9d8a); display: inline-flex; margin-top: .1rem; }
 .seg-btn { white-space: nowrap; }
+.map-room.wide { grid-column: 1 / -1; }
+.infra-zone .map-devs { display: grid; grid-template-columns: repeat(auto-fill, minmax(118px, 1fr)); }
