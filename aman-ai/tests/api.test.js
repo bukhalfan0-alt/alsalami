@@ -798,6 +798,22 @@ test('live listen: browser 16 kHz WAV chunk is transcribed without ffmpeg; silen
   assert.match(r.data.transcript, /بنشر صورك/);
   assert.equal(r.data.results[0].category, 'sextortion');
   assert.ok(!fs.readdirSync(os.tmpdir()).some((f) => f.startsWith('aman-audio-')), 'temp audio deleted');
+  // guard mode: the clip around the dangerous speech is kept with the alert, sealed, parents only
+  const aid = r.data.alerts[0]; assert.ok(aid, 'the threat raised an alert');
+  const post = (q, body) => req('POST', `/api/alerts/${aid}/audio${q}`, { jar: 'p1', raw: true, body, headers: { 'content-type': 'audio/wav' } });
+  assert.equal((await post('', b)).status, 400, 'consent required');
+  assert.equal((await post('?consent=yes', Buffer.alloc(60, 65))).status, 400, 'not a WAV');
+  r = await post('?consent=yes', b);
+  assert.equal(r.status, 200, JSON.stringify(r.data)); assert.equal(r.data.seconds, 1);
+  assert.equal((await post('?consent=yes', b)).status, 409);
+  const row = db().get('SELECT audio_enc FROM alert_audio WHERE alert_id = ?', aid);
+  assert.ok(!row.audio_enc.includes(b.subarray(44, 80).toString('base64')), 'stored sealed, not plain');
+  const got = await fetch(base + `/api/alerts/${aid}/audio`, { headers: { cookie: jars.p1 } });
+  assert.equal(got.status, 200); assert.equal(got.headers.get('content-type'), 'audio/wav');
+  assert.ok(Buffer.from(await got.arrayBuffer()).equals(b), 'plays back the same clip');
+  r = await req('GET', '/api/alerts', { jar: 'p1' });
+  assert.equal((r.data.alerts || r.data).find((a) => a.id === aid).audio.seconds, 1);
+  assert.equal((await fetch(base + `/api/alerts/${aid}/audio`)).status, 401);
 });
 
 test('Minecraft connector: synthetic server log is forwarded and analysed', async () => {

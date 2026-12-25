@@ -97,6 +97,7 @@ function alertView(row, { forChild = false } = {}) {
     location: dec(row.family_id, row.location_enc, 'location', true),
     note: dec(row.family_id, row.note_enc, 'note'),
     updated_at: row.updated_at,
+    audio: (() => { const a = db.get('SELECT bytes, seconds FROM alert_audio WHERE alert_id = ?', row.id); return a ? { seconds: a.seconds } : null; })(),
   };
 }
 
@@ -283,6 +284,7 @@ async function scheduledJobs(now = Date.now()) {
 
 function purgeOld(now = Date.now()) {
   const cutoff = now - config.retentionDays * DAY;
+  db.run('DELETE FROM alert_audio WHERE created_at < ?', cutoff);
   // Keep metadata for statistics; destroy the encrypted content.
   const r1 = db.run('UPDATE alerts SET excerpt_enc = NULL, ai_enc = NULL, location_enc = NULL WHERE created_at < ? AND excerpt_enc IS NOT NULL', cutoff);
   const r2 = db.run('DELETE FROM dns_events WHERE created_at < ?', cutoff);

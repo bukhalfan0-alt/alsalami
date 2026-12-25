@@ -426,8 +426,21 @@
       if (ex.message) {
         body.append(el('h4', {}, t('excerpt')), el('div', { class: 'chat' },
           (ex.context || []).map((c) => el('div', { class: 'bubble ctx' }, c)),
-          el('div', { class: 'bubble flagged' + (ex.message.direction === 'out' ? ' out' : '') }, ex.message.sender ? el('b', {}, ex.message.sender + ': ') : null, ex.message.text)));
+          el('div', { class: 'bubble flagged' + (ex.message.direction === 'out' ? ' out' : '') }, ex.message.sender ? el('b', {}, (ex.message.sender === 'mic' ? t('sender_mic') : ex.message.sender === 'audio' ? t('sender_audio') : ex.message.sender) + ': ') : null, ex.message.text)));
       }
+    }
+    if (a.audio) {
+      const holder = el('div', { class: 'evidence' });
+      holder.append(btn(t('ev_play').replace('{s}', Math.round(a.audio.seconds || 0)), async (ev) => {
+        ev.currentTarget.disabled = true;
+        try {
+          const r = await fetch(BASE + '/api/alerts/' + a.id + '/audio', { credentials: 'same-origin', headers: { 'X-Aman': '1' } });
+          if (!r.ok) throw Object.assign(new Error('x'), { code: 'not_found' });
+          const url = URL.createObjectURL(await r.blob());
+          const au = el('audio', { controls: true, src: url, class: 'ev-audio' }); holder.replaceChildren(au); au.play().catch(() => {});
+        } catch (e) { toast(errMsg(e), 'warn'); }
+      }, 'btn btn-sm btn-primary', 'play'), el('span', { class: 'muted small' }, ' ', t('ev_note')));
+      body.append(el('h4', {}, ic('mic', 15), ' ', t('ev_title')), holder);
     }
     if (a.location) body.append(el('h4', {}, t('location')), el('p', {}, el('a', { href: `geo:${a.location.lat},${a.location.lng}` }, ic('pin', 16), ` ${a.location.lat.toFixed(5)}, ${a.location.lng.toFixed(5)}`), a.location.accuracy ? ` (±${Math.round(a.location.accuracy)}m)` : ''));
     else if (a.source === 'sos') body.append(el('p', { class: 'muted' }, t('no_location')));
@@ -526,6 +539,7 @@
   }
   function liveListenCard() {
     const consent = el('input', { type: 'checkbox' });
+    const guard = el('input', { type: 'checkbox' });
     const child = el('select', {}, S.children.map((c) => el('option', { value: c.id }, c.name)));
     const lines = el('div', { class: 'live-lines' });
     const status = el('div', { class: 'live-status' });
@@ -554,6 +568,15 @@
       }
       return new Blob([buf], { type: 'audio/wav' });
     }
+    // join several 16 kHz WAV pieces into one clip (guard-mode evidence)
+    async function joinWav(blobs) {
+      const parts = await Promise.all(blobs.map((b) => b.arrayBuffer()));
+      const len = parts.reduce((n, p) => n + p.byteLength - 44, 0);
+      const out = new Uint8Array(44 + len); out.set(new Uint8Array(parts[0], 0, 44), 0);
+      let o = 44; for (const p of parts) { out.set(new Uint8Array(p, 44), o); o += p.byteLength - 44; }
+      const v = new DataView(out.buffer); v.setUint32(4, 36 + len, true); v.setUint32(40, len, true);
+      return new Blob([out], { type: 'audio/wav' });
+    }
 
     async function start() {
       if (!child.value) return toast(t('none_selected'), 'warn');
@@ -566,6 +589,17 @@
       const proc = ctx.createScriptProcessor(4096, 1, 1);
       const sink = ctx.createGain(); sink.gain.value = 0;
       let chunks = [], loud = 0, quietRun = 0, seq = 0, sending = Promise.resolve(), stopped = false;
+      const GUARD = guard.checked; let heard = 0, caught = 0;
+      // guard mode: remember the last pieces of speech; when one raises an alert, keep ≈30 s around it
+      const recent = []; let pending = null;
+      const saveEvidence = (p) => {
+        pending = null;
+        joinWav(p.blobs).then((clip) => api('POST', `/api/alerts/${p.id}/audio?consent=yes`, clip, { type: 'audio/wav' }))
+          .then(() => { caught++; toast(t('ev_saved'), 'ok'); guardInfo(); }).catch((e) => toast(errMsg(e), 'warn'));
+      };
+      const guardInfo = () => GUARD && say(t('guard_status').replace('{n}', heard).replace('{a}', caught));
+      let wake = null;
+      if (GUARD && navigator.wakeLock) navigator.wakeLock.request('screen').then((w) => { wake = w; }).catch(() => {});
       const CHUNK = 8 * ctx.sampleRate, MIN = 2 * ctx.sampleRate;
       const bar = meter.firstChild;
       let collected = 0;
@@ -576,7 +610,15 @@
         sending = sending.then(async () => {
           try {
             const r = await api('POST', `/api/audio/analyze?child_id=${ch}&consent=yes&live=1&seq=${mySeq}`, blob, { type: 'audio/wav' });
+            if (GUARD) {
+              recent.push(blob); if (recent.length > 3) recent.shift();
+              if (pending) { pending.blobs.push(blob); if (--pending.wait <= 0) saveEvidence(pending); }
+              else if (r.alerts && r.alerts.length) { pending = { id: r.alerts[0], blobs: recent.slice(), wait: 1 }; }
+              if (r.transcript) heard++;
+              guardInfo();
+            }
             if (!r.transcript) return;
+            if (GUARD && !(r.alerts && r.alerts.length)) return; // guard mode shows only what raised an alert
             const sev = r.results && r.results[0] && r.results[0].severity;
             const time = new Date().toLocaleTimeString(S.lang === 'ar' ? 'ar-AE' : 'en-GB', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
             lines.prepend(el('div', { class: 'bubble live-line' + (r.alerts && r.alerts.length ? ' flagged' : '') }, el('div', { class: 'bubble-head' }, el('span', { class: 'muted' }, time), sev && sev !== 'none' && sev !== 'low' ? sevBadge(sev) : null), r.transcript));
@@ -600,24 +642,27 @@
         else if (!loud && collected >= MIN) { chunks = []; collected = 0; }
       };
       src.connect(proc); proc.connect(sink); sink.connect(ctx.destination);
-      const autoOff = setTimeout(() => liveStop && liveStop(), 30 * 60 * 1000);
+      const autoOff = setTimeout(() => liveStop && liveStop(), (GUARD ? 8 * 60 : 30) * 60 * 1000);
       document.body.classList.add('rec-on');
-      const banner = el('div', { class: 'rec-banner', role: 'status' }, el('span', { class: 'rec-dot' }), t('live_on'));
+      const banner = el('div', { class: 'rec-banner' + (GUARD ? ' guard' : ''), role: 'status' }, el('span', { class: 'rec-dot' }), t(GUARD ? 'guard_on' : 'live_on'));
       document.body.prepend(banner);
-      startB.hidden = true; stopB.hidden = false; child.disabled = true;
-      say(t('live_listening'));
+      startB.hidden = true; stopB.hidden = false; child.disabled = true; guard.disabled = true;
+      if (GUARD) guardInfo(); else say(t('live_listening'));
       liveStop = () => {
         if (stopped) return; stopped = true; liveStop = null;
         flush(); clearTimeout(autoOff);
+        sending.then(() => { if (pending) saveEvidence(pending); });
+        try { wake && wake.release(); } catch {}
         try { proc.disconnect(); src.disconnect(); } catch {}
         stream.getTracks().forEach((tr) => tr.stop()); ctx.close();
         banner.remove(); document.body.classList.remove('rec-on');
-        startB.hidden = false; stopB.hidden = true; child.disabled = false; bar.style.width = '0';
+        startB.hidden = false; stopB.hidden = true; child.disabled = false; guard.disabled = false; bar.style.width = '0';
         say(t('live_stopped'));
       };
     }
     return card(t('live_title'), el('p', { class: 'muted' }, t('live_help')),
       el('div', { class: 'row gap wrap' }, field(t('for_child'), child)),
+      el('label', { class: 'check guard-opt' }, guard, ' ', el('span', {}, el('strong', {}, t('guard_label')), el('span', { class: 'muted small' }, ' — ', t('guard_help')))),
       el('label', { class: 'check' }, consent, ' ', t('live_consent')),
       el('div', { class: 'row gap wrap' }, startB, stopB, meter),
       status, lines);

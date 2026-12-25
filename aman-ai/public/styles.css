@@ -586,3 +586,7 @@ body { -webkit-font-smoothing: antialiased; text-rendering: optimizeLegibility; 
 }
 .need { animation: need-pulse 1.2s ease 2; border-radius: 10px; outline: 2px solid var(--serious); outline-offset: 4px; }
 @keyframes need-pulse { 0%, 100% { background: transparent; } 50% { background: var(--serious-bg); } }
+.guard-opt { align-items: flex-start; padding: .6rem .7rem; border: 1px dashed var(--border); border-radius: 12px; margin: .4rem 0; }
+.rec-banner.guard { background: linear-gradient(90deg, #7a1020, #b3141b); }
+.evidence { display: flex; align-items: center; flex-wrap: wrap; gap: .4rem; }
+.ev-audio { width: min(420px, 100%); }

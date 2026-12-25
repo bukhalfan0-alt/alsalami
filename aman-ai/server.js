@@ -17,7 +17,7 @@ const { startDnsServer } = require('./src/dns');
 const portal = require('./src/portal');
 const crypto = require('node:crypto');
 
-const VERSION = '2.0.1';
+const VERSION = '2.1.0';
 const MAX_JSON = 1024 * 1024;
 const MAX_AUDIO = 25 * 1024 * 1024;
 
@@ -31,7 +31,7 @@ function clientIp(req) {
 }
 
 const SECURITY_HEADERS = {
-  'Content-Security-Policy': "default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'; object-src 'none'",
+  'Content-Security-Policy': "default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'; connect-src 'self'; media-src 'self' blob:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'; object-src 'none'",
   'X-Content-Type-Options': 'nosniff',
   'X-Frame-Options': 'DENY',
   'Referrer-Policy': 'no-referrer',
@@ -435,6 +435,31 @@ route('POST', '/api/audio/analyze', { auth: 'parent' }, async (req, res, ctx) =>
   const out = await S.processMessages({ familyId: ctx.user.family_id, child, platform: 'audio', source: 'audio', messages: [{ sender: live ? 'mic' : 'audio', text: transcript, direction: 'in' }] });
   if (!live || ctx.url.searchParams.get('seq') === '0') S.audit(ctx.user.family_id, ctx.user.id, live ? 'audio_live_started' : 'audio_analyzed', live ? `child ${child.id}` : `${buf.length} bytes`, ctx.ip);
   return { transcript, ...out };
+});
+
+// Guard mode: the clip (≈30 s) around speech that raised an alert is kept as evidence, sealed, parents only.
+const MAX_EVIDENCE = 2 * 1024 * 1024;
+route('POST', '/api/alerts/:id/audio', { auth: 'parent' }, async (req, res, ctx) => {
+  if (ctx.url.searchParams.get('consent') !== 'yes') throw bad('consent_required');
+  const a = db.get('SELECT id, family_id, source, created_at FROM alerts WHERE id = ? AND family_id = ?', Number(ctx.params.id), ctx.user.family_id);
+  if (!a) throw new HttpError(404, 'not_found');
+  if (a.source !== 'audio' || Date.now() - a.created_at > 10 * 60000) throw bad('evidence_not_allowed');
+  if (db.get('SELECT 1 FROM alert_audio WHERE alert_id = ?', a.id)) throw new HttpError(409, 'evidence_exists');
+  const buf = await readBody(req, MAX_EVIDENCE);
+  if (buf.length < 44 || buf.toString('ascii', 0, 4) !== 'RIFF' || buf.toString('ascii', 8, 12) !== 'WAVE') throw bad('wav_required');
+  const seconds = Math.round(((buf.length - 44) / 32000) * 10) / 10; // 16 kHz mono 16-bit
+  db.run('INSERT INTO alert_audio (alert_id, family_id, audio_enc, bytes, seconds, created_at) VALUES (?,?,?,?,?,?)',
+    a.id, a.family_id, S.enc(a.family_id, buf.toString('base64'), 'audio:' + a.id), buf.length, seconds, Date.now());
+  S.audit(ctx.user.family_id, ctx.user.id, 'evidence_saved', `alert ${a.id} ${seconds}s`, ctx.ip);
+  return { ok: true, seconds };
+});
+route('GET', '/api/alerts/:id/audio', { auth: 'parent' }, (req, res, ctx) => {
+  const r = db.get('SELECT alert_id, family_id, audio_enc FROM alert_audio WHERE alert_id = ? AND family_id = ?', Number(ctx.params.id), ctx.user.family_id);
+  if (!r) throw new HttpError(404, 'not_found');
+  const b64 = S.dec(r.family_id, r.audio_enc, 'audio:' + r.alert_id);
+  if (!b64) throw new HttpError(500, 'decrypt_failed');
+  S.audit(ctx.user.family_id, ctx.user.id, 'evidence_played', `alert ${r.alert_id}`, ctx.ip);
+  send(res, 200, Buffer.from(b64, 'base64'), { 'Content-Type': 'audio/wav' });
 });
 
 // ─── Devices ──────────────────────────────────────────────────────

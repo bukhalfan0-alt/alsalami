@@ -88,6 +88,15 @@ CREATE TABLE IF NOT EXISTS stats (
   dns_blocked INTEGER NOT NULL DEFAULT 0,
   PRIMARY KEY (day, family_id, child_id)
 );
+-- audio evidence: the clip around speech that raised an alert (guard mode), sealed with the family key
+CREATE TABLE IF NOT EXISTS alert_audio (
+  alert_id INTEGER PRIMARY KEY REFERENCES alerts(id) ON DELETE CASCADE,
+  family_id INTEGER NOT NULL REFERENCES families(id) ON DELETE CASCADE,
+  audio_enc TEXT NOT NULL,
+  bytes INTEGER NOT NULL,
+  seconds REAL,
+  created_at INTEGER NOT NULL
+);
 CREATE TABLE IF NOT EXISTS dns_events (
   id INTEGER PRIMARY KEY,
   family_id INTEGER NOT NULL,
