@@ -302,6 +302,27 @@ test('3.2: exam mode blocks entertainment; family charter sign; child coach', as
   assert.equal((await req('GET', '/api/charter', { jar: 'c1' })).data.me_signed, true);
 });
 
+test('3.3: emergency screen, submission report with integrity, national concept', async () => {
+  // child raises SOS with a location
+  await req('POST', '/api/child/sos', { jar: 'c1', body: { message: 'ساعدوني بسرعة', location: { lat: 24.4539, lng: 54.3773, accuracy: 20 } } });
+  const emg = (await req('GET', '/api/emergency', { jar: 'p1' })).data;
+  assert.ok(emg.open >= 1, 'open SOS counted');
+  const ev = emg.events[0];
+  assert.ok(ev.location && Math.abs(ev.location.lat - 24.4539) < 0.001, 'location decrypted');
+  assert.equal(ev.message, 'ساعدوني بسرعة');
+  // submission report carries case ref, region and a log-integrity stamp
+  await req('PATCH', '/api/portal/settings', { jar: 'p1', body: { region: 'أبوظبي' } });
+  const rep = (await req('GET', '/api/alerts/' + ev.id + '/report', { jar: 'p1' })).data;
+  assert.ok(rep.case_ref.startsWith('AMAN-'));
+  assert.equal(rep.region, 'أبوظبي');
+  assert.equal(rep.log_integrity.verified, true);
+  // national concept: single-home sample, clearly flagged
+  const nat = (await req('GET', '/api/impact/national', { jar: 'p1' })).data;
+  assert.equal(nat.concept, true);
+  assert.equal(nat.homes_contributing, 1);
+  assert.equal(nat.region, 'أبوظبي');
+});
+
 test('privacy: risky excerpt encrypted at rest; safe messages never stored', async () => {
   require('../src/db').getDb().exec('PRAGMA wal_checkpoint(TRUNCATE)');
   const dir = process.env.AMAN_DATA_DIR;

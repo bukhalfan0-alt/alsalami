@@ -232,18 +232,23 @@ function offenders(familyId, { days = 90, min = 2 } = {}) {
     HAVING hits >= ? ORDER BY kids DESC, hits DESC LIMIT 100`, familyId, since, min);
   const rank = { critical: 4, high: 3, medium: 2, low: 1, none: 0 };
   return groups.map((g) => {
-    const rows = db.all('SELECT severity, label_enc, child_id FROM offenders WHERE family_id = ? AND ident_hash = ?', familyId, g.ident_hash);
+    const rows = db.all('SELECT severity, label_enc, child_id, ts FROM offenders WHERE family_id = ? AND ident_hash = ?', familyId, g.ident_hash);
     let worst = 'low';
     for (const r of rows) if ((rank[r.severity] || 0) > (rank[worst] || 0)) worst = r.severity;
     const label = dec(familyId, rows[0]?.label_enc, 'offender') || '—';
     const kids = [...new Set(rows.map((r) => r.child_id).filter(Boolean))].map((cid) => childById(cid)?.name).filter(Boolean);
+    // contact trend: hits per week over the last 8 weeks (oldest → newest) — shows whether contact is escalating
+    const WEEK = 7 * DAY; const now = Date.now();
+    const trend = Array(8).fill(0);
+    for (const r of rows) { const wk = Math.floor((now - r.ts) / WEEK); if (wk >= 0 && wk < 8) trend[7 - wk]++; }
+    const rising = trend[7] > 0 && trend[7] >= Math.max(1, ...trend.slice(0, 7));
     return {
       fingerprint: g.ident_hash.slice(0, 12), kind: g.kind, label,
       hits: g.hits, children: g.kids, child_names: kids, worst_severity: worst,
       platforms: (g.platforms || '').split(',').filter(Boolean),
       categories: (g.categories || '').split(',').filter(Boolean),
       first_ts: g.first_ts, last_ts: g.last_ts, last_alert: g.last_alert,
-      cross_child: g.kids >= 2,
+      cross_child: g.kids >= 2, trend, rising,
     };
   });
 }

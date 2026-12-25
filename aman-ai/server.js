@@ -18,7 +18,7 @@ const portal = require('./src/portal');
 const coach = require('./src/coach');
 const crypto = require('node:crypto');
 
-const VERSION = '3.2.0';
+const VERSION = '3.3.0';
 const MAX_JSON = 1024 * 1024;
 const MAX_AUDIO = 25 * 1024 * 1024;
 
@@ -366,7 +366,15 @@ route('GET', '/api/alerts/:id/report', { auth: 'parent' }, (req, res, ctx) => {
   const fam = db.get('SELECT name, family_code FROM families WHERE id = ?', ctx.user.family_id);
   const caseRef = `AMAN-${fam.family_code}-${String(a.id).padStart(5, '0')}`;
   S.audit(ctx.user.family_id, ctx.user.id, 'alert_report', String(a.id), ctx.ip);
-  return { alert: S.alertView(a), case_ref: caseRef, family: fam.name, generated_at: Date.now(), by: ctx.user.name };
+  // official submission package: case reference, region (coarse), and a log-integrity stamp for chain of custody
+  const integ = S.verifyAudit();
+  return {
+    alert: S.alertView(a), case_ref: caseRef, family: fam.name, region: portal.settings().region || null,
+    generated_at: Date.now(), by: ctx.user.name, app: 'AMAN AI', version: VERSION,
+    log_integrity: { verified: integ.ok, entries: integ.checked },
+    notice_ar: 'هذا تقرير حادثة محلي معدّ للرفع للجهة المختصة. لم يُرسل تلقائياً لأي جهة خارجية.',
+    notice_en: 'A locally-prepared incident report for submission to the competent authority. It was not sent to any external party automatically.',
+  };
 });
 
 route('GET', '/api/dashboard', { auth: 'parent' }, async (req, res, ctx) => {
@@ -433,7 +441,23 @@ route('GET', '/api/impact/study', { auth: 'parent' }, (req, res, ctx) => {
   return {
     report: 'AMAN home pilot — anonymized aggregate metrics', version: VERSION,
     generated_at: new Date().toISOString(), note: 'No personal data, device identifiers, or message content is included.',
+    region: portal.settings().region || null, homes: 1, sample: 'single-home pilot',
     metrics: m,
+  };
+});
+// Concept national rollup: how a ministry dashboard would aggregate opted-in homes. Honest — it shows
+// only THIS home's anonymized numbers as a single sample, clearly flagged, with no fabricated other homes.
+route('GET', '/api/impact/national', { auth: 'parent' }, (req, res, ctx) => {
+  const fid = ctx.user.family_id;
+  const m = impactMetrics(fid);
+  const cats = {};
+  for (const r of db.all("SELECT category, COUNT(*) n FROM alerts WHERE family_id = ? AND source != 'dns' GROUP BY category ORDER BY n DESC", fid)) cats[r.category] = r.n;
+  const sev = m.alerts_by_severity || {};
+  return {
+    concept: true, homes_contributing: 1, region: portal.settings().region || null,
+    note_ar: 'نموذج توضيحي: الأرقام من منزلك فقط كعيّنة واحدة. عند التوسّع تُجمَّع بيانات المنازل المشارِكة (مجهّلة بالكامل) في خريطة حرارية وطنية بدون أي هوية.',
+    note_en: 'Concept view: numbers are from your home only, as a single sample. At scale, opted-in homes contribute fully-anonymized counts into a national heat map with no identities.',
+    threat_index: cats, total_alerts: m.alerts_total || 0, serious: (sev.critical || 0) + (sev.high || 0),
   };
 });
 
@@ -1021,6 +1045,22 @@ route('GET', '/api/offenders', { auth: 'parent' }, (req, res, ctx) => {
   const days = Math.min(365, Math.max(1, Number(ctx.url.searchParams.get('days')) || 90));
   return { offenders: S.offenders(ctx.user.family_id, { days, min: 2 }) };
 });
+// Family emergency screen: open SOS calls + child location + the most concerning recent activity, in one view
+route('GET', '/api/emergency', { auth: 'parent' }, (req, res, ctx) => {
+  const fid = ctx.user.family_id;
+  const since = Date.now() - 48 * 3600000;
+  const sosRows = db.all("SELECT * FROM alerts WHERE family_id = ? AND source = 'sos' AND created_at > ? ORDER BY created_at DESC", fid, since);
+  const open = sosRows.filter((r) => r.status !== 'resolved');
+  const events = (open.length ? open : sosRows.slice(0, 3)).map((r) => {
+    const v = S.alertView(r);
+    const child = S.childById(r.child_id);
+    const context = child ? db.all("SELECT * FROM alerts WHERE child_id = ? AND source != 'sos' AND severity IN ('high','critical') AND created_at > ? ORDER BY created_at DESC LIMIT 3", r.child_id, r.created_at - 72 * 3600000).map((a) => S.alertView(a)) : [];
+    const dev = child ? db.all('SELECT name, kind, last_seen FROM devices WHERE child_id = ? ORDER BY last_seen DESC', r.child_id) : [];
+    return { id: r.id, child: child ? { id: child.id, name: child.name, avatar: child.avatar, age: child.age } : null, created_at: r.created_at, status: r.status, message: v.excerpt?.message?.text || null, location: v.location || null, recent: context, devices: dev };
+  });
+  const parents = db.all("SELECT name, email FROM users WHERE family_id = ? AND role = 'parent'", fid);
+  return { open: open.length, events, helplines: config.helplines, parents };
+});
 // Suspicious sites that devices tried to open (blocked by AMAN), grouped by site, with the full link
 const RULE_CATS = new Set(['bedtime', 'app_blocked', 'time_limit', 'bypass', 'paused', 'focus', 'exam', 'study', 'prayer']);
 function suspiciousSites(fid, q) {
@@ -1311,7 +1351,7 @@ route('GET', '/api/consents', { auth: 'parent' }, (req, res, ctx) => ({
 }));
 route('PATCH', '/api/portal/settings', { auth: 'parent' }, async (req, res, ctx) => {
   const b = await readJson(req);
-  const st = portal.updateSettings({ enabled: b.enabled, consent_days: b.consent_days, offline_hours: b.offline_hours, safe_search: b.safe_search, block_bypass: b.block_bypass, new_device_alerts: b.new_device_alerts, escalate_minutes: b.escalate_minutes, help_contact: b.help_contact });
+  const st = portal.updateSettings({ enabled: b.enabled, consent_days: b.consent_days, offline_hours: b.offline_hours, safe_search: b.safe_search, block_bypass: b.block_bypass, new_device_alerts: b.new_device_alerts, escalate_minutes: b.escalate_minutes, help_contact: b.help_contact, region: b.region });
   S.audit(ctx.user.family_id, ctx.user.id, 'portal_settings', JSON.stringify(st), ctx.ip);
   return st;
 });

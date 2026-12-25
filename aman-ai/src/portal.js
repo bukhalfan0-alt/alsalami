@@ -25,7 +25,7 @@ const SERVER_IP = detectServerIp();
 const LOCAL_IPS = new Set(['127.0.0.1', '::1', SERVER_IP, ...Object.values(os.networkInterfaces()).flat().map((a) => a && a.address).filter(Boolean)]);
 
 // ─── settings (global, stored in DB) ───────────────────────────────
-const DEFAULTS = { enabled: false, consent_days: 30, offline_hours: 24, safe_search: false, block_bypass: false, new_device_alerts: false, protect_since: null, escalate_minutes: 30, help_contact: '', guest_until: 0 };
+const DEFAULTS = { enabled: false, consent_days: 30, offline_hours: 24, safe_search: false, block_bypass: false, new_device_alerts: false, protect_since: null, escalate_minutes: 30, help_contact: '', guest_until: 0, region: '' };
 let cache = null;
 function settings() {
   if (cache) return cache;
@@ -54,6 +54,7 @@ function updateSettings(patch) {
     next.escalate_minutes = m; // 0 = disabled
   }
   if (patch.help_contact !== undefined) next.help_contact = String(patch.help_contact || '').slice(0, 64);
+  if (patch.region !== undefined) next.region = String(patch.region || '').slice(0, 48); // coarse area only (e.g. an emirate) — no address
   if (patch.guest_until !== undefined) {
     const g = Number(patch.guest_until);
     if (!Number.isFinite(g) || g < 0 || g > Date.now() + 7 * 86400000) throw Object.assign(new Error('invalid_guest_until'), { status: 400, code: 'invalid_guest_until' });

@@ -181,9 +181,9 @@
       }
       if (S.me.role === 'child') return viewKid();
       S.children = await api('GET', '/api/children');
-      const views = { download: viewDownload, dashboard: viewDashboard, alerts: viewAlerts, incident: viewIncident, children: viewChildren, child: viewChild, analyze: viewAnalyze, network: viewNetwork, sites: viewSites, map: viewMap, time: viewTime, devices: viewDevices, integrations: viewIntegrations, reports: viewReports, weekly: viewWeekly, charter: viewCharter, pitch: viewPitch, settings: viewSettings };
+      const views = { download: viewDownload, dashboard: viewDashboard, alerts: viewAlerts, incident: viewIncident, emergency: viewEmergency, children: viewChildren, child: viewChild, analyze: viewAnalyze, network: viewNetwork, sites: viewSites, map: viewMap, time: viewTime, devices: viewDevices, integrations: viewIntegrations, reports: viewReports, weekly: viewWeekly, charter: viewCharter, pitch: viewPitch, settings: viewSettings };
       const v = views[page] || viewDashboard;
-      const navFor = { child: 'children', weekly: 'reports', incident: 'alerts' };
+      const navFor = { child: 'children', weekly: 'reports', incident: 'alerts', emergency: 'alerts' };
       shell(views[page] ? (navFor[page] || page) : 'dashboard', el('div', { class: 'loading' }, t('loading')));
       const content = await v(arg);
       const p = $('#page'); if (p) p.replaceChildren(content);
@@ -326,7 +326,16 @@
           el('p', {}, `${d.children.length} ${t('children_protected')} · ${d.totals.analyzed_7d} ${t('kpi_analyzed')} · ${d.totals.suspicious_sites_7d} ${t('kpi_suspicious')}`),
           el('div', { class: 'row gap wrap' }, el('a', { class: 'btn btn-light btn-sm', href: '#/alerts' }, ic('bell', 16), t('nav_alerts')), el('a', { class: 'btn btn-glass btn-sm', href: '#/network' }, ic('wifi', 16), t('nav_network'))))),
       layers.length ? el('ul', { class: 'layers' }, layers) : null);
+    const emgBox = el('div', {});
+    api('GET', '/api/emergency').then((e) => {
+      if (!e.open) return;
+      emgBox.append(el('a', { class: 'emergency-banner', href: '#/emergency' },
+        el('span', { class: 'emg-pulse' }, ic('shieldAlert', 24)),
+        el('div', {}, el('strong', {}, t('emg_banner_title').replace('{n}', e.open)), el('span', {}, t('emg_banner_sub'))),
+        el('span', { class: 'emg-go' }, ic('chevron', 18))));
+    }).catch(() => {});
     return el('div', { class: 'stack' },
+      emgBox,
       hero,
       el('div', { class: 'grid-2 dash-top' }, ctl ? quickControl(ctl) : null, sec ? safetyScore(sec) : null),
       fm ? el('div', { class: 'grid-2' }, familyToday(fm), activityCard(fm)) : null,
@@ -544,6 +553,7 @@
           el('div', { class: 'off-main' },
             el('b', { dir: 'ltr' }, o.label),
             el('span', { class: 'muted small' }, `${t('off_hits').replace('{n}', o.hits)}${o.platforms.length ? ' · ' + o.platforms.join(', ') : ''}`),
+            o.trend ? el('span', { class: 'off-spark', title: t('off_trend') }, (() => { const mx = Math.max(1, ...o.trend); return o.trend.map((v) => el('i', { style: `height:${Math.round(3 + (v / mx) * 13)}px`, class: v ? 'on' : '' })); })(), o.rising ? el('em', { class: 'off-rising' }, '↑ ' + t('off_rising')) : null) : null,
             o.cross_child ? el('span', { class: 'off-cross' }, '⚠ ' + t('off_cross').replace('{n}', o.children) + (o.child_names.length ? ': ' + o.child_names.join('، ') : '')) : null),
           el('div', { class: 'off-side' }, sevBadge(o.worst_severity), el('code', { class: 'mono tiny' }, o.fingerprint),
             o.last_alert ? el('a', { class: 'btn btn-xs btn-ghost', href: '#/alerts/' + o.last_alert }, t('view')) : null))))));
@@ -553,6 +563,30 @@
   }
 
   // ─── official incident report (print → PDF, for eCrime / police) ───
+  // ─── Family emergency screen: SOS + location + concerning activity in one place ───
+  async function viewEmergency() {
+    const e = await api('GET', '/api/emergency');
+    const mapLink = (loc) => `https://www.openstreetmap.org/?mlat=${loc.lat}&mlon=${loc.lng}#map=17/${loc.lat}/${loc.lng}`;
+    const act = async (id) => { try { await api('PATCH', '/api/alerts/' + id, { status: 'resolved' }); toast(t('saved'), 'ok'); render(); } catch (err) { toast(errMsg(err), 'warn'); } };
+    const evCard = (ev) => el('section', { class: 'card emg-card' + (ev.status !== 'resolved' ? ' open' : '') },
+      el('div', { class: 'emg-head' },
+        el('span', { class: 'avatar big' }, ev.child?.avatar || '🙂'),
+        el('div', {}, el('h2', {}, `${ev.child?.name || '—'}`), el('span', { class: 'muted' }, ic('clock', 14), ' ', fmtTime(ev.created_at), ' · ', t('st_' + ev.status))),
+        ev.status !== 'resolved' ? el('span', { class: 'emg-live' }, t('emg_open')) : null),
+      ev.message ? el('p', { class: 'emg-msg' }, '“', ev.message, '”') : null,
+      ev.location ? el('div', { class: 'emg-loc' }, ic('pin', 16), el('a', { href: mapLink(ev.location), target: '_blank', rel: 'noopener' }, t('emg_open_map')), el('span', { class: 'muted small' }, ` ${ev.location.lat.toFixed(5)}, ${ev.location.lng.toFixed(5)}${ev.location.accuracy ? ` · ±${Math.round(ev.location.accuracy)}m` : ''}`)) : el('p', { class: 'muted small' }, ic('pin', 14), ' ', t('emg_no_loc')),
+      ev.recent.length ? el('div', { class: 'emg-recent' }, el('h3', {}, t('emg_recent')), el('ul', {}, ev.recent.map((a) => el('li', {}, sevBadge(a.severity), ' ', catLabel(a.category), ' · ', ago(a.created_at), ' ', el('a', { href: '#/alerts/' + a.id, class: 'small' }, t('view')))))) : null,
+      el('div', { class: 'row gap wrap' },
+        el('a', { class: 'btn btn-primary', href: '#/incident/' + ev.id }, ic('file', 16), t('make_report')),
+        ev.status !== 'resolved' ? btn(t('mark_reviewed'), () => act(ev.id), 'btn', 'check') : null));
+    return el('div', { class: 'stack' },
+      el('section', { class: 'card emg-top' + (e.open ? ' active' : '') },
+        el('h1', {}, ic('shieldAlert', 24), ' ', t('emg_title')),
+        el('p', { class: 'muted' }, e.open ? t('emg_sub_open').replace('{n}', e.open) : t('emg_sub_none')),
+        el('div', { class: 'row gap wrap' }, e.helplines.map((x) => el('a', { class: 'btn btn-sm', href: 'tel:' + x.number }, ic('phoneCall', 14), x.number)))),
+      ...(e.events.length ? e.events.map(evCard) : [el('p', { class: 'muted center' }, t('emg_none'))]));
+  }
+
   async function viewIncident(id) {
     let d;
     try { d = await api('GET', '/api/alerts/' + Number(id) + '/report'); }
@@ -564,9 +598,14 @@
     const reasons = (a.reasons || []).filter((r) => !['llm', 'escalation'].includes(r.id));
     const esc = (a.reasons || []).find((r) => r.id === 'escalation');
     return el('div', { class: 'stack incident' },
-      el('div', { class: 'row gap no-print' },
+      el('div', { class: 'row gap no-print wrap' },
         el('a', { class: 'btn btn-ghost', href: '#/alerts/' + a.id }, ic('chevron', 16), t('back')),
-        btn(t('print') + ' / PDF', () => window.print(), 'btn btn-primary', 'printer')),
+        btn(t('print') + ' / PDF', () => window.print(), 'btn btn-primary', 'printer'),
+        btn(t('inc_submission'), () => {
+          const blob = new Blob([JSON.stringify(d, null, 2)], { type: 'application/json' });
+          const url = URL.createObjectURL(blob); const link = el('a', { href: url, download: d.case_ref + '.json' });
+          document.body.appendChild(link); link.click(); link.remove(); setTimeout(() => URL.revokeObjectURL(url), 1000);
+        }, 'btn', 'download')),
       el('section', { class: 'card report incident-doc' },
         el('div', { class: 'inc-head' },
           el('div', {}, el('h2', {}, ic('shield', 20), ' ', t('inc_title')), el('p', { class: 'muted' }, t('inc_sub'))),
@@ -582,6 +621,8 @@
           kv(t('inc_score'), Math.round((a.score || 0) * 100) + '%'),
           suspect ? kv(t('inc_suspect'), el('b', { dir: 'ltr' }, suspect)) : null,
           a.location ? kv(t('location'), `${a.location.lat?.toFixed?.(5)}, ${a.location.lng?.toFixed?.(5)}`) : null,
+          d.region ? kv(t('inc_region'), d.region) : null,
+          d.log_integrity ? kv(t('inc_integrity'), d.log_integrity.verified ? el('span', { class: 'ok' }, '✓ ' + t('audit_ok').replace('{n}', d.log_integrity.entries)) : el('span', { class: 'err' }, '✗ ' + t('audit_broken'))) : null,
           kv(t('status'), t('st_' + a.status)))),
         reasons.length ? el('div', {}, el('h4', {}, t('why')), el('ul', { class: 'reasons' }, reasons.map((r) => el('li', {}, L(r) || r.id)))) : null,
         esc ? el('div', { class: 'advice' }, el('strong', {}, '⏫ '), L(esc)) : null,
@@ -669,6 +710,23 @@
         toast(t('saved'), 'ok');
       } catch (e) { toast(errMsg(e), 'warn'); }
     };
+    // national-rollup concept (honest: this home's numbers as a single anonymized sample)
+    const nationalBox = el('div', {});
+    api('GET', '/api/impact/national').then((n) => {
+      const cats = Object.entries(n.threat_index || {}).sort((a, b) => b[1] - a[1]).slice(0, 8);
+      const mx = Math.max(1, ...cats.map(([, v]) => v));
+      nationalBox.append(el('section', { class: 'card national' },
+        el('h3', {}, ic('globe', 18), ' ', P('رؤية وطنية (نموذج توضيحي)', 'National view (concept)')),
+        el('p', { class: 'muted small' }, P(n.note_ar, n.note_en)),
+        el('div', { class: 'natl-meta' },
+          el('span', { class: 'pill' }, P('منازل مساهِمة', 'Homes contributing') + ': ' + n.homes_contributing),
+          n.region ? el('span', { class: 'pill' }, P('المنطقة', 'Region') + ': ' + n.region) : null,
+          el('span', { class: 'pill' }, P('تنبيهات خطيرة', 'Serious alerts') + ': ' + n.serious)),
+        cats.length ? el('div', { class: 'natl-bars' }, cats.map(([c, v]) => el('div', { class: 'natl-bar' },
+          el('span', { class: 'natl-label' }, catLabel(c)),
+          el('span', { class: 'natl-track' }, el('i', { style: `width:${Math.round((v / mx) * 100)}%` })),
+          el('b', {}, String(v))))) : el('p', { class: 'muted' }, P('لا توجد بيانات كافية بعد.', 'Not enough data yet.'))));
+    }).catch(() => {});
     return el('div', { class: 'stack pitch' },
       el('div', { class: 'row gap wrap no-print' },
         btn(P('تصدير دراسة مجهّلة (JSON)', 'Export anonymized study (JSON)'), study, 'btn btn-ghost', 'download'),
@@ -676,7 +734,7 @@
       el('section', { class: 'card pitch-head' }, el('h2', {}, ic('shield', 22), ' ', P('أمان — مؤشر الأثر والمقترح', 'AMAN — impact & proposal')),
         el('p', { class: 'muted' }, P('أرقام فعلية من التجربة المنزلية الحالية. البيانات التفصيلية تبقى داخل المنزل؛ هذه الصفحة تعرض مجاميع فقط.', 'Live figures from the current home pilot. Detailed data stays in the home; this page shows aggregates only.'))),
       card(P('مؤشرات الأثر', 'Impact metrics'), kpis),
-      roadmap, compliance, notDo);
+      nationalBox, roadmap, compliance, notDo);
   }
 
   // ─── children ────────────────────────────────────────────────
@@ -1638,7 +1696,12 @@
       el('hr', { class: 'soft' }),
       el('p', { class: 'muted small' }, t('help_contact_help')),
       el('div', { class: 'row gap wrap center' }, field(t('help_contact'), helpC),
-        btn(t('save'), async () => { try { await api('PATCH', '/api/portal/settings', { help_contact: helpC.value.trim() }); toast(t('saved'), 'ok'); } catch (e) { toast(errMsg(e), 'warn'); } }, 'btn btn-primary')));
+        btn(t('save'), async () => { try { await api('PATCH', '/api/portal/settings', { help_contact: helpC.value.trim() }); toast(t('saved'), 'ok'); } catch (e) { toast(errMsg(e), 'warn'); } }, 'btn btn-primary')),
+      el('hr', { class: 'soft' }),
+      el('p', { class: 'muted small' }, t('region_help')),
+      (() => { const regC = el('input', { type: 'text', maxlength: 48, value: sys.portal.region || '', placeholder: t('region_ph') });
+        return el('div', { class: 'row gap wrap center' }, field(t('region'), regC),
+          btn(t('save'), async () => { try { await api('PATCH', '/api/portal/settings', { region: regC.value.trim() }); toast(t('saved'), 'ok'); } catch (e) { toast(errMsg(e), 'warn'); } }, 'btn btn-primary')); })());
     const gUntil = sys.portal.guest_until || 0;
     const gActive = gUntil > Date.now();
     const gLeft = gActive ? Math.max(1, Math.round((gUntil - Date.now()) / 60000)) : 0;
