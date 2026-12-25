@@ -25,7 +25,7 @@ const SERVER_IP = detectServerIp();
 const LOCAL_IPS = new Set(['127.0.0.1', '::1', SERVER_IP, ...Object.values(os.networkInterfaces()).flat().map((a) => a && a.address).filter(Boolean)]);
 
 // ─── settings (global, stored in DB) ───────────────────────────────
-const DEFAULTS = { enabled: false, consent_days: 30, offline_hours: 24, safe_search: false, block_bypass: false, new_device_alerts: false, protect_since: null };
+const DEFAULTS = { enabled: false, consent_days: 30, offline_hours: 24, safe_search: false, block_bypass: false, new_device_alerts: false, protect_since: null, escalate_minutes: 30 };
 let cache = null;
 function settings() {
   if (cache) return cache;
@@ -47,6 +47,11 @@ function updateSettings(patch) {
     const h = Number(patch.offline_hours);
     if (!Number.isInteger(h) || h < 1 || h > 720) throw Object.assign(new Error('invalid_offline_hours'), { status: 400, code: 'invalid_offline_hours' });
     next.offline_hours = h;
+  }
+  if (patch.escalate_minutes !== undefined) {
+    const m = Number(patch.escalate_minutes);
+    if (!Number.isInteger(m) || m < 0 || m > 1440) throw Object.assign(new Error('invalid_escalate_minutes'), { status: 400, code: 'invalid_escalate_minutes' });
+    next.escalate_minutes = m; // 0 = disabled
   }
   db.run("INSERT INTO settings (key, value) VALUES ('portal', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value", JSON.stringify(next));
   cache = next; allowCache.clear();

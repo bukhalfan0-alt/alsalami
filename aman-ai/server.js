@@ -344,13 +344,28 @@ route('PATCH', '/api/alerts/:id', { auth: 'parent' }, async (req, res, ctx) => {
   const a = db.get('SELECT * FROM alerts WHERE id = ? AND family_id = ?', Number(ctx.params.id), ctx.user.family_id);
   if (!a) throw new HttpError(404, 'not_found');
   const b = await readJson(req);
-  if (b.status) db.run('UPDATE alerts SET status = ?, updated_at = ? WHERE id = ?', oneOf(b.status, 'status', ['new', 'ack', 'resolved']), Date.now(), a.id);
+  if (b.status) {
+    const st = oneOf(b.status, 'status', ['new', 'ack', 'resolved']);
+    db.run('UPDATE alerts SET status = ?, updated_at = ? WHERE id = ?', st, Date.now(), a.id);
+    if (st !== 'new' && !a.acked_at) db.run('UPDATE alerts SET acked_at = ? WHERE id = ?', Date.now(), a.id); // response-time metric
+  }
   if (b.note !== undefined) db.run('UPDATE alerts SET note_enc = ?, updated_at = ? WHERE id = ?', S.enc(a.family_id, String(b.note).slice(0, 2000), 'note'), Date.now(), a.id);
+  if (b.feedback !== undefined) { S.recordFeedback(a.family_id, a.id, oneOf(b.feedback, 'feedback', ['tp', 'fp'])); S.audit(ctx.user.family_id, ctx.user.id, 'alert_feedback_' + b.feedback, String(a.id), ctx.ip); }
   if (b.status && a.source === 'sos' && a.child_id) {
     notify.publish(a.family_id, { type: 'sos_ack', alert_id: a.id, status: b.status, by: ctx.user.name }, { parentsOnly: false, childId: a.child_id });
   }
-  S.audit(ctx.user.family_id, ctx.user.id, 'alert_' + (b.status || 'note'), String(a.id), ctx.ip);
+  S.audit(ctx.user.family_id, ctx.user.id, 'alert_' + (b.status || b.feedback || 'note'), String(a.id), ctx.ip);
   return S.alertView(db.get('SELECT * FROM alerts WHERE id = ?', a.id));
+});
+
+// Single alert + case reference, for the official incident report (idea 1)
+route('GET', '/api/alerts/:id/report', { auth: 'parent' }, (req, res, ctx) => {
+  const a = db.get('SELECT * FROM alerts WHERE id = ? AND family_id = ?', Number(ctx.params.id), ctx.user.family_id);
+  if (!a) throw new HttpError(404, 'not_found');
+  const fam = db.get('SELECT name, family_code FROM families WHERE id = ?', ctx.user.family_id);
+  const caseRef = `AMAN-${fam.family_code}-${String(a.id).padStart(5, '0')}`;
+  S.audit(ctx.user.family_id, ctx.user.id, 'alert_report', String(a.id), ctx.ip);
+  return { alert: S.alertView(a), case_ref: caseRef, family: fam.name, generated_at: Date.now(), by: ctx.user.name };
 });
 
 route('GET', '/api/dashboard', { auth: 'parent' }, async (req, res, ctx) => {
@@ -1166,7 +1181,7 @@ route('GET', '/api/consents', { auth: 'parent' }, (req, res, ctx) => ({
 }));
 route('PATCH', '/api/portal/settings', { auth: 'parent' }, async (req, res, ctx) => {
   const b = await readJson(req);
-  const st = portal.updateSettings({ enabled: b.enabled, consent_days: b.consent_days, offline_hours: b.offline_hours, safe_search: b.safe_search, block_bypass: b.block_bypass, new_device_alerts: b.new_device_alerts });
+  const st = portal.updateSettings({ enabled: b.enabled, consent_days: b.consent_days, offline_hours: b.offline_hours, safe_search: b.safe_search, block_bypass: b.block_bypass, new_device_alerts: b.new_device_alerts, escalate_minutes: b.escalate_minutes });
   S.audit(ctx.user.family_id, ctx.user.id, 'portal_settings', JSON.stringify(st), ctx.ip);
   return st;
 });
@@ -1584,6 +1599,9 @@ async function start(opts = {}) {
   if (!watchOn) console.log('[aman] offline watch off: network DNS is not on port 53 (set AMAN_OFFLINE_WATCH=true to force)');
   const watch = setInterval(() => watchOn && S.checkOfflineDevices(Date.now(), portal.settings().offline_hours).catch((e) => console.error('[aman] watch', e)), 10 * 60000);
   watch.unref();
+  // escalate serious unacknowledged alerts to all parents (incl. a second parent)
+  const escal = setInterval(() => { const m = portal.settings().escalate_minutes; if (m > 0) S.checkEscalations(Date.now(), m).catch((e) => console.error('[aman] escalate', e)); }, 2 * 60000);
+  escal.unref();
   setTimeout(() => S.scheduledJobs().catch((e) => console.error('[aman] jobs', e)), 5000).unref();
   [flush, hb, jobs, usageTick].forEach((t) => t.unref());
   // daily threat / ad lists

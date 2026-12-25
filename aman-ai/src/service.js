@@ -97,8 +97,36 @@ function alertView(row, { forChild = false } = {}) {
     location: dec(row.family_id, row.location_enc, 'location', true),
     note: dec(row.family_id, row.note_enc, 'note'),
     updated_at: row.updated_at,
+    acked_at: row.acked_at || null,
+    escalated_at: row.escalated_at || null,
+    feedback: row.feedback || null,
     audio: (() => { const a = db.get('SELECT bytes, seconds FROM alert_audio WHERE alert_id = ?', row.id); return a ? { seconds: a.seconds } : null; })(),
   };
+}
+
+// ─── Parent feedback (true / false positive) → local learning ────
+function recordFeedback(familyId, alertId, verdict) {
+  const a = db.get('SELECT * FROM alerts WHERE id = ? AND family_id = ?', alertId, familyId);
+  if (!a) return false;
+  db.run('UPDATE alerts SET feedback = ?, feedback_at = ? WHERE id = ?', verdict, Date.now(), alertId);
+  const ruleIds = (JSON.parse(a.reasons || '[]').map((r) => r.id).filter((id) => id && !['llm', 'escalation'].includes(id)));
+  db.run('DELETE FROM feedback WHERE alert_id = ?', alertId);
+  const ids = ruleIds.length ? ruleIds : [null];
+  for (const rid of ids) db.run('INSERT INTO feedback (family_id, alert_id, category, rule_id, verdict, created_at) VALUES (?,?,?,?,?,?)', familyId, alertId, a.category, rid, verdict, Date.now());
+  mutedCache.delete(familyId);
+  return true;
+}
+// Rules a family has marked a false positive >= 3 times and never a true positive (last 120 days).
+const mutedCache = new Map();
+function mutedRules(familyId) {
+  const c = mutedCache.get(familyId);
+  if (c && Date.now() - c.t < 300000) return c.set;
+  const since = Date.now() - 120 * DAY;
+  const rows = db.all(`SELECT rule_id, SUM(verdict='fp') fp, SUM(verdict='tp') tp FROM feedback
+                       WHERE family_id = ? AND rule_id IS NOT NULL AND created_at > ? GROUP BY rule_id`, familyId, since);
+  const set = new Set(rows.filter((r) => r.fp >= 3 && r.tp === 0).map((r) => r.rule_id));
+  mutedCache.set(familyId, { set, t: Date.now() });
+  return set;
 }
 
 // ─── Message analysis pipeline ───────────────────────────────────
@@ -111,7 +139,7 @@ function setDomainChecker(fn) { domainChecker = fn; }
  * messages: [{ sender, text, direction: 'in'|'out', ts }]
  */
 async function processMessages({ familyId, child, platform, source = 'chat', messages, useLlm = true }) {
-  const ctx = { age: child.age, sensitivity: child.sensitivity, domainCheck: domainChecker };
+  const ctx = { age: child.age, sensitivity: child.sensitivity, domainCheck: domainChecker, mute: mutedRules(familyId) };
   const t = engine.thresholdsFor(ctx);
   const results = [];
   const alerts = [];
@@ -317,8 +345,29 @@ async function checkOfflineDevices(now = Date.now(), hours = 24) {
   return rows.length;
 }
 
+/**
+ * Escalation: a serious alert (high/critical) still unacknowledged after `minutes`
+ * is re-notified (every parent, incl. a second parent) once. Human review stays in control.
+ */
+async function checkEscalations(now = Date.now(), minutes = 30) {
+  const cutoff = now - minutes * 60000;
+  const rows = db.all("SELECT * FROM alerts WHERE status = 'new' AND escalated_at IS NULL AND severity IN ('high','critical') AND created_at < ?", cutoff);
+  for (const a of rows) {
+    db.run('UPDATE alerts SET escalated_at = ? WHERE id = ?', now, a.id);
+    const child = a.child_id ? childById(a.child_id) : null;
+    const cat = { ...CATEGORY_LABELS, ...engine.CATEGORIES }[a.category] || { ar: a.category, en: a.category };
+    notify.publish(a.family_id, { type: 'escalation', id: a.id, child_id: a.child_id, child_name: child?.name || null, category: a.category, severity: a.severity, created_at: a.created_at, minutes });
+    await notify.pushExternal({
+      title: `AMAN ⏫ ${a.severity.toUpperCase()}: ${child?.name || ''} - ${cat.en}`,
+      message: `تنبيه لم تتم مراجعته منذ ${minutes} دقيقة — ${cat.ar} (${child?.name || ''}). / Alert unacknowledged for ${minutes} min. افتح أمان / Open AMAN.`,
+      severity: a.severity, tags: ['bangbang'],
+    });
+  }
+  return rows.length;
+}
+
 module.exports = {
-  touchDevice, checkOfflineDevices,
+  touchDevice, checkOfflineDevices, checkEscalations, recordFeedback, mutedRules, _bustMuted: (fid) => mutedCache.delete(fid),
   dayKey, dayStart, familyKey, enc, dec, createFamily, deleteFamily, audit, bumpStats, createAlert, alertView,
   processMessages, setDomainChecker, sos, recordDnsBlock, buildReport, storeReport, scheduledJobs, purgeOld, childById, deviceByIp, SEV_RANK,
 };

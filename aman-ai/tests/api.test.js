@@ -186,6 +186,33 @@ test('device ingest: grooming conversation creates escalation alert; invalid tok
   assert.ok(alerts[0].excerpt.message.text.length > 0, 'parent can read decrypted excerpt');
 });
 
+test('2.7: incident report export, feedback learning, escalation', async () => {
+  const famId = db().get('SELECT family_id FROM users WHERE id = ?', ids.hamdan).family_id;
+  const aId = db().get("SELECT id FROM alerts WHERE child_id = ? ORDER BY id LIMIT 1", ids.hamdan).id;
+  // official incident report
+  const rep = await req('GET', '/api/alerts/' + aId + '/report', { jar: 'p1' });
+  assert.equal(rep.status, 200);
+  assert.match(rep.data.case_ref, /^AMAN-[A-Z0-9]{6}-\d{5}$/);
+  assert.ok(rep.data.alert.excerpt, 'report carries decrypted excerpt for the parent');
+  // parent feedback → stored, and reflected on the alert
+  assert.equal((await req('PATCH', '/api/alerts/' + aId, { jar: 'p1', body: { feedback: 'fp' } })).status, 200);
+  assert.equal(db().get('SELECT feedback FROM alerts WHERE id = ?', aId).feedback, 'fp');
+  assert.ok(db().get('SELECT COUNT(*) n FROM feedback WHERE alert_id = ?', aId).n >= 1);
+  assert.equal((await req('PATCH', '/api/alerts/' + aId, { jar: 'p1', body: { feedback: 'nope' } })).status, 400);
+  // local learning: a rule marked false-positive >=3 times (never true) is muted for that family
+  db().run('DELETE FROM feedback WHERE family_id = ?', famId);
+  for (let i = 0; i < 3; i++) db().run('INSERT INTO feedback (family_id, alert_id, category, rule_id, verdict, created_at) VALUES (?,?,?,?,?,?)', famId, null, 'bullying', 'b_insult_1', 'fp', Date.now());
+  S()._bustMuted(famId);
+  const muted = S().mutedRules(famId);
+  assert.ok(muted.has('b_insult_1'), 'repeatedly false rule is muted');
+  // escalation: a serious, unacknowledged alert older than the window is escalated once
+  db().run("UPDATE alerts SET severity='high', status='new', escalated_at=NULL, created_at=? WHERE id=?", Date.now() - 60 * 60000, aId);
+  const n = await S().checkEscalations(Date.now(), 30);
+  assert.ok(n >= 1, 'at least one alert escalated');
+  assert.ok(db().get('SELECT escalated_at FROM alerts WHERE id = ?', aId).escalated_at, 'escalated_at set');
+  assert.equal(await S().checkEscalations(Date.now(), 30), 0, 'not escalated twice');
+});
+
 test('privacy: risky excerpt encrypted at rest; safe messages never stored', async () => {
   require('../src/db').getDb().exec('PRAGMA wal_checkpoint(TRUNCATE)');
   const dir = process.env.AMAN_DATA_DIR;

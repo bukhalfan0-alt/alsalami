@@ -75,7 +75,9 @@ function analyzeText(text, ctx = {}) {
       linkFindings.push({ id: 'u_blocklist', cat: listed === 'phishing' || listed === 'malware' ? 'scam' : 'harmful', w, d_ar: `رابط لموقع مصنّف ضاراً (${listed})`, d_en: `Link to a site listed as harmful (${listed})` });
     }
   }
-  const all = [...matches, ...linkFindings];
+  // Local learning: drop rules a family has repeatedly marked a false positive.
+  const muted = ctx.mute instanceof Set ? ctx.mute : null;
+  const all = [...matches, ...linkFindings].filter((m) => !muted || !muted.has(m.id));
 
   const gaming = GAMING.some((re) => re.test(norm));
   const realWorld = REALWORLD.some((re) => re.test(norm));
@@ -97,7 +99,7 @@ function analyzeText(text, ctx = {}) {
   const categories = {};
   for (const [cat, ws] of Object.entries(perCat)) categories[cat] = +noisyOr(ws).toFixed(3);
   // Grooming escalation inside a single message: several distinct stages at once
-  const stages = [...new Set(matches.filter((m) => m.stage).map((m) => m.stage))];
+  const stages = [...new Set(matches.filter((m) => m.stage && (!muted || !muted.has(m.id))).map((m) => m.stage))];
   if (stages.length >= 2 && categories.grooming !== undefined) {
     categories.grooming = +Math.min(0.97, categories.grooming + 0.08 * (stages.length - 1)).toFixed(3);
   }
