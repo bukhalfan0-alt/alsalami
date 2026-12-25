@@ -112,9 +112,45 @@ function gameMinutesToday(childId) {
   return total;
 }
 
+// ── quick pauses: "pause the internet" or "study time" for a child, a device or every child at once ──
+// key: child id, 'ip:<address>' or 'kids' (every device of a child or in a children's age group)
+function pauses(now = Date.now()) {
+  const row = db.get("SELECT value FROM settings WHERE key = 'pauses'");
+  const all = row ? JSON.parse(row.value) : {};
+  return Object.fromEntries(Object.entries(all).filter(([, p]) => p.until > now));
+}
+function setPause(key, mode, until) {
+  if (!(key === 'kids' || /^\d+$/.test(String(key)) || /^ip:[0-9a-f.:]+$/i.test(String(key)))) throw Object.assign(new Error('invalid_key'), { status: 400, code: 'invalid_key' });
+  const next = pauses();
+  if (!until || until <= Date.now()) delete next[key];
+  else {
+    if (!['pause', 'focus'].includes(mode)) throw Object.assign(new Error('invalid_mode'), { status: 400, code: 'invalid_mode' });
+    next[key] = { mode, until: Math.min(until, Date.now() + 7 * 86400000), since: Date.now() };
+  }
+  db.run("INSERT INTO settings (key, value) VALUES ('pauses', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value", JSON.stringify(next));
+  pauseCache = { at: 0, v: null };
+  return next[key] || null;
+}
+let pauseCache = { at: 0, v: null };
+function activePause(ip, now = Date.now()) {
+  if (now - pauseCache.at > 5000) pauseCache = { at: now, v: pauses(now) };
+  const P = pauseCache.v;
+  if (!Object.keys(P).length) return null;
+  const { child, grp } = whoIs(ip);
+  const kid = child || (grp && grp !== 'infra' && grp !== 'age_adult' && ages.byId(grp));
+  const hit = [P['ip:' + ip], child ? P[String(child)] : null, kid ? P.kids : null].filter((p) => p && p.until > now);
+  if (!hit.length) return null;
+  return hit.find((p) => p.mode === 'pause') || hit[0];
+}
+const FOCUS_TYPES = new Set(['game', 'social', 'video']);
+
 /** DNS verdict from the family rules, or null. */
 function verdict(domain, ip, now = Date.now()) {
   const child = childOfIp(ip);
+  if (isInfra(ip)) return null;
+  const pz = activePause(ip, now);
+  if (pz?.mode === 'pause') return { blocked: true, category: 'paused' };
+  if (pz?.mode === 'focus') { const a = apps.appOf(domain); if (a && FOCUS_TYPES.has(a.type)) return { blocked: true, category: 'focus', app: a.id }; }
   const r = ruleForIp(ip);
   if (!r) return null;
   if (r.bedtime?.on && inWindow(hmOf(now), r.bedtime.from, r.bedtime.to)) return { blocked: true, category: 'bedtime' };
@@ -142,6 +178,6 @@ function usage(days = 7) {
 
 function prune(keepDays = 90) { db.run('DELETE FROM usage WHERE day < ?', dayOf(Date.now() - keepDays * 86400000)); }
 
-module.exports = { all, setRule, clearRule, groupRule, ruleFor, ruleForIp, isInfra, whoIs, verdict, noteUsage, flush, usage, gameMinutesToday, childOfIp, forgetIp, ipsOfChild, inWindow, dayOf, prune, DEFAULT_RULE };
+module.exports = { pauses, setPause, activePause, all, setRule, clearRule, groupRule, ruleFor, ruleForIp, isInfra, whoIs, verdict, noteUsage, flush, usage, gameMinutesToday, childOfIp, forgetIp, ipsOfChild, inWindow, dayOf, prune, DEFAULT_RULE };
 /** Save the last minute even when no new lookups arrive (called every minute). */
 module.exports.tick = (now = Date.now()) => { if (Math.floor(now / 60000) !== minute) flush(now); };

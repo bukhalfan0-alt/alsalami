@@ -1,6 +1,6 @@
 'use strict';
 // Caches only the static app shell. API responses (family data) are never cached.
-const CACHE = 'aman-shell-v4';
+const CACHE = 'aman-shell-v5';
 // relative to this worker's own folder, so it works at / and under a prefix such as /aman/
 const SHELL = ['./', 'index.html', 'styles.css', 'app.js', 'i18n.js', 'icons.js', 'icon.svg', 'icon-192.png', 'manifest.webmanifest'];
 

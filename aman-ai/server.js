@@ -17,7 +17,7 @@ const { startDnsServer } = require('./src/dns');
 const portal = require('./src/portal');
 const crypto = require('node:crypto');
 
-const VERSION = '1.10.1';
+const VERSION = '2.0.0';
 const MAX_JSON = 1024 * 1024;
 const MAX_AUDIO = 25 * 1024 * 1024;
 
@@ -375,7 +375,7 @@ route('GET', '/api/dashboard', { auth: 'parent' }, async (req, res, ctx) => {
     critical_open: db.get("SELECT COUNT(*) n FROM alerts WHERE family_id = ? AND status = 'new' AND severity = 'critical'", fid).n,
     analyzed_7d: days.reduce((a, d) => a + d.analyzed, 0),
     dns_blocked_7d: days.reduce((a, d) => a + d.dns_blocked, 0),
-    suspicious_sites_7d: db.get("SELECT COUNT(DISTINCT domain) n FROM dns_events WHERE family_id = ? AND created_at > ? AND category NOT IN ('bedtime','app_blocked','time_limit','bypass')", fid, Date.now() - 7 * 86400000).n,
+    suspicious_sites_7d: db.get("SELECT COUNT(DISTINCT domain) n FROM dns_events WHERE family_id = ? AND created_at > ? AND category NOT IN ('bedtime','app_blocked','time_limit','bypass','paused','focus')", fid, Date.now() - 7 * 86400000).n,
   };
   const recent = db.all('SELECT * FROM alerts WHERE family_id = ? ORDER BY created_at DESC LIMIT 8', fid).map((r) => S.alertView(r));
   return { children, by_category: byCategory, days, totals, recent };
@@ -522,6 +522,51 @@ route('GET', '/api/network', { auth: 'parent' }, (req, res, ctx) => {
     })(),
   };
 });
+// ─── Quick pause: stop the internet, or only games/social/video ("study time"), for a while ───
+route('GET', '/api/pause', { auth: 'parent' }, () => controls.pauses());
+route('POST', '/api/pause', { auth: 'parent' }, async (req, res, ctx) => {
+  const b = await readJson(req);
+  let key = String(b.target ?? '');
+  if (/^\d+$/.test(key)) childOfFamily(ctx.user.family_id, Number(key));
+  else if (key.startsWith('ip:')) { const ip = key.slice(3); if (!validIp(ip) || !lan.isPrivate(ip)) throw bad('invalid_ip'); }
+  else if (key !== 'kids') throw bad('invalid_key');
+  let until = 0;
+  if (b.until === 'morning') { // until 06:00 Dubai time
+    const d = new Date(Date.now() + 4 * 3600000); d.setUTCHours(6, 0, 0, 0); let u = d.getTime() - 4 * 3600000; if (u <= Date.now()) u += 86400000; until = u;
+  } else if (Number(b.minutes) > 0) until = Date.now() + Math.min(Number(b.minutes), 7 * 1440) * 60000;
+  const p = controls.setPause(key, b.mode || 'pause', until);
+  S.audit(ctx.user.family_id, ctx.user.id, 'pause', `${key} ${p ? p.mode + ' until ' + new Date(p.until).toISOString() : 'resume'}`, ctx.ip);
+  notify.publish(ctx.user.family_id, { type: 'pause', target: key, pause: p });
+  return { target: key, pause: p };
+});
+
+// ─── Home safety score: what is protected now, and the next thing to fix ───
+route('GET', '/api/security', { auth: 'parent' }, async (req, res, ctx) => {
+  const st = portal.settings();
+  const list = lan.clients().filter((c) => !c.router);
+  const gear = list.filter((c) => c.grp === 'infra');
+  const risky = gear.filter((c) => c.risks.length);
+  const unnamed = list.filter((c) => !c.name && c.grp !== 'infra');
+  const kids = db.all("SELECT id FROM users WHERE family_id = ? AND role = 'child'", ctx.user.family_id);
+  const kidDevices = list.filter((c) => c.child_id || (c.grp && c.grp !== 'infra' && c.grp !== 'age_adult')).length;
+  const om = await ollama.status().catch(() => ({ ok: false }));
+  const C = (id, ok, weight, link) => ({ id, ok: Boolean(ok), weight, link });
+  const checks = [
+    C('dns53', config.dns.publicPort === 53 && dnsState.running, 20, '#/network'),
+    C('router', lan.viaRouter() || list.some((c) => c.protected && !c.via_router), 20, '#/network'),
+    C('safe_search', st.safe_search, 10, '#/network'),
+    C('bypass', st.block_bypass, 10, '#/network'),
+    C('new_device', st.new_device_alerts, 5, '#/network'),
+    C('kid_devices', kids.length === 0 || kidDevices > 0, 10, '#/map'),
+    C('gear_safe', risky.length === 0, 10, '#/map'),
+    C('named', unnamed.length <= 3, 5, '#/map'),
+    C('ai', om.ok, 5, '#/settings'),
+    C('push', Boolean(config.notify.ntfyUrl), 5, '#/settings'),
+  ];
+  const max = checks.reduce((a, c) => a + c.weight, 0);
+  const score = Math.round(100 * checks.filter((c) => c.ok).reduce((a, c) => a + c.weight, 0) / max);
+  return { score, checks, counts: { devices: list.length, gear: gear.length, risky: risky.length, unnamed: unnamed.length, kid_devices: kidDevices } };
+});
 // ─── Family rules per child: bedtime, blocked apps/games, daily game limit; time online ───
 route('GET', '/api/apps', { auth: 'parent' }, () => apps.view());
 route('GET', '/api/controls', { auth: 'parent' }, (req, res, ctx) => {
@@ -532,6 +577,7 @@ route('GET', '/api/controls', { auth: 'parent' }, (req, res, ctx) => {
     default_rule: controls.DEFAULT_RULE, default: pick('default'),
     children: kids.map((k) => ({ id: k.id, name: k.name, age: k.age, age_group: ages.forAge(k.age)?.id || null, rule: pick(String(k.id)), game_minutes_today: controls.gameMinutesToday(k.id) })),
     groups: ages.view().map((g) => ({ ...g, rule: controls.groupRule(g.id), custom: Boolean(rules[g.id]) })),
+    pauses: controls.pauses(),
   };
 });
 route('PUT', '/api/controls/:key', { auth: 'parent' }, async (req, res, ctx) => {
@@ -688,7 +734,7 @@ route('GET', '/api/system', { auth: 'parent' }, async () => ({
 }));
 route('GET', '/api/audit', { auth: 'parent' }, (req, res, ctx) => db.all('SELECT a.action, a.detail, a.ip, a.created_at, u.name AS user_name FROM audit a LEFT JOIN users u ON u.id = a.user_id WHERE a.family_id = ? ORDER BY a.id DESC LIMIT 200', ctx.user.family_id));
 // Suspicious sites that devices tried to open (blocked by AMAN), grouped by site, with the full link
-const RULE_CATS = new Set(['bedtime', 'app_blocked', 'time_limit', 'bypass']);
+const RULE_CATS = new Set(['bedtime', 'app_blocked', 'time_limit', 'bypass', 'paused', 'focus']);
 function suspiciousSites(fid, q) {
   const days = Math.min(90, Math.max(1, Number(q.get('days')) || 7));
   const since = Date.now() - days * 86400000;
@@ -1246,7 +1292,7 @@ async function start(opts = {}) {
           if (e.type === 'portal') { dnsState.portal++; return; }
           if (e.type === 'blocked') {
             dnsState.blocked++;
-            if (e.category === 'bedtime') return; // counted, not logged (every lookup is paused at bedtime)
+            if (e.category === 'bedtime' || e.category === 'paused') return; // counted, not logged (every lookup is paused)
             S.recordDnsBlock({ domain: e.domain, category: e.category, clientIp: e.clientIp, alertCategories: ALERT_CATEGORIES }).catch((err) => console.error('[aman] dns record', err));
           }
         },

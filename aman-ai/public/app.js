@@ -28,6 +28,46 @@
 
   // '' when served at /, '/aman' when served at /aman/ (Tailscale Serve / reverse proxy)
   const BASE = location.pathname.replace(/\/[^/]*$/, '');
+
+  // ─── theme: auto (follows the device) / light / dark ───
+  const theme = () => localStorage.getItem('aman_theme') || 'auto';
+  const applyTheme = () => { document.documentElement.dataset.theme = theme(); };
+  applyTheme();
+  function cycleTheme() { const n = { auto: 'light', light: 'dark', dark: 'auto' }[theme()]; localStorage.setItem('aman_theme', n); applyTheme(); render(); }
+
+  // ─── sound alerts: a different tone per danger level, made in the browser (no sound files) ───
+  const Sound = {
+    ctx: null,
+    on: () => localStorage.getItem('aman_sound') !== 'off',
+    vol: () => Number(localStorage.getItem('aman_vol') ?? '0.7'),
+    quietOn: () => localStorage.getItem('aman_quiet') === 'on',
+    inQuiet() { const h = new Date().getHours(); return this.quietOn() && (h >= 22 || h < 6); },
+    unlock() { try { this.ctx = this.ctx || new (window.AudioContext || window.webkitAudioContext)(); if (this.ctx.state === 'suspended') this.ctx.resume(); } catch { /* no audio */ } },
+    tone(at, f1, f2, dur, type = 'sine', gain = 1) {
+      const c = this.ctx; const o = c.createOscillator(); const g = c.createGain();
+      o.type = type; o.frequency.setValueAtTime(f1, at); if (f2 !== f1) o.frequency.linearRampToValueAtTime(f2, at + dur);
+      const v = Math.max(0.0001, 0.35 * this.vol() * gain);
+      g.gain.setValueAtTime(0.0001, at); g.gain.exponentialRampToValueAtTime(v, at + 0.02); g.gain.exponentialRampToValueAtTime(0.0001, at + dur);
+      o.connect(g); g.connect(c.destination); o.start(at); o.stop(at + dur + 0.02);
+    },
+    // critical: rising siren · high: two-tone alarm · medium: chime · low/info: soft ding · ok: rising notes
+    PATTERNS: {
+      critical: (s, t0) => { for (let i = 0; i < 3; i++) { s.tone(t0 + i * 0.5, 620, 1250, 0.42, 'triangle', 1); s.tone(t0 + i * 0.5, 310, 625, 0.42, 'sine', 0.5); } },
+      sos: (s, t0) => { for (let i = 0; i < 5; i++) s.tone(t0 + i * 0.5, 700, 1400, 0.45, 'square', 0.45); },
+      high: (s, t0) => { [0, 0.28, 0.56, 0.84].forEach((d, i) => s.tone(t0 + d, i % 2 ? 660 : 880, i % 2 ? 660 : 880, 0.24, 'triangle', 0.9)); },
+      medium: (s, t0) => { s.tone(t0, 660, 660, 0.35, 'sine', 0.8); s.tone(t0 + 0.18, 880, 880, 0.5, 'sine', 0.7); },
+      low: (s, t0) => { s.tone(t0, 1046, 1046, 0.6, 'sine', 0.6); },
+      ok: (s, t0) => { s.tone(t0, 523, 523, 0.18, 'sine', 0.6); s.tone(t0 + 0.14, 784, 784, 0.32, 'sine', 0.6); },
+    },
+    play(kind, force = false) {
+      if (!force && (!this.on() || (kind !== 'critical' && kind !== 'sos' && this.inQuiet()))) return;
+      this.unlock(); if (!this.ctx) return;
+      const p = this.PATTERNS[kind] || this.PATTERNS.low;
+      p(this, this.ctx.currentTime + 0.03);
+    },
+  };
+  ['pointerdown', 'keydown'].forEach((e) => document.addEventListener(e, () => Sound.unlock(), { once: true }));
+
   async function api(method, path, body, opts = {}) {
     const headers = { 'X-Aman': '1' };
     let payload;
@@ -109,6 +149,9 @@
       el('div', { class: 'topbar-actions' },
         el('span', { class: 'live ' + (S.live ? 'on' : 'off'), title: S.live ? t('live') : t('offline') }, el('span', { class: 'dot' }), S.live ? t('live') : t('offline')),
         'Notification' in window && Notification.permission !== 'granted' ? btn(t('enable_notif'), async () => { await Notification.requestPermission(); render(); }, 'btn btn-ghost btn-sm', 'bell') : null,
+        el('button', { type: 'button', class: 'btn btn-ghost btn-sm btn-icon', title: Sound.on() ? t('sound_on') : t('sound_off'), 'aria-label': t('sound_title'), 'aria-pressed': String(Sound.on()),
+          onclick: () => { localStorage.setItem('aman_sound', Sound.on() ? 'off' : 'on'); if (Sound.on()) Sound.play('ok', true); render(); } }, ic(Sound.on() ? 'volume' : 'volumeOff', 16)),
+        el('button', { type: 'button', class: 'btn btn-ghost btn-sm btn-icon', title: t('theme_' + theme()), 'aria-label': t('theme_title'), onclick: cycleTheme }, ic(theme() === 'dark' ? 'moon' : theme() === 'light' ? 'sun' : 'gauge', 16)),
         btn(t('lang_switch'), switchLang, 'btn btn-ghost btn-sm', 'languages'),
         btn(t('logout'), logout, 'btn btn-ghost btn-sm', 'logout')));
     app.append(el('div', { class: 'layout' }, nav, el('div', { class: 'main' }, top, el('main', { id: 'page', class: 'page' }, content))));
@@ -159,7 +202,7 @@
       const a = JSON.parse(ev.data);
       const msg = `${t('new_alert')}: ${a.child_name || ''} — ${catLabel(a.category)} (${t('sev_' + a.severity)})`;
       toast(msg, a.severity === 'critical' ? 'critical' : a.severity === 'high' ? 'warn' : 'info');
-      if (a.severity === 'critical') beep();
+      Sound.play(a.category === 'sos' ? 'sos' : a.severity === 'critical' ? 'critical' : a.severity === 'high' ? 'high' : a.severity === 'medium' ? 'medium' : 'low');
       if ('Notification' in window && Notification.permission === 'granted' && document.visibilityState !== 'visible') {
         try { new Notification('AMAN – ' + t('sev_' + a.severity), { body: msg, icon: '/icon.svg', tag: 'aman-' + a.id, requireInteraction: a.severity === 'critical' }); } catch { /* ignore */ }
       }
@@ -171,16 +214,10 @@
       if (S.me?.role === 'child') { toast(t('sos_ack'), 'ok'); const n = $('#sos-ack'); if (n) n.textContent = `${t('sos_ack')} (${a.by})`; }
     });
     es.addEventListener('report', () => toast(t('nav_reports') + ' ✓'));
+    es.addEventListener('pause', () => { Sound.play('ok'); const p = (location.hash || '').split('/')[1]; if (['dashboard', '', undefined, 'time'].includes(p)) render(); });
     es.addEventListener('device_paired', (ev) => { const d = JSON.parse(ev.data); toast(`${t('device_paired_toast')}: ${d.child_name} (${d.kind})`, 'ok'); const p = (location.hash || '').split('/')[1]; if (['devices', 'child', 'network'].includes(p)) render(); });
-    es.addEventListener('device_online', (ev) => { const d = JSON.parse(ev.data); toast(`${t('device_back_online')}: ${d.device}`, 'ok'); });
+    es.addEventListener('device_online', (ev) => { const d = JSON.parse(ev.data); Sound.play('ok'); toast(`${t('device_back_online')}: ${d.device}`, 'ok'); });
   }
-  function beep() {
-    try {
-      const ctx = new (window.AudioContext || window.webkitAudioContext)();
-      [0, 0.35, 0.7].forEach((d) => { const o = ctx.createOscillator(); const g = ctx.createGain(); o.frequency.value = 880; g.gain.value = 0.08; o.connect(g); g.connect(ctx.destination); o.start(ctx.currentTime + d); o.stop(ctx.currentTime + d + 0.2); });
-    } catch { /* ignore */ }
-  }
-
   // ─── auth views ──────────────────────────────────────────────
   function authFrame(...content) {
     return el('div', { class: 'auth' },
@@ -239,7 +276,7 @@
 
   // ─── dashboard ───────────────────────────────────────────────
   async function viewDashboard() {
-    const [d, sys] = await Promise.all([api('GET', '/api/dashboard'), api('GET', '/api/system').catch(() => null)]);
+    const [d, sys, ctl, sec] = await Promise.all([api('GET', '/api/dashboard'), api('GET', '/api/system').catch(() => null), api('GET', '/api/controls').catch(() => null), api('GET', '/api/security').catch(() => null)]);
     const kpi = (icon, label, value, cls = '', sub = null) => el('div', { class: 'kpi ' + cls }, el('div', { class: 'kpi-ic' }, ic(icon, 22)), el('div', {}, el('div', { class: 'kpi-value' }, String(value)), el('div', { class: 'kpi-label' }, label), sub ? el('div', { class: 'kpi-sub muted small' }, sub) : null));
     const threat = d.totals.critical_open ? 'critical' : d.totals.open ? 'watch' : 'safe';
     const layer = (icon, name, ok, detail) => el('li', { class: 'layer ' + (ok === true ? 'ok' : ok === false ? 'off' : 'warn') },
@@ -264,6 +301,7 @@
       layers.length ? el('ul', { class: 'layers' }, layers) : null);
     return el('div', { class: 'stack' },
       hero,
+      el('div', { class: 'grid-2 dash-top' }, ctl ? quickControl(ctl) : null, sec ? safetyScore(sec) : null),
       el('div', { class: 'kpis' },
         kpi('bell', t('kpi_open'), d.totals.open, d.totals.open ? 'kpi-warn' : ''),
         kpi('octagon', t('kpi_critical'), d.totals.critical_open, d.totals.critical_open ? 'kpi-crit' : ''),
@@ -278,6 +316,57 @@
         icard('chart', t('alerts_7d'), barChart(d.days.map((x) => ({ label: x.day.slice(5), value: x.alerts })))),
         icard('radar', t('by_category'), d.by_category.length ? hbars(d.by_category.map((x) => ({ label: catLabel(x.category), value: x.n, icon: AmanIcon.CATEGORY[x.category] }))) : el('p', { class: 'muted' }, t('no_alerts')))),
       icard('activity', t('recent_alerts'), d.recent.length ? el('div', { class: 'alert-list' }, d.recent.map((a) => alertRow(a, true))) : el('p', { class: 'muted' }, t('no_alerts'))));
+  }
+
+  // Pause the internet, or only games/social/video ("study time"), for a child or all children — one tap
+  const hm = (ts) => new Date(ts).toLocaleTimeString(S.lang === 'ar' ? 'ar-AE' : 'en-GB', { hour: 'numeric', minute: '2-digit' });
+  function quickControl(ctl) {
+    const P = ctl.pauses || {};
+    const set = async (target, body) => {
+      try { await api('POST', '/api/pause', { target, ...body }); Sound.play('ok', true); toast(t('saved'), 'ok'); render(); } catch (e) { toast(errMsg(e), 'warn'); }
+    };
+    const row = (target, name, icon) => {
+      const p = P[target];
+      const status = p ? el('span', { class: 'qc-status ' + p.mode }, ic(p.mode === 'pause' ? 'pause' : 'book', 14), ' ', t(p.mode === 'pause' ? 'qc_paused_until' : 'qc_focus_until').replace('{t}', hm(p.until)))
+        : el('span', { class: 'qc-status free' }, ic('check', 14), ' ', t('qc_free'));
+      return el('div', { class: 'qc-row' + (p ? ' active ' + p.mode : '') },
+        el('div', { class: 'qc-who' }, el('span', { class: 'qc-ic' }, ic(icon, 18)), el('div', {}, el('strong', {}, name), status)),
+        el('div', { class: 'qc-btns' },
+          p ? btn(t('qc_resume'), () => set(target, { minutes: 0 }), 'btn btn-sm btn-primary', 'play') : null,
+          btn(t('qc_pause_1h'), () => set(target, { mode: 'pause', minutes: 60 }), 'btn btn-sm', 'pause'),
+          btn(t('qc_pause_morning'), () => set(target, { mode: 'pause', until: 'morning' }), 'btn btn-sm', 'moon'),
+          btn(t('qc_focus_2h'), () => set(target, { mode: 'focus', minutes: 120 }), 'btn btn-sm', 'book')));
+    };
+    return icard('pause', t('qc_title'), el('p', { class: 'muted small' }, t('qc_help')),
+      el('div', { class: 'qc' }, ctl.children.length > 1 ? row('kids', t('qc_all_kids'), 'users') : null, ctl.children.map((k) => row(String(k.id), k.name, 'users'))),
+      ctl.children.length ? null : el('p', { class: 'muted' }, t('no_children')));
+  }
+  // Home safety score: a ring with the percent, then the next things to fix
+  function safetyScore(sec) {
+    const R = 42; const L = 2 * Math.PI * R; const v = sec.score;
+    const tone = v >= 85 ? 'good' : v >= 60 ? 'warn' : 'crit';
+    const ring = el('svg', { viewBox: '0 0 100 100', class: 'score-ring ' + tone, role: 'img', 'aria-label': `${t('sec_title')}: ${v}%` },
+      el('circle', { cx: 50, cy: 50, r: R, class: 'track' }),
+      el('circle', { cx: 50, cy: 50, r: R, class: 'val', 'stroke-dasharray': `${(L * v) / 100} ${L}`, transform: 'rotate(-90 50 50)' }),
+      el('text', { x: 50, y: 55, 'text-anchor': 'middle', class: 'score-num' }, v + '%'));
+    const todo = sec.checks.filter((c) => !c.ok); const done = sec.checks.filter((c) => c.ok);
+    return icard('gauge', t('sec_title'),
+      el('div', { class: 'score-wrap' }, ring, el('div', {}, el('h3', {}, t('sec_level_' + tone)), el('p', { class: 'muted small' }, t('sec_help')))),
+      todo.length ? el('ul', { class: 'check-list sec-list' }, todo.map((c) => el('li', { class: 'todo' }, ic('alert', 16), ' ', el('a', { href: c.link }, t('sec_' + c.id + '_todo').replace('{n}', c.id === 'gear_safe' ? sec.counts.risky : sec.counts.unnamed)), el('span', { class: 'sec-pts muted small' }, `+${c.weight}`)))) : el('p', {}, ic('check', 16), ' ', t('sec_all_ok')),
+      done.length ? el('details', {}, el('summary', { class: 'muted small' }, `${t('sec_done')} (${done.length})`), el('ul', { class: 'check-list' }, done.map((c) => el('li', { class: 'ok' }, ic('check', 16), ' ', t('sec_' + c.id + '_ok'))))) : null);
+  }
+
+  // Settings card: sound alerts
+  function soundCard() {
+    const on = el('input', { type: 'checkbox', class: 'switch', checked: Sound.on(), onchange: (e) => { localStorage.setItem('aman_sound', e.target.checked ? 'on' : 'off'); render(); } });
+    const vol = el('input', { type: 'range', min: 0.1, max: 1, step: 0.1, value: Sound.vol(), class: 'vol', 'aria-label': t('sound_volume'), onchange: (e) => { localStorage.setItem('aman_vol', e.target.value); Sound.play('medium', true); } });
+    const q = el('input', { type: 'checkbox', class: 'switch', checked: Sound.quietOn(), onchange: (e) => localStorage.setItem('aman_quiet', e.target.checked ? 'on' : 'off') });
+    const test = (k) => btn(t('sound_' + k), () => Sound.play(k, true), 'btn btn-sm', 'volume');
+    return icard('volume', t('sound_title'), el('p', { class: 'muted small' }, t('sound_help')),
+      el('div', { class: 'row gap center wrap' }, el('label', { class: 'toggle' }, on, el('span', { class: 'toggle-ui', 'aria-hidden': 'true' })), el('strong', {}, Sound.on() ? t('sound_on') : t('sound_off'))),
+      el('div', { class: 'row gap center wrap' }, el('span', { class: 'muted' }, t('sound_volume')), vol),
+      el('div', { class: 'row gap center wrap' }, el('label', { class: 'toggle' }, q, el('span', { class: 'toggle-ui', 'aria-hidden': 'true' })), el('span', {}, t('sound_quiet'))),
+      el('h4', {}, t('sound_try')), el('div', { class: 'row gap wrap' }, ['critical', 'high', 'medium', 'low', 'sos'].map(test)));
   }
 
   // Single-series vertical bar chart (SVG) with hover tooltip + table fallback.
@@ -749,7 +838,7 @@
     const setQ = (k, v) => { st[k] = v; sessionStorage.setItem('aman_sites_q', JSON.stringify(st)); render(); };
     const days = el('select', { onchange: (e) => setQ('days', e.target.value) }, [['1', t('sites_d1')], ['7', t('sites_d7')], ['30', t('sites_d30')], ['90', t('sites_d90')]].map(([v, l]) => el('option', { value: v, selected: st.days === v }, l)));
     const cat = el('select', { onchange: (e) => setQ('category', e.target.value) }, el('option', { value: '' }, t('sites_all_cats')),
-      Object.keys(S.meta.dns_categories).filter((c) => !['bedtime', 'app_blocked', 'time_limit', 'bypass'].includes(c)).map((c) => el('option', { value: c, selected: st.category === c }, L(S.meta.dns_categories[c]))));
+      Object.keys(S.meta.dns_categories).filter((c) => !['bedtime', 'app_blocked', 'time_limit', 'bypass', 'paused', 'focus'].includes(c)).map((c) => el('option', { value: c, selected: st.category === c }, L(S.meta.dns_categories[c]))));
     const kid = el('select', { onchange: (e) => setQ('child', e.target.value) }, el('option', { value: '' }, t('whole_family')), S.children.map((k) => el('option', { value: k.id, selected: String(k.id) === st.child }, k.name)));
     const sev = (c) => ['adult', 'extremism', 'selfharm'].includes(c) ? 'sev-high' : ['phishing', 'malware', 'drugs', 'anonchat'].includes(c) ? 'sev-medium' : 'sev-low';
     const allow = async (d) => {
@@ -1169,6 +1258,7 @@
     const portalNow = await api('GET', '/api/network').then((x) => x.protect.portal_enabled).catch(() => sys.portal.enabled);
     return el('div', { class: 'stack' },
       card(t('admit_title'), admitChoice(portalNow, false)),
+      soundCard(),
       card(t('system_status'), el('div', { class: 'kv-grid' },
         kv(t('ollama'), el('span', { class: 'st ' + (sys.ollama.ok ? 'st-on' : 'st-off') }, `${sys.ollama.model} (${sys.ollama.mode})${sys.ollama.error ? ' — ' + sys.ollama.error : ''}`)),
         kv('DNS', el('span', { class: 'st ' + (sys.dns.running ? 'st-on' : 'st-off') }, sys.dns.running ? `UDP ${sys.dns.port}` : (sys.dns.error || ''))), kv(t('layer_portal'), ok(sys.portal.enabled)),

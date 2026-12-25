@@ -695,6 +695,33 @@ test('suspicious sites page: grouped by site with link, device and CSV', async (
   assert.equal((await req('GET', '/api/sites')).status, 401);
 });
 
+test('quick pause and study time; home safety score', async () => {
+  const controls = require('../src/controls');
+  const kid = (await req('GET', '/api/children', { jar: 'p1' })).data[0];
+  await req('PATCH', '/api/lan/10.77.0.61', { jar: 'p1', body: { child_id: kid.id } }); controls.forgetIp('10.77.0.61');
+  let r = await req('POST', '/api/pause', { jar: 'p1', body: { target: String(kid.id), mode: 'focus', minutes: 60 } });
+  assert.equal(r.status, 200); assert.equal(r.data.pause.mode, 'focus');
+  assert.equal(controls.verdict('www.roblox.com', '10.77.0.61')?.category, 'focus', 'games stop in study time');
+  assert.equal(controls.verdict('classroom.google.com', '10.77.0.61'), null, 'school sites still work');
+  r = await req('POST', '/api/pause', { jar: 'p1', body: { target: 'kids', mode: 'pause', until: 'morning' } });
+  assert.ok(r.data.pause.until > Date.now() && r.data.pause.until <= Date.now() + 86400000);
+  assert.equal(controls.verdict('classroom.google.com', '10.77.0.61')?.category, 'paused', 'pause wins over study time');
+  assert.equal(controls.verdict('classroom.google.com', '10.77.0.99'), null, "a parent's device is not paused");
+  r = await req('GET', '/api/controls', { jar: 'p1' });
+  assert.ok(r.data.pauses.kids && r.data.pauses[String(kid.id)]);
+  await req('POST', '/api/pause', { jar: 'p1', body: { target: 'kids', minutes: 0 } });
+  await req('POST', '/api/pause', { jar: 'p1', body: { target: String(kid.id), minutes: 0 } });
+  assert.equal(controls.verdict('www.roblox.com', '10.77.0.61'), null, 'resumed');
+  assert.equal((await req('POST', '/api/pause', { jar: 'p1', body: { target: 'everyone', minutes: 5 } })).status, 400);
+  assert.equal((await req('POST', '/api/pause', { jar: 'p1', body: { target: 'ip:8.8.8.8', minutes: 5 } })).status, 400);
+  await req('PATCH', '/api/lan/10.77.0.61', { jar: 'p1', body: { child_id: null } }); controls.forgetIp('10.77.0.61');
+
+  r = await req('GET', '/api/security', { jar: 'p1' });
+  assert.equal(r.status, 200);
+  assert.ok(r.data.score >= 0 && r.data.score <= 100);
+  assert.ok(r.data.checks.find((c) => c.id === 'dns53'));
+});
+
 test('served under /aman/ (Tailscale Serve / reverse proxy): pages, API and same-origin check work', async () => {
   let r = await fetch(base + '/aman', { redirect: 'manual' });
   assert.equal(r.status, 301); assert.equal(r.headers.get('location'), '/aman/');
