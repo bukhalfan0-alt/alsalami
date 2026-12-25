@@ -584,3 +584,5 @@ body { -webkit-font-smoothing: antialiased; text-rendering: optimizeLegibility; 
   .hero .radar .radar-core { width: 30px; height: 30px; }
   .hero-main { gap: .8rem; }
 }
+.need { animation: need-pulse 1.2s ease 2; border-radius: 10px; outline: 2px solid var(--serious); outline-offset: 4px; }
+@keyframes need-pulse { 0%, 100% { background: transparent; } 50% { background: var(--serious-bg); } }

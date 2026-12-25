@@ -517,6 +517,13 @@
   // The microphone of THIS device only, while this page is open and the red banner shows.
   // Audio goes to the AMAN server on the home network, is transcribed locally and deleted at once.
   let liveStop = null;
+  // Show exactly which box is missing: scroll to it, highlight it, say what it means
+  function needConsent(box, key) {
+    toast(t(key), 'warn');
+    const row = box.closest('label') || box;
+    row.classList.remove('need'); void row.offsetWidth; row.classList.add('need');
+    row.scrollIntoView({ behavior: 'smooth', block: 'center' }); box.focus({ preventScroll: true });
+  }
   function liveListenCard() {
     const consent = el('input', { type: 'checkbox' });
     const child = el('select', {}, S.children.map((c) => el('option', { value: c.id }, c.name)));
@@ -550,7 +557,7 @@
 
     async function start() {
       if (!child.value) return toast(t('none_selected'), 'warn');
-      if (!consent.checked) return toast(t('err_consent_required'), 'warn');
+      if (!consent.checked) return needConsent(consent, 'live_need_consent');
       let stream;
       try { stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } }); }
       catch (e) { return say(t('live_denied'), 'error'); }
@@ -638,7 +645,7 @@
     const upload = async () => {
       const f = file.files[0];
       if (!f || !audioChild.value) return;
-      if (!consent.checked) return toast(t('err_consent_required'), 'warn');
+      if (!consent.checked) return needConsent(consent, 'upload_need_consent');
       audioOut.replaceChildren(el('p', { class: 'muted' }, t('loading')));
       try {
         const r = await api('POST', `/api/audio/analyze?child_id=${audioChild.value}&consent=yes`, f, { type: f.type || 'application/octet-stream' });
