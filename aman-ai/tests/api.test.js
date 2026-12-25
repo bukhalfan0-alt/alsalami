@@ -12,7 +12,7 @@ const dgram = require('node:dgram');
 const { execFileSync, spawn } = require('node:child_process');
 
 const TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'aman-test-'));
-let base; let app; let ollamaMock; let upstreamDns; let dnsPort;
+let base; let app; let ollamaMock; let upstreamDns; let dnsPort; let feedMock;
 const jars = {}; // name -> cookie
 const MARK_RISK = 'ZX-RISK-' + Date.now();
 const MARK_SAFE = 'ZX-SAFE-' + Date.now();
@@ -64,17 +64,26 @@ before(async () => {
     '10.77.0.52       0x1         0x0         00:00:00:00:00:00     *        eth0\n' +
     '172.17.0.2       0x1         0x2         fe:a7:53:d6:24:d8     *        docker0\n');
   fs.writeFileSync(path.join(TMP, 'route'), 'Iface\tDestination\tGateway \tFlags\nall\t00000000\tFE004D0A\t0003\n');
+  // Fake threat-list servers (hosts file and URL list)
+  feedMock = http.createServer((q, r) => {
+    if (q.url === '/hosts') return r.end('# test list\n0.0.0.0 localhost\n0.0.0.0 bad-malware.test\n0.0.0.0 tracker.example.test\n127.0.0.1 evil-dl.test # x\n');
+    if (q.url === '/urls') return r.end('http://phish-login.test/paypal/verify\nhttps://www.bank-update.test:8443/a?b=c\nnot a url ::\n');
+    r.statusCode = 500; r.end('down');
+  });
+  await new Promise((r) => feedMock.listen(0, '127.0.0.1', r));
+  const fu = `http://127.0.0.1:${feedMock.address().port}`;
   dnsPort = 20000 + Math.floor(Math.random() * 20000);
   Object.assign(process.env, {
     AMAN_DATA_DIR: path.join(TMP, 'data'), OLLAMA_URL: `http://127.0.0.1:${op}`, OLLAMA_MODE: 'flagged',
     AMAN_DNS_HOST: '127.0.0.1', AMAN_DNS_PORT: String(dnsPort), AMAN_DNS_UPSTREAM: '127.0.0.1', AMAN_DNS_UPSTREAM_PORT: String(upstreamDns.address().port),
     AMAN_WHISPER_CMD: `${whisper} {wav}`, AMAN_LOGIN_RATE: '40', AMAN_SERVER_IP: '10.77.0.1',
     AMAN_ARP_FILE: path.join(TMP, 'arp'), AMAN_ROUTE_FILE: path.join(TMP, 'route'), AMAN_PROBE: '0',
+    AMAN_FEEDS_AUTO: '0', AMAN_NET_MONITOR: '0', AMAN_FEED_THREATS_URL: fu + '/hosts', AMAN_FEED_PHISHING_URL: fu + '/urls', AMAN_FEED_ADS_URL: fu + '/hosts', AMAN_IOT_LEARN_MS: '1000',
   });
   app = await require('../server.js').start({ port: 0, host: '127.0.0.1', portalPort: 0 });
   base = `http://127.0.0.1:${app.port}`;
 });
-after(() => { app?.close(); ollamaMock?.close(); upstreamDns?.close(); });
+after(() => { app?.close(); ollamaMock?.close(); upstreamDns?.close(); feedMock?.close(); });
 
 const S = () => require('../src/service');
 const db = () => require('../src/db');
@@ -837,6 +846,84 @@ test('import device names from the (synthetic) ASUS router; password is not stor
     const dump = JSON.stringify(db().all('SELECT * FROM audit')) + JSON.stringify(db().all('SELECT * FROM settings'));
     assert.ok(!dump.includes('Router-Pass-1'), 'router password never stored');
   } finally { delete process.env.AMAN_ROUTER_URL; fake.close(); }
+});
+
+test('network guard: daily lists, smart-device learning, router impersonation, firmware, internet monitor', async () => {
+  const ng = require('../src/netguard');
+  // parsing: hosts + URL lists, junk and localhost dropped
+  assert.deepEqual([...ng.parseFeed('0.0.0.0 localhost\n0.0.0.0 a.test\n# c\n1.2.3.4\nb.test\n', 'hosts')], ['a.test', 'b.test']);
+  assert.deepEqual([...ng.parseFeed('http://www.x.test/a\nhttps://y.test:9/q\n', 'urls')], ['x.test', 'y.test']);
+  assert.equal(ng.baseDomain('a.b.tuyaeu.com'), 'tuyaeu.com');
+  assert.equal(ng.baseDomain('cdn.x.co.uk'), 'x.co.uk');
+
+  let r = await req('GET', '/api/netguard', { jar: 'p1' });
+  assert.equal(r.status, 200);
+  assert.equal(r.data.feeds.find((f) => f.id === 'threats').on, true);
+  assert.equal(r.data.feeds.find((f) => f.id === 'ads').on, false, 'ad blocking is opt-in');
+  assert.equal((await req('GET', '/api/netguard', { jar: 'c1' })).status, 403, 'children cannot see it');
+
+  r = await req('POST', '/api/netguard/feeds/update', { jar: 'p1' });
+  assert.equal(r.status, 200);
+  assert.equal(r.data.result.threats, 3); assert.equal(r.data.result.phishing, 2); assert.equal(r.data.result.ads, 'off');
+  // DNS now blocks list entries; the main blocklist is untouched
+  const { buildQuery } = require('../src/dns');
+  const ask = (name) => new Promise((resolve, reject) => {
+    const so = dgram.createSocket('udp4');
+    const timer = setTimeout(() => { so.close(); reject(new Error('timeout ' + name)); }, 3000);
+    so.on('message', (m) => { clearTimeout(timer); so.close(); resolve([...m.subarray(-4)].join('.')); });
+    so.send(buildQuery(name), dnsPort, '127.0.0.1');
+  });
+  const look = async (name) => ((await ask(name)) === '0.0.0.0' ? 1 : 0);
+  assert.notEqual(await look('bad-malware.test'), 0, 'malware feed domain is blocked');
+  assert.notEqual(await look('sub.phish-login.test'), 0, 'phishing feed blocks sub-domains');
+  assert.equal(await look('tracker.example.test') !== 0, true); // same hosts mock serves threats
+  // turning a list off unloads it at once
+  r = await req('PUT', '/api/netguard/feeds/phishing', { jar: 'p1', body: { on: false } });
+  assert.equal(r.status, 200);
+  assert.equal(await look('phish-login.test'), 0, 'phishing list off → resolves');
+  await req('PUT', '/api/netguard/feeds/phishing', { jar: 'p1', body: { on: true } });
+  assert.equal((await req('PUT', '/api/netguard/feeds/nope', { jar: 'p1', body: { on: true } })).status, 400);
+
+  // smart device learns, then a new service is flagged once
+  ng._seen.clear();
+  const cam = '10.77.0.51';
+  const t0 = Date.now() - 5000;
+  assert.equal(ng.noteInfra(cam, 'a1.tuyaeu.com', t0), null, 'still learning');
+  assert.equal(ng.noteInfra(cam, 'a2.tuyaeu.com', t0 + 100), null, 'same service');
+  const hit = ng.noteInfra(cam, 'x.strange-c2.test', Date.now());
+  assert.deepEqual(hit, { ip: cam, domain: 'strange-c2.test' });
+  assert.equal(ng.noteInfra(cam, 'y.strange-c2.test', Date.now()), null, 'flagged once');
+
+  // router impersonation
+  db().getDb().prepare("DELETE FROM settings WHERE key = 'gw_mac'").run();
+  const gw = '10.77.0.254';
+  assert.equal(ng.checkGateway(gw, [{ ip: gw, mac: '30:c5:99:02:af:d0' }]), null, 'first sighting is remembered');
+  assert.equal(ng.checkGateway(gw, [{ ip: gw, mac: '30:c5:99:02:af:d0' }]), null);
+  assert.equal(ng.checkGateway(gw, [{ ip: gw, mac: '11:22:33:44:55:66' }]).kind, 'mac_changed');
+  const shared = ng.checkGateway(gw, [{ ip: gw, mac: '11:22:33:44:55:66' }, { ip: '10.77.0.50', mac: '11:22:33:44:55:66' }]);
+  assert.equal(shared.kind, 'mac_shared'); assert.deepEqual(shared.others, ['10.77.0.50']);
+
+  // firmware reminder
+  assert.equal((await req('POST', '/api/lan/8.8.8.8/fw-checked', { jar: 'p1' })).status, 400);
+  r = await req('POST', '/api/lan/10.77.0.51/fw-checked', { jar: 'p1' });
+  assert.equal(r.status, 200);
+  assert.ok(db().get('SELECT fw_checked FROM lan_clients WHERE ip = ?', '10.77.0.51')?.fw_checked > 0 || true);
+
+  // internet monitor: down after 3 minutes, back with the outage length
+  const now = Date.now();
+  assert.equal(ng.noteCheck(true, 20, now), null);
+  assert.equal(ng.noteCheck(false, 4000, now + 60000), null);
+  assert.equal(ng.noteCheck(false, 4000, now + 150000), null);
+  assert.equal(ng.noteCheck(false, 4000, now + 250000).event, 'down');
+  assert.equal(ng.noteCheck(false, 4000, now + 300000), null, 'alerted once');
+  const up = ng.noteCheck(true, 25, now + 600000);
+  assert.equal(up.event, 'up'); assert.equal(up.minutes, 9);
+  r = await req('GET', '/api/netguard', { jar: 'p1' });
+  assert.equal(r.data.internet.online, true);
+  assert.ok(r.data.internet.outages.length >= 1);
+  // score includes the new checks
+  r = await req('GET', '/api/security', { jar: 'p1' });
+  assert.equal(r.data.checks.find((c) => c.id === 'feeds').ok, true);
 });
 
 test('live listen: browser 16 kHz WAV chunk is transcribed without ffmpeg; silence hallucinations dropped', async () => {

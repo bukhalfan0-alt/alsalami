@@ -17,7 +17,7 @@ const { startDnsServer } = require('./src/dns');
 const portal = require('./src/portal');
 const crypto = require('node:crypto');
 
-const VERSION = '2.3.0';
+const VERSION = '2.4.0';
 const MAX_JSON = 1024 * 1024;
 const MAX_AUDIO = 25 * 1024 * 1024;
 
@@ -131,6 +131,7 @@ const apps = require('./src/apps');
 const controls = require('./src/controls');
 const ages = require('./src/agegroups');
 const fam = require('./src/family');
+const ng = require('./src/netguard');
 const PLATFORMS = ['roblox', 'minecraft', 'fortnite', 'discord', 'pubg', 'browser', 'other', 'manual', 'audio', 'child_report'];
 
 function childOfFamily(familyId, childId) {
@@ -619,6 +620,36 @@ route('POST', '/api/child/request', { auth: 'child' }, async (req, res, ctx) => 
   return r;
 });
 
+// ─── Network guard: daily lists, smart devices, router watch, firmware reminders, internet ───
+route('GET', '/api/netguard', { auth: 'parent' }, () => {
+  const gear = lan.clients().filter((c) => c.grp === 'infra' || c.router);
+  return {
+    feeds: Object.entries(ng.feedSettings()).map(([k, v]) => ({ id: k, ar: ng.FEEDS[k].ar, en: ng.FEEDS[k].en, ...v })),
+    internet: ng.netStatus(),
+    gear: gear.map((g) => ({ ip: g.ip, name: g.name || g.hostname || null, kind: g.router ? 'router' : g.infra_kind, fw_checked: db.get('SELECT fw_checked FROM lan_clients WHERE ip = ?', g.ip)?.fw_checked || null, services: ng.infraProfile(g.ip).length, risks: g.risks || [] })),
+    fw_days: ng.FW_DAYS,
+    gateway: (() => { const r = db.get("SELECT value FROM settings WHERE key = 'gw_mac'"); return r ? JSON.parse(r.value) : null; })(),
+  };
+});
+route('PUT', '/api/netguard/feeds/:name', { auth: 'parent' }, async (req, res, ctx) => {
+  const b = await readJson(req);
+  const s = ng.setFeed(ctx.params.name, b.on);
+  ng.loadFeeds(blocklist);
+  S.audit(ctx.user.family_id, ctx.user.id, 'feed', `${ctx.params.name} ${b.on ? 'on' : 'off'}`, ctx.ip);
+  if (b.on) ng.updateFeeds(blocklist).catch(() => {});
+  return s;
+});
+route('POST', '/api/netguard/feeds/update', { auth: 'parent' }, async (req, res, ctx) => {
+  rateLimit('feeds:' + ctx.user.family_id, 3, 600000);
+  const r = await ng.updateFeeds(blocklist, { force: true });
+  return { result: r, feeds: ng.feedSettings(), blocklist_size: blocklist.size };
+});
+route('POST', '/api/lan/:ip/fw-checked', { auth: 'parent' }, (req, res, ctx) => {
+  const ip = ctx.params.ip; if (!validIp(ip) || !lan.isPrivate(ip)) throw bad('invalid_ip');
+  ng.markUpdated(ip); S.audit(ctx.user.family_id, ctx.user.id, 'fw_checked', ip, ctx.ip);
+  return { ok: true, at: Date.now() };
+});
+
 // ─── Home safety score: what is protected now, and the next thing to fix ───
 route('GET', '/api/security', { auth: 'parent' }, async (req, res, ctx) => {
   const st = portal.settings();
@@ -640,7 +671,9 @@ route('GET', '/api/security', { auth: 'parent' }, async (req, res, ctx) => {
     C('gear_safe', risky.length === 0, 10, '#/map'),
     C('named', unnamed.length <= 3, 5, '#/map'),
     C('ai', om.ok, 5, '#/settings'),
-    C('push', Boolean(config.notify.ntfyUrl), 5, '#/settings'),
+    C('push', Boolean(config.notify.ntfyUrl) || Boolean(notify.telegramOn?.()), 5, '#/settings'),
+    C('feeds', (() => { const f = ng.feedSettings(); return f.threats.on && f.phishing.on && (f.threats.count + f.phishing.count) > 0; })(), 10, '#/network'),
+    C('firmware', gear.every((g) => { const x = db.get('SELECT fw_checked FROM lan_clients WHERE ip = ?', g.ip)?.fw_checked; return x && Date.now() - x < ng.FW_DAYS * 86400000; }), 5, '#/network'),
   ];
   const max = checks.reduce((a, c) => a + c.weight, 0);
   const score = Math.round(100 * checks.filter((c) => c.ok).reduce((a, c) => a + c.weight, 0) / max);
@@ -1293,6 +1326,7 @@ async function start(opts = {}) {
   C.loadMasterKey();
   db.getDb();
   const n = blocklist.loadFile(config.dns.blocklistFile);
+  try { ng.loadFeeds(blocklist); } catch (e) { console.error('[aman] feeds', e.message); }
   const server = http.createServer(handle);
   server.headersTimeout = 20000;
   server.requestTimeout = 120000;
@@ -1366,6 +1400,18 @@ async function start(opts = {}) {
       }
     } catch (e) { console.error('[aman] family watch', e.message); }
   }
+  // Smart devices and cameras: after a learning week, a service the device never used is worth a look
+  function gearWatch(fid, ip, domain) {
+    try {
+      const hit = ng.noteInfra(ip, domain);
+      if (!hit) return;
+      const g = db.get('SELECT name, hostname, infra_kind FROM lan_clients WHERE ip = ?', ip) || {};
+      const nm = g.name || g.hostname || ip;
+      S.createAlert({ familyId: fid, childId: null, source: 'device', platform: 'network', category: 'security', severity: 'low', score: 0.4,
+        reasons: [{ id: 'iot_new_service', ar: `الجهاز "${nm}" (${ip}) بدأ يتصل بخدمة جديدة: ${hit.domain}. إذا ما ركّبت تحديث أو تطبيق جديد له، افحصه أو افصله عن النت.`, en: `"${nm}" (${ip}) started talking to a new service: ${hit.domain}. If you did not update it or add an app, check it or take it off the internet.` }],
+        excerpt: { device: nm, kind: 'iot_new_service', ip, domain: hit.domain, last_seen: Date.now() } }).catch(() => {});
+    } catch (e) { console.error('[aman] gear watch', e.message); }
+  }
   let dnsHandle = null;
   if (dns) {
     try {
@@ -1385,6 +1431,7 @@ async function start(opts = {}) {
           if (v.reason === 'allow') { controls.noteUsage(ip, domain); return v; } // parent's allow rule wins
           const cv = exempt ? null : controls.verdict(domain, ip); // bedtime, blocked apps, daily game limit
           if (!exempt && fid) familyWatch(fid, ip, domain, cv);
+          else if (fid && !isRouter && controls.isInfra(ip)) gearWatch(fid, ip, domain);
           if (cv) return cv;
           if (v.blocked) return v;
           controls.noteUsage(ip, domain);
@@ -1397,7 +1444,7 @@ async function start(opts = {}) {
           if (e.type === 'portal') { dnsState.portal++; return; }
           if (e.type === 'blocked') {
             dnsState.blocked++;
-            if (e.category === 'bedtime' || e.category === 'paused') return; // counted, not logged (every lookup is paused)
+            if (e.category === 'bedtime' || e.category === 'paused' || e.category === 'ads') return; // counted, not logged (every lookup is paused / ads are noise)
             S.recordDnsBlock({ domain: e.domain, category: e.category, clientIp: e.clientIp, alertCategories: ALERT_CATEGORIES }).catch((err) => console.error('[aman] dns record', err));
           }
         },
@@ -1441,6 +1488,40 @@ async function start(opts = {}) {
   watch.unref();
   setTimeout(() => S.scheduledJobs().catch((e) => console.error('[aman] jobs', e)), 5000).unref();
   [flush, hb, jobs, usageTick].forEach((t) => t.unref());
+  // daily threat / ad lists
+  const feedsAuto = process.env.AMAN_FEEDS_AUTO !== '0';
+  const feedTick = () => feedsAuto && ng.updateFeeds(blocklist).catch((e) => console.error('[aman] feeds', e.message));
+  setTimeout(feedTick, 60000).unref(); setInterval(feedTick, 6 * 3600000).unref();
+  // router impersonation watch (every 2 minutes)
+  const gwFid = () => db.get('SELECT id FROM families ORDER BY id LIMIT 1')?.id;
+  let gwLast = '';
+  setInterval(() => {
+    try {
+      const f = ng.checkGateway(gatewayIp(), lan.neighbours()); const fid = gwFid();
+      if (!f || !fid) { gwLast = ''; return; }
+      const sig = f.kind + f.mac + (f.others || []).join(); if (sig === gwLast) return; gwLast = sig;
+      const ar = f.kind === 'mac_shared' ? `جهاز (${f.others.join('، ')}) يحمل نفس عنوان الراوتر ${f.gw}. هذا علامة انتحال (ARP spoofing): أحد يحاول يمرر نت البيت عبر جهازه. افصل الجهاز وغيّر كلمة سر الواي فاي.` : `عنوان الراوتر ${f.gw} تغيّر (${f.was} ← ${f.mac}). إذا ما غيّرت الراوتر، ممكن أحد يدّعي إنه الراوتر. أعد تشغيل الراوتر وغيّر كلمة سر الواي فاي.`;
+      const en = f.kind === 'mac_shared' ? `A device (${f.others.join(', ')}) carries the router's address ${f.gw}. This is a sign of ARP spoofing: someone may be routing the home's traffic through their device. Unplug it and change the Wi-Fi password.` : `The router ${f.gw} hardware address changed (${f.was} → ${f.mac}). If you did not replace the router, something may be pretending to be it. Restart the router and change the Wi-Fi password.`;
+      S.createAlert({ familyId: fid, childId: null, source: 'device', platform: 'network', category: 'security', severity: 'high', score: 0.8, reasons: [{ id: 'gw_' + f.kind, ar, en }], excerpt: { device: f.gw, kind: 'gw_' + f.kind, ip: f.gw, last_seen: Date.now() } }).catch(() => {});
+    } catch (e) { console.error('[aman] gateway watch', e.message); }
+  }, 120000).unref();
+  // internet monitor (every minute): a lookup through the upstream resolver
+  if (process.env.AMAN_NET_MONITOR !== '0') {
+    const probe = new (require('node:dns').promises.Resolver)({ timeout: 4000, tries: 1 });
+    try { probe.setServers([config.dns.upstream]); } catch { /* keep system resolvers */ }
+    setInterval(async () => {
+      const t0 = Date.now(); let ok = true;
+      try { await probe.resolve4('one.one.one.one'); } catch { ok = false; }
+      const ev = ng.noteCheck(ok, Date.now() - t0); const fid = gwFid();
+      if (!ev || !fid) return;
+      if (ev.event === 'down') notify.publish(fid, { type: 'netstatus', online: false, since: ev.since });
+      else {
+        fam.note(fid, null, 'outage', String(ev.minutes));
+        notify.publish(fid, { type: 'netstatus', online: true, minutes: ev.minutes });
+        notify.pushExternal({ title: 'AMAN', message: `انقطع الإنترنت ${ev.minutes} دقيقة ورجع / internet was down ${ev.minutes} min`, severity: 'low', tags: ['globe_with_meridians'] });
+      }
+    }, 60000).unref();
+  }
 
   return { server, port: addr.port, portalPort: portalServer?.address().port, dns: dnsHandle, blocklist, close: () => { server.close(); server.closeAllConnections?.(); portalServer?.close(); portalServer?.closeAllConnections?.(); dnsHandle?.close(); } };
 }

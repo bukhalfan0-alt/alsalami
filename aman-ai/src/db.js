@@ -104,6 +104,8 @@ CREATE TABLE IF NOT EXISTS activity (
   child_id INTEGER, ip TEXT, kind TEXT NOT NULL, detail TEXT, created_at INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_activity_family ON activity(family_id, created_at);
+CREATE TABLE IF NOT EXISTS infra_domains (ip TEXT NOT NULL, domain TEXT NOT NULL, first_seen INTEGER NOT NULL, last_seen INTEGER NOT NULL, PRIMARY KEY (ip, domain));
+CREATE TABLE IF NOT EXISTS outages (id INTEGER PRIMARY KEY, started_at INTEGER NOT NULL, ended_at INTEGER);
 CREATE TABLE IF NOT EXISTS child_apps (who TEXT NOT NULL, app TEXT NOT NULL, first_seen INTEGER NOT NULL, PRIMARY KEY (who, app));
 -- audio evidence: the clip around speech that raised an alert (guard mode), sealed with the family key
 CREATE TABLE IF NOT EXISTS alert_audio (
@@ -219,6 +221,7 @@ function getDb() {
   if (!lcols.has('mac')) db.exec('ALTER TABLE lan_clients ADD COLUMN mac TEXT');
   if (!lcols.has('room')) db.exec('ALTER TABLE lan_clients ADD COLUMN room TEXT');
   if (!lcols.has('vendor')) db.exec('ALTER TABLE lan_clients ADD COLUMN vendor TEXT');
+  if (!lcols.has('fw_checked')) db.exec('ALTER TABLE lan_clients ADD COLUMN fw_checked INTEGER');
   for (const [col, ty] of [['grp', 'TEXT'], ['infra_kind', 'TEXT'], ['ports', 'TEXT'], ['probed_at', 'INTEGER'], ['arp_seen', 'INTEGER'], ['offline_alerted', 'INTEGER']]) {
     if (!lcols.has(col)) db.exec(`ALTER TABLE lan_clients ADD COLUMN ${col} ${ty}`);
   }

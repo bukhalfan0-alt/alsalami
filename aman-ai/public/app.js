@@ -215,6 +215,7 @@
       if (S.me?.role === 'child') { toast(t('sos_ack'), 'ok'); const n = $('#sos-ack'); if (n) n.textContent = `${t('sos_ack')} (${a.by})`; }
     });
     es.addEventListener('report', () => toast(t('nav_reports') + ' ✓'));
+    es.addEventListener('netstatus', (ev) => { const d = JSON.parse(ev.data); if (!d.online) { Sound.play('high'); toast(t('ng_down_toast'), 'warn'); } else toast(t('ng_up_toast').replace('{m}', d.minutes), 'ok'); });
     es.addEventListener('family', (ev) => {
       const d = JSON.parse(ev.data); const p = (location.hash || '').split('/')[1];
       if (S.me?.role === 'child') { if (d.what === 'request_decided') { Sound.play('ok'); toast(t(d.status === 'approved' ? 'rq_ok' : 'rq_no').replace('{m}', d.minutes), d.status === 'approved' ? 'ok' : 'warn'); } if (d.what === 'bonus') { Sound.play('ok'); toast(t('rq_bonus').replace('{m}', d.minutes), 'ok'); } render(); return; }
@@ -946,7 +947,7 @@
 
   // ─── network ─────────────────────────────────────────────────
   async function viewNetwork() {
-    const [n, cons] = await Promise.all([api('GET', '/api/network'), api('GET', '/api/consents')]);
+    const [n, cons, ngd] = await Promise.all([api('GET', '/api/network'), api('GET', '/api/consents'), api('GET', '/api/netguard').catch(() => null)]);
     const domain = el('input', { placeholder: 'example.com', dir: 'ltr' });
     const checkOut = el('span');
     const ruleDomain = el('input', { placeholder: 'example.com', dir: 'ltr' });
@@ -955,6 +956,7 @@
     return el('div', { class: 'stack' },
       protectCard(n.protect),
       routerCard(n.protect),
+      ngd ? netguardCard(ngd) : null,
       portalCard(cons),
       icard('wifi', t('net_title'),
         el('div', { class: 'kv-grid' },
@@ -1120,7 +1122,7 @@
   const ACT_IC = { new_app: 'sparkles', late_night: 'moon', request: 'clock', bonus: 'gift' };
   function activityCard(f) {
     const kidName2 = (id) => S.children.find((c) => c.id === id)?.name || '';
-    const label = (a) => a.kind === 'new_app' ? t('act_new_app').replace('{app}', appLabel(a.detail)) : a.kind === 'late_night' ? t('act_late').replace('{dev}', a.detail || a.ip) : a.kind === 'request' ? t('rq_' + a.detail) : a.kind === 'bonus' ? (() => { const [m, why] = String(a.detail).split('|'); const k = 'rw_' + (why || 'reward'); return `${t('act_bonus')} +${m} ${t('m_short')} · ${t(k) !== k ? t(k) : why}`; })() : a.detail;
+    const label = (a) => a.kind === 'new_app' ? t('act_new_app').replace('{app}', appLabel(a.detail)) : a.kind === 'late_night' ? t('act_late').replace('{dev}', a.detail || a.ip) : a.kind === 'request' ? t('rq_' + a.detail) : a.kind === 'outage' ? t('act_outage').replace('{m}', a.detail) : a.kind === 'bonus' ? (() => { const [m, why] = String(a.detail).split('|'); const k = 'rw_' + (why || 'reward'); return `${t('act_bonus')} +${m} ${t('m_short')} · ${t(k) !== k ? t(k) : why}`; })() : a.detail;
     return icard('pulse', t('act_title'), f.activity.length ? el('ul', { class: 'act-list' }, f.activity.slice(0, 12).map((a) => el('li', { class: 'act-' + a.kind },
       el('span', { class: 'act-ic' }, ic(ACT_IC[a.kind] || 'info', 15)), el('span', { class: 'act-tx' }, el('strong', {}, kidName2(a.child_id)), ' ', label(a)), el('span', { class: 'muted small' }, ago(a.created_at))))) : el('p', { class: 'muted' }, t('act_none')));
   }
@@ -1188,6 +1190,34 @@
   }
 
   // Router security checklist (protection against break-ins from outside happens on the router)
+  function netguardCard(g) {
+    const sw = (checked, onchange) => el('label', { class: 'toggle' }, el('input', { type: 'checkbox', class: 'switch', checked, onchange: (e) => onchange(e.target.checked) }), el('span', { class: 'toggle-ui', 'aria-hidden': 'true' }));
+    const inet = g.internet;
+    const KIND = { router: '📡', camera: '📷', ap: '📶', switch: '🔀', nas: '🗄', smart: '💡', printer: '🖨' };
+    const feeds = el('div', { class: 'feed-list' }, g.feeds.map((f) => el('div', { class: 'sch-row' },
+      el('span', { class: 'sch-ic' }, ic(f.id === 'ads' ? 'eye' : 'shield', 18)),
+      el('div', { class: 'sch-tx' }, el('b', {}, L(f)),
+        el('span', { class: 'muted small' }, f.on ? (f.count ? t('ng_feed_count').replace('{n}', f.count.toLocaleString()) + (f.updated_at ? ' · ' + ago(f.updated_at) : '') : t('ng_feed_pending')) : t('ng_feed_off'), f.error ? el('span', { class: 'warn-tx' }, ' · ' + t('ng_feed_error')) : null)),
+      sw(f.on, async (on) => { try { await api('PUT', '/api/netguard/feeds/' + f.id, { on }); toast(t('saved'), 'ok'); setTimeout(render, 1500); } catch (e) { toast(errMsg(e), 'warn'); } }))));
+    const upd = btn(t('ng_update_now'), async () => { upd.disabled = true; try { const r = await api('POST', '/api/netguard/feeds/update'); toast(t('ng_updated').replace('{n}', r.blocklist_size.toLocaleString()), 'ok'); render(); } catch (e) { toast(errMsg(e), 'warn'); upd.disabled = false; } }, 'btn-ghost btn-sm', 'refresh');
+    const due = (x) => !x || Date.now() - x > g.fw_days * 86400000;
+    const gear = g.gear.length ? el('div', { class: 'gear-list' }, g.gear.map((d) => el('div', { class: 'gear' + (due(d.fw_checked) ? ' due' : '') },
+      el('span', { class: 'gear-ic' }, KIND[d.kind] || '🔌'),
+      el('div', { class: 'gear-tx' }, el('b', {}, d.name || d.ip), el('span', { class: 'muted small', dir: 'ltr' }, d.ip),
+        el('span', { class: 'small' }, d.fw_checked ? t('ng_fw_last').replace('{d}', ago(d.fw_checked)) : t('ng_fw_never')),
+        d.services ? el('span', { class: 'muted small' }, t('ng_services').replace('{n}', d.services)) : null),
+      due(d.fw_checked) ? btn(t('ng_fw_done'), async () => { await api('POST', '/api/lan/' + d.ip + '/fw-checked'); toast(t('saved'), 'ok'); render(); }, 'btn-ghost btn-sm', 'check') : el('span', { class: 'st st-on' }, '✓')))) : el('p', { class: 'muted small' }, t('ng_no_gear'));
+    return icard('shield', t('ng_title'),
+      el('p', { class: 'muted small' }, t('ng_help')),
+      el('div', { class: 'net-status ' + (inet.online ? 'on' : 'off') },
+        el('span', { class: 'ns-dot' }),
+        el('div', {}, el('b', {}, inet.online ? t('ng_online') : t('ng_offline')),
+          el('span', { class: 'muted small' }, [inet.latency_ms != null ? t('ng_latency').replace('{ms}', inet.latency_ms) : null, inet.uptime != null ? t('ng_uptime').replace('{p}', inet.uptime) : null, inet.slow ? t('ng_slow') : null].filter(Boolean).join(' · ') || t('ng_measuring'))),
+        inet.outages.length ? el('span', { class: 'pill' }, t('ng_outages').replace('{n}', inet.outages.length)) : null),
+      el('h3', { class: 'sub-title' }, t('ng_feeds')), feeds, el('div', { class: 'row-end' }, upd),
+      el('h3', { class: 'sub-title' }, t('ng_gear')), el('p', { class: 'muted small' }, t('ng_gear_help')), gear,
+      el('div', { class: 'note' }, ic('info', 14), ' ', g.gateway ? t('ng_gw_watch').replace('{ip}', g.gateway.ip) : t('ng_gw_wait')));
+  }
   function routerCard() {
     return icard('shieldCheck', t('router_title'), el('p', { class: 'muted' }, t('router_help')),
       el('ol', { class: 'steps' }, [1, 2, 3, 4, 5, 6, 7, 8].map((i) => el('li', {}, t('router_' + i)))),

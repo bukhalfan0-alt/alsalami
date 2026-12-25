@@ -9,7 +9,7 @@ const CATEGORY_LABELS = {
   adult: { ar: 'محتوى للبالغين', en: 'Adult content' },
   bedtime: { ar: 'وقت النوم (الإنترنت متوقف)', en: 'Bedtime (internet paused)' },
   paused: { ar: 'الإنترنت موقوف مؤقتاً من ولي الأمر', en: 'Internet paused by parent' },
-  study: { ar: 'وقت المذاكرة (أيام الدراسة)', en: 'Study time (school days)' }, prayer: { ar: 'وقت الصلاة — الألعاب ترجع بعد دقائق', en: 'Prayer time — games back in a few minutes' }, focus: { ar: 'وقت الدراسة (الألعاب والتواصل والفيديو متوقفة)', en: 'Study time (games, social and video paused)' },
+  ads: { ar: 'إعلانات ومتتبعات', en: 'Ads and trackers' }, study: { ar: 'وقت المذاكرة (أيام الدراسة)', en: 'Study time (school days)' }, prayer: { ar: 'وقت الصلاة — الألعاب ترجع بعد دقائق', en: 'Prayer time — games back in a few minutes' }, focus: { ar: 'وقت الدراسة (الألعاب والتواصل والفيديو متوقفة)', en: 'Study time (games, social and video paused)' },
   app_blocked: { ar: 'تطبيق محظور من ولي الأمر', en: 'App blocked by parent' },
   time_limit: { ar: 'انتهى وقت الألعاب اليوم', en: 'Daily game time used up' },
   bypass: { ar: 'محاولة تجاوز الحماية (DNS مشفّر / Private Relay)', en: 'Filter bypass (encrypted DNS / Private Relay)' },
@@ -25,7 +25,10 @@ const CATEGORY_LABELS = {
 const ALERT_CATEGORIES = new Set(['adult', 'phishing', 'malware', 'drugs', 'extremism', 'selfharm', 'anonchat']);
 
 class Blocklist {
-  constructor() { this.map = new Map(); this.source = null; }
+  constructor() { this.map = new Map(); this.source = null; this.layers = new Map(); }
+
+  /** A named list kept apart from the main one (daily feeds); null removes it. */
+  setLayer(name, set, cat) { if (!set || !set.size) this.layers.delete(name); else this.layers.set(name, { set, cat }); }
 
   loadFile(file) {
     this.source = file;
@@ -54,12 +57,13 @@ class Blocklist {
     while (d && d.includes('.')) {
       const c = this.map.get(d);
       if (c) return c;
+      for (const l of this.layers.values()) if (l.set.has(d)) return l.cat;
       d = d.slice(d.indexOf('.') + 1);
     }
     return null;
   }
 
-  get size() { return this.map.size; }
+  get size() { let n = this.map.size; for (const l of this.layers.values()) n += l.set.size; return n; }
 }
 
 /** Resolves allow/block for a family: parent rules beat the global list. */
