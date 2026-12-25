@@ -25,7 +25,7 @@ const SERVER_IP = detectServerIp();
 const LOCAL_IPS = new Set(['127.0.0.1', '::1', SERVER_IP, ...Object.values(os.networkInterfaces()).flat().map((a) => a && a.address).filter(Boolean)]);
 
 // ─── settings (global, stored in DB) ───────────────────────────────
-const DEFAULTS = { enabled: false, consent_days: 30, offline_hours: 24, safe_search: false, block_bypass: false, new_device_alerts: false, protect_since: null, escalate_minutes: 30, help_contact: '' };
+const DEFAULTS = { enabled: false, consent_days: 30, offline_hours: 24, safe_search: false, block_bypass: false, new_device_alerts: false, protect_since: null, escalate_minutes: 30, help_contact: '', guest_until: 0 };
 let cache = null;
 function settings() {
   if (cache) return cache;
@@ -54,6 +54,11 @@ function updateSettings(patch) {
     next.escalate_minutes = m; // 0 = disabled
   }
   if (patch.help_contact !== undefined) next.help_contact = String(patch.help_contact || '').slice(0, 64);
+  if (patch.guest_until !== undefined) {
+    const g = Number(patch.guest_until);
+    if (!Number.isFinite(g) || g < 0 || g > Date.now() + 7 * 86400000) throw Object.assign(new Error('invalid_guest_until'), { status: 400, code: 'invalid_guest_until' });
+    next.guest_until = Math.round(g);
+  }
   db.run("INSERT INTO settings (key, value) VALUES ('portal', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value", JSON.stringify(next));
   cache = next; allowCache.clear();
   return next;
@@ -67,8 +72,10 @@ function activeConsent(ip) {
   return db.get('SELECT * FROM consents WHERE ip = ? AND revoked_at IS NULL AND expires_at > ? ORDER BY id DESC LIMIT 1', cleanIp(ip), Date.now());
 }
 
+function guestActive() { return settings().guest_until > Date.now(); }
 function isAllowed(rawIp) {
   if (!settings().enabled) return true;
+  if (guestActive()) return true; // guest window: auto-admit everyone (still filtered), no captive portal
   const ip = cleanIp(rawIp);
   if (LOCAL_IPS.has(ip) || config.portal.exempt.includes(ip)) return true;
   const c = allowCache.get(ip);
@@ -112,4 +119,4 @@ function revoke(id, familyId) {
   return true;
 }
 
-module.exports = { POLICY_VERSION, SERVER_IP, settings, updateSettings, isAllowed, activeConsent, notePending, pendingList, recordConsent, revoke, cleanIp };
+module.exports = { POLICY_VERSION, SERVER_IP, settings, updateSettings, isAllowed, guestActive, activeConsent, notePending, pendingList, recordConsent, revoke, cleanIp };

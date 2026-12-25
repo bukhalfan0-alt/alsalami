@@ -121,13 +121,18 @@
   window.addEventListener('hashchange', () => { if (liveStop) liveStop(); }); // leaving the page always turns the microphone off
   window.addEventListener('hashchange', render);
 
+  const LANGS = ['ar', 'en', 'ur', 'hi'];
+  const RTL_LANGS = ['ar', 'ur'];
+  const LANG_SHORT = { ar: 'ع', en: 'EN', ur: 'اردو', hi: 'हि' };
   function applyLang() {
+    if (!LANGS.includes(S.lang)) S.lang = 'ar';
     document.documentElement.lang = S.lang;
-    document.documentElement.dir = S.lang === 'ar' ? 'rtl' : 'ltr';
+    document.documentElement.dir = RTL_LANGS.includes(S.lang) ? 'rtl' : 'ltr';
     document.title = t('app_full');
   }
+  function nextLang() { return LANGS[(LANGS.indexOf(S.lang) + 1) % LANGS.length]; }
   async function switchLang() {
-    S.lang = S.lang === 'ar' ? 'en' : 'ar';
+    S.lang = nextLang();
     localStorage.setItem('aman_lang', S.lang);
     applyLang();
     if (S.me) api('PATCH', '/api/me', { lang: S.lang }).catch(() => {});
@@ -154,7 +159,7 @@
         el('button', { type: 'button', class: 'tb-btn', title: Sound.on() ? t('sound_on') : t('sound_off'), 'aria-label': t('sound_title'), 'aria-pressed': String(Sound.on()),
           onclick: () => { localStorage.setItem('aman_sound', Sound.on() ? 'off' : 'on'); if (Sound.on()) Sound.play('ok', true); render(); } }, ic(Sound.on() ? 'volume' : 'volumeOff', 17)),
         el('button', { type: 'button', class: 'tb-btn', title: t('theme_' + theme()), 'aria-label': t('theme_title'), onclick: cycleTheme }, ic(theme() === 'dark' ? 'moon' : theme() === 'light' ? 'sun' : 'gauge', 17)),
-        el('button', { type: 'button', class: 'tb-btn tb-lang', title: t('lang_switch'), 'aria-label': t('lang_switch'), onclick: switchLang }, ic('languages', 17), el('span', {}, S.lang === 'ar' ? 'EN' : 'ع'))),
+        el('button', { type: 'button', class: 'tb-btn tb-lang', title: t('lang_switch'), 'aria-label': t('lang_switch'), onclick: switchLang }, ic('languages', 17), el('span', {}, LANG_SHORT[nextLang()]))),
         el('button', { type: 'button', class: 'tb-user', title: t('logout'), onclick: logout }, el('span', { class: 'tb-av' }, (S.me?.name || '?').trim().slice(0, 1)), el('span', { class: 'tb-name' }, S.me?.name || ''), ic('logout', 15))));
     app.append(el('div', { class: 'layout' }, nav, el('div', { class: 'main' }, top, el('main', { id: 'page', class: 'page' }, content))));
   }
@@ -1589,9 +1594,20 @@
       el('p', { class: 'muted small' }, t('help_contact_help')),
       el('div', { class: 'row gap wrap center' }, field(t('help_contact'), helpC),
         btn(t('save'), async () => { try { await api('PATCH', '/api/portal/settings', { help_contact: helpC.value.trim() }); toast(t('saved'), 'ok'); } catch (e) { toast(errMsg(e), 'warn'); } }, 'btn btn-primary')));
+    const gUntil = sys.portal.guest_until || 0;
+    const gActive = gUntil > Date.now();
+    const gLeft = gActive ? Math.max(1, Math.round((gUntil - Date.now()) / 60000)) : 0;
+    const setGuest = async (hours) => { try { await api('POST', '/api/guest', { hours }); toast(t('saved'), 'ok'); render(); } catch (e) { toast(errMsg(e), 'warn'); } };
+    const guestCard = icard('users', t('guest_title'),
+      el('p', { class: 'muted small' }, t('guest_help')),
+      gActive ? el('p', { class: 'ok' }, '🟢 ' + t('guest_on').replace('{m}', gLeft < 90 ? gLeft + ' ' + t('minutes_short') : Math.round(gLeft / 60) + ' ' + t('hours_short'))) : null,
+      el('div', { class: 'row gap wrap' },
+        [2, 4, 8].map((h) => btn(h + ' ' + t('hours_short'), () => setGuest(h), 'btn btn-sm' + (gActive ? ' btn-ghost' : ' btn-primary'))),
+        gActive ? btn(t('guest_stop'), () => setGuest(0), 'btn btn-sm btn-primary', 'x') : null));
     return el('div', { class: 'stack' },
       card(t('admit_title'), admitChoice(portalNow, false)),
       el('div', { class: 'grid-2' }, soundCard(), escCard),
+      guestCard,
       el('div', { class: 'grid-2' }, telegramCard(tg), screenCard(scr)),
       card(t('system_status'), el('div', { class: 'kv-grid' },
         kv(t('ollama'), el('span', { class: 'st ' + (sys.ollama.ok ? 'st-on' : 'st-off') }, `${sys.ollama.model} (${sys.ollama.mode})${sys.ollama.error ? ' — ' + sys.ollama.error : ''}`)),

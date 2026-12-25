@@ -226,6 +226,29 @@ test('2.8: child help line + help contact + image-shield engine muting', async (
   assert.equal((await req('GET', '/api/child/home', { jar: 'c1' })).data.help_contact, '+971500000000');
 });
 
+test('2.10: guest mode auto-admits + strict profile; language accepts ur/hi', async () => {
+  const portal = require('../src/portal');
+  // guest off: a never-consented IP is not allowed when portal is enabled
+  portal.updateSettings({ enabled: true, guest_until: 0 });
+  assert.equal(portal.isAllowed('192.168.77.77'), false);
+  assert.equal(portal.guestActive(), false);
+  // turn guest mode on for 2h via the API
+  const r = await req('POST', '/api/guest', { jar: 'p1', body: { hours: 2 } });
+  assert.equal(r.status, 200);
+  assert.ok(r.data.guest_until > Date.now());
+  assert.equal(portal.guestActive(), true);
+  assert.equal(portal.isAllowed('192.168.77.77'), true, 'visitor auto-admitted during guest window');
+  // stop guest mode
+  assert.equal((await req('POST', '/api/guest', { jar: 'p1', body: { hours: 0 } })).data.guest_until, 0);
+  assert.equal(portal.isAllowed('192.168.77.77'), false);
+  portal.updateSettings({ enabled: false });
+  // language preference accepts the new languages
+  assert.equal((await req('PATCH', '/api/me', { jar: 'p1', body: { lang: 'ur' } })).status, 200);
+  assert.equal((await req('PATCH', '/api/me', { jar: 'p1', body: { lang: 'hi' } })).status, 200);
+  assert.equal((await req('PATCH', '/api/me', { jar: 'p1', body: { lang: 'xx' } })).status, 400);
+  await req('PATCH', '/api/me', { jar: 'p1', body: { lang: 'ar' } });
+});
+
 test('privacy: risky excerpt encrypted at rest; safe messages never stored', async () => {
   require('../src/db').getDb().exec('PRAGMA wal_checkpoint(TRUNCATE)');
   const dir = process.env.AMAN_DATA_DIR;

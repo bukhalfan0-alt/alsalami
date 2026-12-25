@@ -17,7 +17,7 @@ const { startDnsServer } = require('./src/dns');
 const portal = require('./src/portal');
 const crypto = require('node:crypto');
 
-const VERSION = '2.9.0';
+const VERSION = '2.10.0';
 const MAX_JSON = 1024 * 1024;
 const MAX_AUDIO = 25 * 1024 * 1024;
 
@@ -256,7 +256,7 @@ route('GET', '/api/me', { auth: 'any' }, (req, res, ctx) => {
 });
 route('PATCH', '/api/me', { auth: 'any' }, async (req, res, ctx) => {
   const b = await readJson(req);
-  if (b.lang) db.run('UPDATE users SET lang = ? WHERE id = ?', oneOf(b.lang, 'lang', ['ar', 'en']), ctx.user.id);
+  if (b.lang) db.run('UPDATE users SET lang = ? WHERE id = ?', oneOf(b.lang, 'lang', ['ar', 'en', 'ur', 'hi']), ctx.user.id);
   if (b.new_password !== undefined) {
     if (ctx.user.role !== 'parent') throw new HttpError(403, 'forbidden');
     if (!C.verifySecret(String(b.current_password || ''), ctx.user.secret_hash)) throw new HttpError(401, 'invalid_credentials');
@@ -592,7 +592,7 @@ route('GET', '/api/network', { auth: 'parent' }, (req, res, ctx) => {
       const st = portal.settings();
       const list = lan.clients();
       return {
-        safe_search: st.safe_search, block_bypass: st.block_bypass, new_device_alerts: st.new_device_alerts, protect_since: st.protect_since, portal_enabled: st.enabled,
+        safe_search: st.safe_search, block_bypass: st.block_bypass, new_device_alerts: st.new_device_alerts, protect_since: st.protect_since, portal_enabled: st.enabled, guest_until: st.guest_until || 0,
         server_ip: portal.SERVER_IP, public_port: config.dns.publicPort, dns_on_53: config.dns.publicPort === 53 && Boolean(dnsState.running),
         active_last_hour: list.filter((c) => c.last_seen && Date.now() - c.last_seen < 3600000).length,
         unprotected: list.filter((c) => !c.protected).length,
@@ -1233,6 +1233,16 @@ route('PATCH', '/api/portal/settings', { auth: 'parent' }, async (req, res, ctx)
   S.audit(ctx.user.family_id, ctx.user.id, 'portal_settings', JSON.stringify(st), ctx.ip);
   return st;
 });
+// Guest / relatives mode: for N hours, visiting devices are auto-admitted AND filtered with a
+// strict safe profile (no captive-portal nag, safe search + bypass-block forced). hours=0 ends it.
+route('POST', '/api/guest', { auth: 'parent' }, async (req, res, ctx) => {
+  const b = await readJson(req);
+  const hours = Math.max(0, Math.min(48, Number(b.hours) || 0));
+  const until = hours > 0 ? Date.now() + hours * 3600000 : 0;
+  portal.updateSettings({ guest_until: until });
+  S.audit(ctx.user.family_id, ctx.user.id, hours > 0 ? 'guest_on' : 'guest_off', String(hours), ctx.ip);
+  return { ok: true, guest_until: until };
+});
 route('POST', '/api/consents/exempt', { auth: 'parent' }, async (req, res, ctx) => {
   const b = await readJson(req);
   const ip = str(b.ip, 'ip', { max: 45 });
@@ -1596,7 +1606,10 @@ async function start(opts = {}) {
           if (cv) return cv;
           if (v.blocked) return v;
           controls.noteUsage(ip, domain);
-          return lan.protectVerdict(domain, portal.settings()) || v;
+          // Guest mode: an unassigned (visitor) device gets a strict safe profile — safe search and
+          // bypass-blocking forced on — even if the home's base settings leave them off.
+          const prof = (portal.guestActive() && !dev && !exempt) ? { ...portal.settings(), safe_search: true, block_bypass: true } : portal.settings();
+          return lan.protectVerdict(domain, prof) || v;
         },
         resolveName,
         onEvent: (e) => {
