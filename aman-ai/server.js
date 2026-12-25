@@ -17,7 +17,7 @@ const { startDnsServer } = require('./src/dns');
 const portal = require('./src/portal');
 const crypto = require('node:crypto');
 
-const VERSION = '2.5.1';
+const VERSION = '2.5.2';
 const MAX_JSON = 1024 * 1024;
 const MAX_AUDIO = 25 * 1024 * 1024;
 
@@ -165,7 +165,7 @@ const route = (method, pattern, opts, handler) => {
 route('GET', '/api/health', {}, () => ({ ok: true, name: 'AMAN AI', version: VERSION }));
 route('GET', '/api/setup/status', {}, () => ({ needsSetup: !db.get('SELECT 1 FROM users LIMIT 1') }));
 route('GET', '/api/meta', {}, () => ({
-  categories: engine.CATEGORIES, stages: engine.STAGES, dns_categories: CATEGORY_LABELS, helplines: config.helplines, platforms: PLATFORMS,
+  version: VERSION, categories: engine.CATEGORIES, stages: engine.STAGES, dns_categories: CATEGORY_LABELS, helplines: config.helplines, platforms: PLATFORMS,
 }));
 
 route('POST', '/api/setup', {}, async (req, res, ctx) => {

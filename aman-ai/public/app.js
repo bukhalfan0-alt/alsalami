@@ -199,6 +199,8 @@
     if (S.es) return;
     const es = new EventSource(BASE + '/api/events');
     S.es = es;
+    // After AMAN is updated and restarted, the live link reconnects: if the version changed, load the new app files.
+    es.addEventListener('hello', () => { fetch(BASE + '/api/meta', { cache: 'no-store' }).then((r) => r.json()).then((m) => { if (S.meta?.version && m.version && m.version !== S.meta.version && !sessionStorage.getItem('aman_reloaded_' + m.version)) { sessionStorage.setItem('aman_reloaded_' + m.version, '1'); toast(t('updated_reload').replace('{v}', m.version), 'ok'); setTimeout(() => location.reload(), 1200); } }).catch(() => {}); });
     es.addEventListener('hello', () => { S.live = true; const l = $('.live'); if (l) { l.className = 'live on'; l.lastChild.textContent = t('live'); } });
     es.onerror = () => { S.live = false; const l = $('.live'); if (l) { l.className = 'live off'; l.lastChild.textContent = t('offline'); } };
     es.addEventListener('alert', (ev) => {
