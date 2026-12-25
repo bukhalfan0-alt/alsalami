@@ -189,6 +189,8 @@ function getDb() {
   const lcols = new Set(db.prepare('PRAGMA table_info(lan_clients)').all().map((c) => c.name));
   if (!lcols.has('name')) db.exec('ALTER TABLE lan_clients ADD COLUMN name TEXT');
   if (!lcols.has('child_id')) db.exec('ALTER TABLE lan_clients ADD COLUMN child_id INTEGER REFERENCES users(id) ON DELETE SET NULL');
+  if (!lcols.has('hostname')) db.exec('ALTER TABLE lan_clients ADD COLUMN hostname TEXT');
+  if (!lcols.has('mac')) db.exec('ALTER TABLE lan_clients ADD COLUMN mac TEXT');
   if (!cols.has('offline_alerted')) db.exec('ALTER TABLE devices ADD COLUMN offline_alerted INTEGER NOT NULL DEFAULT 0');
   // v1.2: consents.kind gained 'parent' — SQLite cannot alter a CHECK, so rebuild the table once
   const csql = db.prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'consents'").get()?.sql || '';

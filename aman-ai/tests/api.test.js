@@ -597,6 +597,23 @@ test('home network: devices seen on the network are listed as not protected unti
   assert.ok(r.data.protect.unprotected >= 2);
 });
 
+test('home network: "add every device" saves all neighbours; router-forwarding marks them protected via router', async () => {
+  let r = await req('POST', '/api/lan/discover', { jar: 'p1' });
+  assert.equal(r.status, 200, JSON.stringify(r.data));
+  assert.equal(r.data.found, 2);
+  assert.equal(r.data.gateway, '10.77.0.254');
+  assert.equal(r.data.via_router, false);
+  // the router starts forwarding the whole home's DNS to AMAN
+  require('../src/lan').noteClient('10.77.0.254');
+  r = await req('GET', '/api/network', { jar: 'p1' });
+  assert.equal(r.data.protect.via_router, true);
+  const cl = r.data.protect.clients;
+  assert.ok(cl.find((c) => c.ip === '10.77.0.254').router);
+  const d = cl.find((c) => c.ip === '10.77.0.50');
+  assert.ok(d.protected && d.via_router, 'device behind the router counts as protected');
+  assert.equal(r.data.protect.unprotected, 0);
+});
+
 test('live listen: browser 16 kHz WAV chunk is transcribed without ffmpeg; silence hallucinations dropped', async () => {
   const n = 16000; const b = Buffer.alloc(44 + n * 2);
   b.write('RIFF', 0); b.writeUInt32LE(36 + n * 2, 4); b.write('WAVE', 8); b.write('fmt ', 12); b.writeUInt32LE(16, 16);

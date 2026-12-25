@@ -40,12 +40,13 @@ function noteClient(rawIp, now = Date.now()) {
 
 /** Readable name for an address: linked device → consent name → unknown. */
 function nameOf(ip) {
-  const l = db.get('SELECT l.name, l.child_id, u.name AS child_name FROM lan_clients l LEFT JOIN users u ON u.id = l.child_id WHERE l.ip = ?', ip);
+  const l = db.get('SELECT l.name, l.hostname, l.child_id, u.name AS child_name FROM lan_clients l LEFT JOIN users u ON u.id = l.child_id WHERE l.ip = ?', ip);
   const d = db.get('SELECT d.name, d.child_id, u.name AS child_name FROM devices d LEFT JOIN users u ON u.id = d.child_id WHERE d.ip = ? ORDER BY d.last_seen DESC LIMIT 1', ip);
   if (l?.name || d) return { name: l?.name || d.name, child_name: d?.child_name || l?.child_name || null, child_id: d?.child_id ?? l?.child_id ?? null };
   if (l?.child_id) return { name: null, child_name: l.child_name, child_id: l.child_id };
   const c = db.get('SELECT name, kind FROM consents WHERE ip = ? AND revoked_at IS NULL ORDER BY accepted_at DESC LIMIT 1', ip);
-  return c ? { name: c.name, child_name: null, child_id: null } : { name: null, child_name: null, child_id: null };
+  if (c) return { name: c.name, child_name: null, child_id: null };
+  return { name: l?.hostname || null, child_name: null, child_id: null };
 }
 
 // Devices this computer can see on the home network, from the kernel's neighbour (ARP) table.
@@ -73,18 +74,69 @@ function neighbours() {
 // Phones/tablets/new laptops use a private (random) Wi-Fi address: 2nd hex digit is 2, 6, A or E.
 const randomMac = (mac) => /^.[26ae]/i.test(mac || '');
 
+// The router forwards the whole home's lookups to AMAN (router WAN DNS = this server):
+// every device behind it is filtered, even though AMAN only sees the router's address.
+function viaRouter(gw = gateway(), now = Date.now()) {
+  if (!gw) return false;
+  const r = db.get('SELECT last_seen, queries FROM lan_clients WHERE ip = ?', gw);
+  return Boolean(r && r.queries > 0 && now - r.last_seen < 3600000);
+}
+
 function clients(sinceMs = 7 * 86400000) {
   const gw = gateway();
+  const routed = viaRouter(gw);
   const near = new Map(neighbours().map((n) => [n.ip, n.mac]));
-  const out = db.all('SELECT ip, first_seen, last_seen, queries FROM lan_clients WHERE last_seen > ? ORDER BY last_seen DESC LIMIT 200', Date.now() - sinceMs)
-    .map((c) => ({ ...c, ...nameOf(c.ip), mac: near.get(c.ip) || null, protected: c.queries > 0 && Date.now() - c.last_seen < 86400000 }));
+  const out = db.all('SELECT ip, first_seen, last_seen, queries, mac AS saved_mac, (queries > 0) AS direct FROM lan_clients WHERE last_seen > ? OR name IS NOT NULL OR child_id IS NOT NULL OR hostname IS NOT NULL ORDER BY last_seen DESC LIMIT 300', Date.now() - sinceMs)
+    .map(({ saved_mac, direct, ...c }) => {
+      const own = Boolean(direct) && Date.now() - c.last_seen < 86400000;
+      const via = !own && routed && c.ip !== gw;
+      return { ...c, ...nameOf(c.ip), mac: near.get(c.ip) || saved_mac || null, router: c.ip === gw, protected: own || via, via_router: via };
+    });
   const known = new Set(out.map((c) => c.ip));
   for (const [ip, mac] of near) {
     if (known.has(ip) || ip === gw) continue;
-    out.push({ ip, mac, first_seen: null, last_seen: null, queries: 0, ...nameOf(ip), protected: false });
+    out.push({ ip, mac, first_seen: null, last_seen: null, queries: 0, ...nameOf(ip), router: false, protected: routed, via_router: routed });
   }
   return out.map((c) => ({ ...c, private_mac: randomMac(c.mac) }))
     .sort((a, b) => (b.protected - a.protected) || ((b.last_seen || 0) - (a.last_seen || 0)) || a.ip.localeCompare(b.ip, undefined, { numeric: true }));
 }
 
-module.exports = { SAFE, BYPASS, protectVerdict, isPrivate, noteClient, nameOf, clients, neighbours, gateway };
+// "Add every device at home": wake up the neighbour table for the whole /24 (one tiny UDP
+// packet to the discard port of each address — no scanning of services), then save every
+// device found, with the name the router's DHCP gave it (reverse lookup at the router).
+const dgram = require('node:dgram');
+const dnsP = require('node:dns').promises;
+async function discover({ wait = 2500 } = {}) {
+  const self = process.env.AMAN_SERVER_IP || '';
+  const m = self.match(/^(\d+\.\d+\.\d+)\.\d+$/);
+  if (m && isPrivate(self) && !process.env.AMAN_ARP_FILE) {
+    const sock = dgram.createSocket('udp4');
+    sock.on('error', () => {});
+    const ping = Buffer.from([0]);
+    for (let i = 1; i < 255; i++) sock.send(ping, 9, `${m[1]}.${i}`, () => {});
+    await new Promise((r) => setTimeout(r, wait));
+    sock.close();
+  }
+  const gw = gateway();
+  const list = neighbours().filter((n) => n.ip !== gw);
+  let resolver = null;
+  if (gw) { resolver = new dnsP.Resolver({ timeout: 1200, tries: 1 }); resolver.setServers([gw]); }
+  const now = Date.now();
+  let added = 0, named = 0;
+  for (const n of list) {
+    let host = null;
+    if (resolver) {
+      try {
+        const names = await resolver.reverse(n.ip);
+        host = (names[0] || '').replace(/\.(lan|local|home|router\.asus\.com|asus\.com)\.?$/i, '').replace(/\.$/, '').slice(0, 60) || null;
+      } catch {}
+    }
+    const r = db.run('INSERT INTO lan_clients (ip, first_seen, last_seen, queries, mac, hostname) VALUES (?,?,?,0,?,?) ON CONFLICT(ip) DO NOTHING', n.ip, now, now, n.mac, host);
+    if (r.changes) added++;
+    else db.run('UPDATE lan_clients SET mac = ?, hostname = COALESCE(?, hostname) WHERE ip = ?', n.mac, host, n.ip);
+    if (host) named++;
+  }
+  return { found: list.length, added, named, via_router: viaRouter(gw), gateway: gw };
+}
+
+module.exports = { SAFE, BYPASS, protectVerdict, isPrivate, noteClient, nameOf, clients, neighbours, gateway, viaRouter, discover };

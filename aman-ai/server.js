@@ -17,7 +17,7 @@ const { startDnsServer } = require('./src/dns');
 const portal = require('./src/portal');
 const crypto = require('node:crypto');
 
-const VERSION = '1.5.1';
+const VERSION = '1.6.0';
 const MAX_JSON = 1024 * 1024;
 const MAX_AUDIO = 25 * 1024 * 1024;
 
@@ -514,6 +514,7 @@ route('GET', '/api/network', { auth: 'parent' }, (req, res, ctx) => {
         server_ip: portal.SERVER_IP, public_port: config.dns.publicPort, dns_on_53: config.dns.publicPort === 53 && Boolean(dnsState.running),
         active_last_hour: list.filter((c) => c.last_seen && Date.now() - c.last_seen < 3600000).length,
         unprotected: list.filter((c) => !c.protected).length,
+        via_router: lan.viaRouter(),
         clients: list,
       };
     })(),
@@ -546,6 +547,17 @@ route('PATCH', '/api/lan/:ip', { auth: 'parent' }, async (req, res, ctx) => {
   controls.forgetIp(ip);
   S.audit(ctx.user.family_id, ctx.user.id, 'home_device', `${ip} ${name ?? ''} ${child ?? ''}`, ctx.ip);
   return { ip, ...lan.nameOf(ip) };
+});
+let gwCache = { at: 0, ip: null };
+function gatewayIp(now = Date.now()) {
+  if (now - gwCache.at > 60000) gwCache = { at: now, ip: lan.gateway() };
+  return gwCache.ip;
+}
+route('POST', '/api/lan/discover', { auth: 'parent' }, async (req, res, ctx) => {
+  rateLimit('discover:' + ctx.user.family_id, 4, 60000);
+  const r = await lan.discover();
+  S.audit(ctx.user.family_id, ctx.user.id, 'home_devices_added', `${r.found} found, ${r.added} new`, ctx.ip);
+  return r;
 });
 route('GET', '/api/usage', { auth: 'parent' }, () => {
   controls.tick();
@@ -1130,13 +1142,16 @@ async function start(opts = {}) {
         host: config.dns.host, port: config.dns.port, upstream: config.dns.upstream, upstreamPort: config.dns.upstreamPort,
         decide: (domain, ip) => {
           if (lan.noteClient(ip)) newDevice(ip);
-          if (!portal.isAllowed(ip)) { portal.notePending(ip); return { portal: portal.SERVER_IP }; }
+          // The router forwarding the whole home's lookups is never sent to the consent page or
+          // given per-device rules (that would cut off every device behind it at once).
+          const isRouter = ip === gatewayIp();
+          if (!isRouter && !portal.isAllowed(ip)) { portal.notePending(ip); return { portal: portal.SERVER_IP }; }
           const dev = S.deviceByIp(ip);
           if (dev) S.touchDevice(dev);
           const fid = dev?.family_id || db.get('SELECT id FROM families ORDER BY id LIMIT 1')?.id;
           const v = decide(blocklist, familyRules(fid), domain);
           if (v.reason === 'allow') { controls.noteUsage(ip, domain); return v; } // parent's allow rule wins
-          const cv = controls.verdict(domain, ip); // bedtime, blocked apps, daily game limit
+          const cv = isRouter ? null : controls.verdict(domain, ip); // bedtime, blocked apps, daily game limit
           if (cv) return cv;
           if (v.blocked) return v;
           controls.noteUsage(ip, domain);
@@ -1169,6 +1184,8 @@ async function start(opts = {}) {
     if (delta > 0 && fid) S.bumpStats(fid, 0, 'dns_queries', delta);
   }, 60000);
   const hb = setInterval(notify.heartbeat, 25000);
+  const discoverTick = setInterval(() => lan.discover().catch(() => {}), 30 * 60000); discoverTick.unref();
+  setTimeout(() => lan.discover().catch(() => {}), 15000).unref();
   const usageTick = setInterval(() => { try { controls.tick(); } catch (e) { console.error('[aman] usage', e); } }, 20000);
   const jobs = setInterval(() => S.scheduledJobs().catch((e) => console.error('[aman] jobs', e)), 3600000);
   // The offline/tamper watch needs the home network to use AMAN's DNS (port 53 + router setting);
