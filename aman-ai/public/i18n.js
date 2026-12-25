@@ -71,7 +71,7 @@ window.I18N = {
     dl_trust_title: 'ما الذي يفعله البرنامج — بشفافية', dl_trust_1: 'لا يحتوي أي برنامج تجسس مخفي، وكل ما يفعله ظاهر للمستخدم ويمكن إلغاؤه.', dl_trust_2: 'لا يتجاوز تشفير التطبيقات ولا صلاحيات نظام التشغيل.', dl_trust_3: 'يضبط DNS على سيرفر المنزل فقط لحجب المواقع الضارة.', dl_trust_4: 'يشرح للطفل الحماية بلغة تناسب عمره، ولا تُرفع محادثاته لأي جهة خارجية.',
 
     live: 'مباشر', offline: 'غير متصل', enable_notif: 'تفعيل الإشعارات', notif_on: 'الإشعارات مفعّلة',
-    kpi_open: 'تنبيهات مفتوحة', kpi_critical: 'حرجة جديدة', kpi_analyzed: 'رسائل حُلّلت (7 أيام)', kpi_blocked: 'مواقع حُظرت (7 أيام)',
+    kpi_suspicious: 'مواقع مشبوهة (7 أيام)', kpi_blocked_lookups: 'محاولة حُظرت', kpi_open: 'تنبيهات مفتوحة', kpi_critical: 'حرجة جديدة', kpi_analyzed: 'رسائل حُلّلت (7 أيام)', kpi_blocked: 'مواقع حُظرت (7 أيام)',
     alerts_7d: 'التنبيهات خلال 7 أيام', by_category: 'حسب نوع الخطر', recent_alerts: 'آخر التنبيهات', no_alerts: 'لا توجد تنبيهات 🎉', children: 'الأطفال', no_children: 'أضف طفلاً للبدء',
     sev_none: 'آمن', sev_low: 'منخفض', sev_medium: 'متوسط', sev_high: 'مرتفع', sev_critical: 'حرج',
     st_new: 'جديد', st_ack: 'تمت المراجعة', st_resolved: 'تم الحل', all: 'الكل', status: 'الحالة', severity: 'الخطورة', category: 'النوع',
@@ -198,7 +198,7 @@ window.I18N = {
     dl_trust_title: 'What the software does — transparently', dl_trust_1: 'No hidden spyware: everything it does is visible to the user and reversible.', dl_trust_2: 'It never bypasses app encryption or operating-system permissions.', dl_trust_3: 'It only points DNS to the home server to block harmful sites.', dl_trust_4: 'It explains protection to the child in age-appropriate words, and never uploads their chats to outside parties.',
 
     live: 'Live', offline: 'Offline', enable_notif: 'Enable notifications', notif_on: 'Notifications on',
-    kpi_open: 'Open alerts', kpi_critical: 'New critical', kpi_analyzed: 'Messages analysed (7d)', kpi_blocked: 'Sites blocked (7d)',
+    kpi_suspicious: 'Suspicious sites (7 days)', kpi_blocked_lookups: 'blocked attempts', kpi_open: 'Open alerts', kpi_critical: 'New critical', kpi_analyzed: 'Messages analysed (7d)', kpi_blocked: 'Sites blocked (7d)',
     alerts_7d: 'Alerts, last 7 days', by_category: 'By risk type', recent_alerts: 'Recent alerts', no_alerts: 'No alerts 🎉', children: 'Children', no_children: 'Add a child to start',
     sev_none: 'Safe', sev_low: 'Low', sev_medium: 'Medium', sev_high: 'High', sev_critical: 'Critical',
     st_new: 'New', st_ack: 'Reviewed', st_resolved: 'Resolved', all: 'All', status: 'Status', severity: 'Severity', category: 'Type',

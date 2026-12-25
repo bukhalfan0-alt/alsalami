@@ -516,3 +516,7 @@ body { background: radial-gradient(900px 500px at 100% -10%, rgba(20, 184, 166, 
 .site-link code { word-break: break-all; font-size: .85rem; }
 .chip.on { background: var(--brand, #0f9d8a); color: #fff; }
 .sites-table td { vertical-align: top; }
+.kpi-link { display: flex; flex-direction: column; text-decoration: none; color: inherit; border-radius: 16px; }
+.kpi-link .kpi { flex: 1; }
+.kpi-link:hover .kpi, .kpi-link:focus-visible .kpi { outline: 2px solid var(--brand, #0f9d8a); outline-offset: -2px; }
+.kpi-sub { margin-top: .2rem; }

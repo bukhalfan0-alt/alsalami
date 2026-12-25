@@ -17,7 +17,7 @@ const { startDnsServer } = require('./src/dns');
 const portal = require('./src/portal');
 const crypto = require('node:crypto');
 
-const VERSION = '1.10.0';
+const VERSION = '1.10.1';
 const MAX_JSON = 1024 * 1024;
 const MAX_AUDIO = 25 * 1024 * 1024;
 
@@ -375,6 +375,7 @@ route('GET', '/api/dashboard', { auth: 'parent' }, async (req, res, ctx) => {
     critical_open: db.get("SELECT COUNT(*) n FROM alerts WHERE family_id = ? AND status = 'new' AND severity = 'critical'", fid).n,
     analyzed_7d: days.reduce((a, d) => a + d.analyzed, 0),
     dns_blocked_7d: days.reduce((a, d) => a + d.dns_blocked, 0),
+    suspicious_sites_7d: db.get("SELECT COUNT(DISTINCT domain) n FROM dns_events WHERE family_id = ? AND created_at > ? AND category NOT IN ('bedtime','app_blocked','time_limit','bypass')", fid, Date.now() - 7 * 86400000).n,
   };
   const recent = db.all('SELECT * FROM alerts WHERE family_id = ? ORDER BY created_at DESC LIMIT 8', fid).map((r) => S.alertView(r));
   return { children, by_category: byCategory, days, totals, recent };

@@ -240,7 +240,7 @@
   // ─── dashboard ───────────────────────────────────────────────
   async function viewDashboard() {
     const [d, sys] = await Promise.all([api('GET', '/api/dashboard'), api('GET', '/api/system').catch(() => null)]);
-    const kpi = (icon, label, value, cls = '') => el('div', { class: 'kpi ' + cls }, el('div', { class: 'kpi-ic' }, ic(icon, 22)), el('div', {}, el('div', { class: 'kpi-value' }, String(value)), el('div', { class: 'kpi-label' }, label)));
+    const kpi = (icon, label, value, cls = '', sub = null) => el('div', { class: 'kpi ' + cls }, el('div', { class: 'kpi-ic' }, ic(icon, 22)), el('div', {}, el('div', { class: 'kpi-value' }, String(value)), el('div', { class: 'kpi-label' }, label), sub ? el('div', { class: 'kpi-sub muted small' }, sub) : null));
     const threat = d.totals.critical_open ? 'critical' : d.totals.open ? 'watch' : 'safe';
     const layer = (icon, name, ok, detail) => el('li', { class: 'layer ' + (ok === true ? 'ok' : ok === false ? 'off' : 'warn') },
       el('span', { class: 'layer-ic' }, ic(icon, 20)), el('span', { class: 'layer-tx' }, el('strong', {}, name), el('small', {}, detail)),
@@ -259,7 +259,7 @@
         el('div', { class: 'hero-text' },
           el('span', { class: 'hero-kicker' }, ic('activity', 14), t('protection_center')),
           el('h2', {}, t('status_' + threat)),
-          el('p', {}, `${d.children.length} ${t('children_protected')} · ${d.totals.analyzed_7d} ${t('kpi_analyzed')} · ${d.totals.dns_blocked_7d} ${t('kpi_blocked')}`),
+          el('p', {}, `${d.children.length} ${t('children_protected')} · ${d.totals.analyzed_7d} ${t('kpi_analyzed')} · ${d.totals.suspicious_sites_7d} ${t('kpi_suspicious')}`),
           el('div', { class: 'row gap wrap' }, el('a', { class: 'btn btn-light btn-sm', href: '#/alerts' }, ic('bell', 16), t('nav_alerts')), el('a', { class: 'btn btn-glass btn-sm', href: '#/network' }, ic('wifi', 16), t('nav_network'))))),
       layers.length ? el('ul', { class: 'layers' }, layers) : null);
     return el('div', { class: 'stack' },
@@ -268,7 +268,7 @@
         kpi('bell', t('kpi_open'), d.totals.open, d.totals.open ? 'kpi-warn' : ''),
         kpi('octagon', t('kpi_critical'), d.totals.critical_open, d.totals.critical_open ? 'kpi-crit' : ''),
         kpi('message', t('kpi_analyzed'), d.totals.analyzed_7d, 'kpi-info'),
-        kpi('globe', t('kpi_blocked'), d.totals.dns_blocked_7d, 'kpi-net')),
+        el('a', { href: '#/sites', class: 'kpi-link', title: t('nav_sites') }, kpi('globe', t('kpi_suspicious'), d.totals.suspicious_sites_7d, 'kpi-net', `${d.totals.dns_blocked_7d} ${t('kpi_blocked_lookups')} ›`))),
       icard('users', t('children'), d.children.length ? el('div', { class: 'child-grid' }, d.children.map((c) =>
         el('a', { class: 'child-card', href: '#/child/' + c.id },
           el('div', { class: 'avatar' }, c.avatar),
