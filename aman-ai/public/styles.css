@@ -795,3 +795,16 @@ body.kiosk { background: #0b1f24; }
 /* 2.8: child help-line + talk card */
 .talk-card textarea { width: 100%; margin: .4rem 0; }
 hr.soft { border: none; border-top: 1px solid var(--line, #e5e7eb); margin: .8rem 0; }
+
+/* 2.9: proposal / impact page */
+.pitch-kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: .8rem; }
+.kpi { display: flex; flex-direction: column; gap: .15rem; padding: .9rem 1rem; border-radius: .7rem; background: var(--card-2, #f3f4f6); }
+:root[data-theme="dark"] .kpi { background: #1f2937; }
+.kpi-ic { color: var(--accent, #0FA3A3); }
+.kpi b { font-size: 1.7rem; line-height: 1.1; }
+.kpi-l { font-weight: 600; font-size: .9rem; }
+.roadmap { display: grid; gap: .7rem; }
+.road-step { display: flex; gap: .8rem; align-items: flex-start; }
+.road-n { flex: 0 0 auto; width: 1.9rem; height: 1.9rem; border-radius: 50%; display: grid; place-items: center; font-weight: 700; color: #fff; background: #0F2A3F; }
+:root[data-theme="dark"] .road-n { background: #0FA3A3; }
+.pitch-head h2 { display: flex; align-items: center; gap: .4rem; }

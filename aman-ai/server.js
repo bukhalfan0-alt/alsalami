@@ -17,7 +17,7 @@ const { startDnsServer } = require('./src/dns');
 const portal = require('./src/portal');
 const crypto = require('node:crypto');
 
-const VERSION = '2.8.0';
+const VERSION = '2.9.0';
 const MAX_JSON = 1024 * 1024;
 const MAX_AUDIO = 25 * 1024 * 1024;
 
@@ -396,6 +396,44 @@ route('GET', '/api/dashboard', { auth: 'parent' }, async (req, res, ctx) => {
   };
   const recent = db.all('SELECT * FROM alerts WHERE family_id = ? ORDER BY created_at DESC LIMIT 8', fid).map((r) => S.alertView(r));
   return { children, by_category: byCategory, days, totals, recent };
+});
+
+// Impact metrics for the proposal / pilot report (ideas 6-9). Aggregates only — no message content.
+function impactMetrics(fid) {
+  const fb = db.get("SELECT COALESCE(SUM(verdict='tp'),0) tp, COALESCE(SUM(verdict='fp'),0) fp FROM feedback WHERE family_id = ?", fid);
+  const reviewed = fb.tp + fb.fp;
+  const precision = reviewed ? fb.tp / reviewed : null;
+  // response time: median(acked_at - created_at) over acknowledged alerts
+  const resp = db.all('SELECT (acked_at - created_at) d FROM alerts WHERE family_id = ? AND acked_at IS NOT NULL AND acked_at >= created_at ORDER BY d', fid).map((r) => r.d);
+  const median = resp.length ? resp[Math.floor((resp.length - 1) / 2)] : null;
+  const sev = {};
+  for (const r of db.all('SELECT severity, COUNT(*) n FROM alerts WHERE family_id = ? GROUP BY severity', fid)) sev[r.severity] = r.n;
+  const st = db.get('SELECT COALESCE(SUM(analyzed),0) analyzed, COALESCE(SUM(dns_queries),0) q, COALESCE(SUM(dns_blocked),0) blocked FROM stats WHERE family_id = ?', fid);
+  const devices = db.get('SELECT COUNT(*) n FROM lan_clients').n;
+  const protectedN = db.get('SELECT COUNT(*) n FROM lan_clients WHERE queries > 0').n;
+  const since = portal.settings().protect_since;
+  return {
+    reviewed, true_positive: fb.tp, false_positive: fb.fp, precision,
+    median_response_ms: median,
+    alerts_total: Object.values(sev).reduce((a, b) => a + b, 0), alerts_by_severity: sev,
+    escalations: db.get('SELECT COUNT(*) n FROM alerts WHERE family_id = ? AND escalated_at IS NOT NULL', fid).n,
+    resolved: db.get("SELECT COUNT(*) n FROM alerts WHERE family_id = ? AND status = 'resolved'", fid).n,
+    analyzed: st.analyzed, dns_queries: st.q, dns_blocked: st.blocked,
+    devices_seen: devices, devices_protected: protectedN, coverage: devices ? protectedN / devices : null,
+    children: db.get("SELECT COUNT(*) n FROM users WHERE family_id = ? AND role = 'child'", fid).n,
+    protect_since: since, days_active: since ? Math.max(1, Math.round((Date.now() - since) / 86400000)) : null,
+  };
+}
+route('GET', '/api/impact', { auth: 'parent' }, (req, res, ctx) => impactMetrics(ctx.user.family_id));
+// Anonymized study export: aggregate numbers only, no names, IPs, or message content.
+route('GET', '/api/impact/study', { auth: 'parent' }, (req, res, ctx) => {
+  const m = impactMetrics(ctx.user.family_id);
+  S.audit(ctx.user.family_id, ctx.user.id, 'impact_study_export', null, ctx.ip);
+  return {
+    report: 'AMAN home pilot — anonymized aggregate metrics', version: VERSION,
+    generated_at: new Date().toISOString(), note: 'No personal data, device identifiers, or message content is included.',
+    metrics: m,
+  };
 });
 
 // ─── Analysis (parent tool) ───────────────────────────────────────

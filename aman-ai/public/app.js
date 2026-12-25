@@ -115,7 +115,7 @@
 
   // ─── routing ─────────────────────────────────────────────────
   const PARENT_NAV = [
-    ['dashboard', 'radar'], ['alerts', 'bell'], ['sites', 'globe'], ['children', 'users'], ['analyze', 'scan'], ['network', 'wifi'], ['map', 'home'], ['time', 'clock'], ['devices', 'devices'], ['reports', 'chart'], ['integrations', 'plug'], ['download', 'download'], ['settings', 'sliders'],
+    ['dashboard', 'radar'], ['alerts', 'bell'], ['sites', 'globe'], ['children', 'users'], ['analyze', 'scan'], ['network', 'wifi'], ['map', 'home'], ['time', 'clock'], ['devices', 'devices'], ['reports', 'chart'], ['pitch', 'file'], ['integrations', 'plug'], ['download', 'download'], ['settings', 'sliders'],
   ];
   function go(hash) { if (location.hash !== hash) location.hash = hash; else render(); }
   window.addEventListener('hashchange', () => { if (liveStop) liveStop(); }); // leaving the page always turns the microphone off
@@ -176,7 +176,7 @@
       }
       if (S.me.role === 'child') return viewKid();
       S.children = await api('GET', '/api/children');
-      const views = { download: viewDownload, dashboard: viewDashboard, alerts: viewAlerts, incident: viewIncident, children: viewChildren, child: viewChild, analyze: viewAnalyze, network: viewNetwork, sites: viewSites, map: viewMap, time: viewTime, devices: viewDevices, integrations: viewIntegrations, reports: viewReports, weekly: viewWeekly, settings: viewSettings };
+      const views = { download: viewDownload, dashboard: viewDashboard, alerts: viewAlerts, incident: viewIncident, children: viewChildren, child: viewChild, analyze: viewAnalyze, network: viewNetwork, sites: viewSites, map: viewMap, time: viewTime, devices: viewDevices, integrations: viewIntegrations, reports: viewReports, weekly: viewWeekly, pitch: viewPitch, settings: viewSettings };
       const v = views[page] || viewDashboard;
       const navFor = { child: 'children', weekly: 'reports', incident: 'alerts' };
       shell(views[page] ? (navFor[page] || page) : 'dashboard', el('div', { class: 'loading' }, t('loading')));
@@ -566,6 +566,67 @@
         ex.message ? el('div', {}, el('h4', {}, t('excerpt')), el('div', { class: 'inc-evidence' }, (ex.context || []).map((c) => el('p', { class: 'muted small' }, c)), el('p', {}, suspect ? el('b', {}, suspect + ': ') : null, ex.message.text))) : null,
         ex.domain ? el('div', {}, el('h4', {}, t('excerpt')), el('p', {}, el('code', { class: 'mono' }, ex.domain))) : null,
         el('p', { class: 'inc-foot muted small' }, t('inc_foot'))));
+  }
+
+  // ─── proposal / impact page (ideas 6-9: metrics, roadmap, legal, study) ───
+  async function viewPitch() {
+    const P = (ar, en) => (S.lang === 'ar' ? ar : en);
+    let m = {};
+    try { m = await api('GET', '/api/impact'); } catch { /* empty */ }
+    const pct = (x) => (x == null ? '—' : Math.round(x * 100) + '%');
+    const dur = (ms) => { if (ms == null) return '—'; const s = Math.round(ms / 1000); return s < 90 ? s + 's' : Math.round(s / 60) + 'm'; };
+    const kpi = (icn, val, label, sub) => el('div', { class: 'kpi' }, el('span', { class: 'kpi-ic' }, ic(icn, 20)), el('b', {}, String(val)), el('span', { class: 'kpi-l' }, label), sub ? el('small', { class: 'muted' }, sub) : null);
+    const kpis = el('div', { class: 'pitch-kpis' },
+      kpi('check', pct(m.precision), P('دقة التنبيهات', 'Alert precision'), P(`${m.true_positive || 0} صحيح / ${m.false_positive || 0} خاطئ`, `${m.true_positive || 0} true / ${m.false_positive || 0} false`)),
+      kpi('clock', dur(m.median_response_ms), P('زمن استجابة ولي الأمر', 'Parent response time'), P('الوسيط', 'median')),
+      kpi('wifi', pct(m.coverage), P('تغطية الأجهزة', 'Device coverage'), `${m.devices_protected || 0}/${m.devices_seen || 0}`),
+      kpi('bell', m.alerts_total || 0, P('إجمالي التنبيهات', 'Total alerts'), P(`${m.resolved || 0} تمت معالجتها`, `${m.resolved || 0} resolved`)),
+      kpi('alert', m.escalations || 0, P('تنبيهات مُصعّدة', 'Escalated alerts')),
+      kpi('scan', (m.analyzed || 0).toLocaleString(), P('رسائل حُلّلت', 'Messages analysed')),
+      kpi('globe', (m.dns_blocked || 0).toLocaleString(), P('مواقع محظورة', 'Sites blocked')),
+      kpi('users', m.children || 0, P('أطفال محميّون', 'Children protected'), m.days_active ? P(`${m.days_active} يوم تشغيل`, `${m.days_active} days live`) : null));
+
+    const phase = (n, title, body) => el('div', { class: 'road-step' }, el('span', { class: 'road-n' }, String(n)), el('div', {}, el('b', {}, title), el('p', { class: 'muted small' }, body)));
+    const roadmap = card(P('خارطة طريق التوسّع', 'Expansion roadmap'),
+      el('div', { class: 'roadmap' },
+        phase(1, P('المنزل (الحالي)', 'Home (current)'), P('تجربة في منزل واحد: حماية الشبكة، التحليل، التنبيهات، الحراسة الصوتية.', 'Single-home pilot: network protection, analysis, alerts, audio guard.')),
+        phase(2, P('الحيّ / المجمّع', 'Neighborhood / compound'), P('عدة منازل بلوحة لكل أسرة، وتقارير مجمّعة بلا بيانات شخصية.', 'Several homes, a dashboard per family, aggregate reports with no personal data.')),
+        phase(3, P('المدرسة', 'School'), P('حماية شبكة المدرسة، تنبيه المرشد الطلابي، تكامل مع سياسات الوزارة.', 'School-network protection, counselor alerts, alignment with ministry policy.')),
+        phase(4, P('وطني', 'National'), P('منصة وطنية اختيارية للأسر، مع إشراف جهة مختصة ومعايير خصوصية موحّدة.', 'An opt-in national platform for families, with oversight and unified privacy standards.'))));
+
+    const law = (name, how) => el('tr', {}, el('th', {}, name), el('td', {}, how));
+    const compliance = el('section', { class: 'card' }, el('h3', {}, ic('shield', 18), ' ', P('التوافق القانوني (الإمارات)', 'Legal compliance (UAE)')),
+      el('table', { class: 'inc-table' }, el('tbody', {},
+        law(P('قانون مكافحة الجرائم الإلكترونية', 'Cybercrime Law'), P('لا تسجيل خفيّ ولا تنصّت: كل استماع ظاهر وبموافقة، وشريط أحمر دائم.', 'No covert recording or interception: all listening is visible and consented, with a permanent red banner.')),
+        law(P('حماية البيانات الشخصية', 'Personal Data Protection'), P('كل البيانات تبقى داخل المنزل ومشفّرة (AES-256)، ولا تُرسل لأي جهة خارجية.', 'All data stays inside the home, encrypted (AES-256); nothing is sent to any external party.')),
+        law(P('حقوق الطفل (قانون وديمة)', "Child Rights (Wadeema's Law)"), P('الحماية مشروحة للطفل حسب عمره، وله زر استغاثة وزر "أبغى أتكلم".', 'Protection is explained to the child by age; the child has an SOS and an "I want to talk" button.')),
+        law(P('تشفير التطبيقات', 'App encryption'), P('لا يُكسر تشفير واتساب/سناب ولا تُتجاوز صلاحيات النظام إطلاقاً.', 'WhatsApp/Snap encryption is never broken and OS permissions are never bypassed.')))));
+
+    const notDo = card(P('ما لا يفعله النظام عمداً', 'What the system deliberately does not do'),
+      el('ul', { class: 'reasons' }, [
+        P('لا تسجيل صوت خفيّ على أجهزة الأطفال.', 'No covert audio recording on children\u2019s devices.'),
+        P('لا قراءة للرسائل المشفّرة في واتساب أو سناب.', 'No reading of encrypted WhatsApp/Snap messages.'),
+        P('لا رفع لأي محتوى إلى خوادم خارجية.', 'No upload of any content to external servers.'),
+        P('القرار النهائي دائماً بشري — النظام ينبّه فقط.', 'The final decision is always human — the system only alerts.'),
+      ].map((x) => el('li', {}, x))));
+
+    const study = async () => {
+      try {
+        const data = await api('GET', '/api/impact/study');
+        const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
+        const a = el('a', { href: URL.createObjectURL(blob), download: 'aman-study.json' });
+        document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+        toast(t('saved'), 'ok');
+      } catch (e) { toast(errMsg(e), 'warn'); }
+    };
+    return el('div', { class: 'stack pitch' },
+      el('div', { class: 'row gap wrap no-print' },
+        btn(P('تصدير دراسة مجهّلة (JSON)', 'Export anonymized study (JSON)'), study, 'btn btn-ghost', 'download'),
+        btn(t('print') + ' / PDF', () => window.print(), 'btn btn-primary', 'printer')),
+      el('section', { class: 'card pitch-head' }, el('h2', {}, ic('shield', 22), ' ', P('أمان — مؤشر الأثر والمقترح', 'AMAN — impact & proposal')),
+        el('p', { class: 'muted' }, P('أرقام فعلية من التجربة المنزلية الحالية. البيانات التفصيلية تبقى داخل المنزل؛ هذه الصفحة تعرض مجاميع فقط.', 'Live figures from the current home pilot. Detailed data stays in the home; this page shows aggregates only.'))),
+      card(P('مؤشرات الأثر', 'Impact metrics'), kpis),
+      roadmap, compliance, notDo);
   }
 
   // ─── children ────────────────────────────────────────────────
