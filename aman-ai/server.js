@@ -17,7 +17,7 @@ const { startDnsServer } = require('./src/dns');
 const portal = require('./src/portal');
 const crypto = require('node:crypto');
 
-const VERSION = '2.5.2';
+const VERSION = '2.5.3';
 const MAX_JSON = 1024 * 1024;
 const MAX_AUDIO = 25 * 1024 * 1024;
 

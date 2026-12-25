@@ -772,3 +772,5 @@ body.kiosk { background: #0b1f24; }
 .gg-ic { font-size: 1.3rem; }
 .gear-group[open] > summary { border-bottom: 1px solid var(--border); margin-bottom: .5rem; }
 .pill.warn { background: #fff7ed; color: #b45309; } .pill.ok { background: #dcfce7; color: #15803d; }
+
+.feed-err { display: block; color: var(--text-2); font-size: .72rem; word-break: break-all; margin-top: .1rem; }

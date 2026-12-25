@@ -1204,7 +1204,7 @@
     const feeds = el('div', { class: 'feed-list' }, g.feeds.map((f) => el('div', { class: 'sch-row' },
       el('span', { class: 'sch-ic' }, ic(f.id === 'ads' ? 'eye' : 'shield', 18)),
       el('div', { class: 'sch-tx' }, el('b', {}, L(f)),
-        el('span', { class: 'muted small' }, f.on ? (f.count ? t('ng_feed_count').replace('{n}', f.count.toLocaleString()) + (f.updated_at ? ' · ' + ago(f.updated_at) : '') : t('ng_feed_pending')) : t('ng_feed_off'), f.error ? el('span', { class: 'warn-tx' }, ' · ' + t('ng_feed_error')) : null)),
+        el('span', { class: 'muted small' }, f.on ? (f.count ? t('ng_feed_count').replace('{n}', f.count.toLocaleString()) + (f.updated_at ? ' · ' + ago(f.updated_at) : '') : t('ng_feed_pending')) : t('ng_feed_off'), f.error ? el('span', { class: 'warn-tx', title: f.error }, ' · ' + t('ng_feed_error')) : null, f.error ? el('small', { class: 'feed-err', dir: 'ltr' }, f.error) : null)),
       sw(f.on, async (on) => { try { await api('PUT', '/api/netguard/feeds/' + f.id, { on }); toast(t('saved'), 'ok'); setTimeout(render, 1500); } catch (e) { toast(errMsg(e), 'warn'); } }))));
     const upd = btn(t('ng_update_now'), async () => { upd.disabled = true; try { const r = await api('POST', '/api/netguard/feeds/update'); const bad = Object.entries(r.result).filter(([, v]) => v === 'error').map(([k]) => k); toast(bad.length ? t('ng_update_partial').replace('{l}', bad.join(', ')) : t('ng_updated').replace('{n}', r.blocklist_size.toLocaleString()), bad.length ? 'warn' : 'ok'); render(); } catch (e) { toast(errMsg(e), 'warn'); upd.disabled = false; } }, 'btn-ghost btn-sm', 'refresh');
     const due = (x) => !x || Date.now() - x > g.fw_days * 86400000;

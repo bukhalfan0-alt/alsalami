@@ -13,7 +13,7 @@ const config = require('./config');
 
 // ── 1. daily lists ──
 const FEEDS = {
-  threats: { cat: 'malware', url: 'https://urlhaus.abuse.ch/downloads/hostfile/', kind: 'hosts', def: true, ar: 'برمجيات خبيثة (URLhaus)', en: 'Malware (URLhaus)' },
+  threats: { cat: 'malware', url: 'https://urlhaus.abuse.ch/downloads/hostfile/', mirrors: ['https://malware-filter.gitlab.io/malware-filter/urlhaus-filter-hosts.txt', 'https://curbengh.github.io/malware-filter/urlhaus-filter-hosts.txt'], kind: 'hosts', def: true, ar: 'برمجيات خبيثة (URLhaus)', en: 'Malware (URLhaus)' },
   phishing: { cat: 'phishing', url: 'https://openphish.com/feed.txt', kind: 'urls', def: true, ar: 'تصيّد واحتيال (OpenPhish)', en: 'Phishing (OpenPhish)' },
   ads: { cat: 'ads', url: 'https://raw.githubusercontent.com/StevenBlack/hosts/master/hosts', kind: 'hosts', def: false, ar: 'إعلانات ومتتبعات (StevenBlack)', en: 'Ads and trackers (StevenBlack)' },
 };
@@ -64,14 +64,23 @@ async function updateFeeds(blocklist, { force = false } = {}) {
     if (!s[name].on) { res[name] = 'off'; continue; }
     if (!force && s[name].updated_at && Date.now() - s[name].updated_at < 20 * 3600000) { res[name] = 'fresh'; continue; }
     try {
-      const r = await fetch(feedUrl(name), { signal: AbortSignal.timeout(60000), headers: { 'user-agent': 'aman-home/1.0' } });
-      if (!r.ok) throw new Error('HTTP ' + r.status);
-      const set = parseFeed(await r.text(), f.kind);
-      if (set.size < 1) throw new Error('empty list');
+      // main source first, then mirrors (a test override replaces all of them)
+      const urls = process.env['AMAN_FEED_' + name.toUpperCase() + '_URL'] ? [feedUrl(name)] : [f.url, ...(f.mirrors || [])];
+      let set = null; const errs = [];
+      for (const u of urls) {
+        try {
+          const r = await fetch(u, { signal: AbortSignal.timeout(60000), headers: { 'user-agent': 'Mozilla/5.0 (aman-home)' } });
+          if (!r.ok) throw new Error('HTTP ' + r.status);
+          const got = parseFeed(await r.text(), f.kind);
+          if (got.size < 1) throw new Error('empty list');
+          set = got; break;
+        } catch (e) { errs.push(`${new URL(u).hostname}: ${e.cause?.code || e.message}`); }
+      }
+      if (!set) throw new Error(errs.join(' | '));
       fs.writeFileSync(path.join(feedDir(), name + '.txt'), [...set].join('\n'));
       s[name] = { ...s[name], updated_at: Date.now(), count: set.size, error: null };
       res[name] = set.size;
-    } catch (e) { s[name] = { ...s[name], error: String(e.message || e).slice(0, 120) }; res[name] = 'error'; }
+    } catch (e) { s[name] = { ...s[name], error: String(e.message || e).slice(0, 300) }; res[name] = 'error'; }
   }
   saveFeedSettings(s);
   loadFeeds(blocklist);
