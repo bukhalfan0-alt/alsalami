@@ -722,6 +722,63 @@ test('quick pause and study time; home safety score', async () => {
   assert.ok(r.data.checks.find((c) => c.id === 'dns53'));
 });
 
+test('family: weekend/holiday limits, rewards, child requests, study window, prayer times, activity, mood', async () => {
+  const controls = require('../src/controls'); const fam = require('../src/family'); const db2 = db();
+  const kid = (await req('GET', '/api/children', { jar: 'p1' })).data.find((c) => c.username === 'hamdan');
+  const ip = '10.77.0.61';
+  await req('PATCH', '/api/lan/' + ip, { jar: 'p1', body: { child_id: kid.id } }); controls.forgetIp(ip);
+  db2.run("INSERT INTO usage (ip, day, app, minutes) VALUES (?,?,?,40) ON CONFLICT(ip, day, app) DO UPDATE SET minutes = 40", ip, fam.dayOf(), 'roblox');
+  controls.flush();
+  const used = controls.gameMinutesToday(kid.id); const lim = Math.max(5, used - 10); // 10 minutes over the limit
+  let r = await req('PUT', '/api/controls/' + kid.id, { jar: 'p1', body: { bedtime: { on: false }, blocked: [], game_limit: lim, game_limit_weekend: lim } });
+  assert.equal(r.status, 200, JSON.stringify(r.data)); assert.equal(r.data.game_limit_weekend, lim);
+  assert.equal(controls.verdict('www.roblox.com', ip)?.category, 'time_limit', 'over the limit');
+  // reward from the parent
+  r = await req('POST', '/api/family/bonus', { jar: 'p1', body: { child_id: kid.id, minutes: 15, reason: 'واجب' } });
+  assert.equal(r.status, 200); assert.equal(r.data.today, 15);
+  controls.flush();
+  assert.equal(controls.verdict('www.roblox.com', ip), null, 'reward minutes extend the limit');
+  assert.equal((await req('POST', '/api/family/bonus', { jar: 'p1', body: { child_id: kid.id, minutes: 9999 } })).status, 400);
+  // child asks for more time; parent approves 20
+  r = await req('POST', '/api/child/request', { jar: 'c1', body: { kind: 'more_time' } });
+  assert.equal(r.status, 200, JSON.stringify(r.data)); const rid = r.data.id;
+  assert.equal((await req('POST', '/api/child/request', { jar: 'c1', body: { kind: 'free_robux' } })).status, 400);
+  assert.equal((await req('POST', '/api/family/bonus', { jar: 'c1', body: { child_id: kid.id, minutes: 60 } })).status, 403, 'a child cannot grant itself time');
+  r = await req('GET', '/api/child/time', { jar: 'c1' });
+  assert.equal(r.data.limit, lim); assert.equal(r.data.bonus, 15); assert.equal(r.data.requests[0].status, 'pending');
+  r = await req('POST', '/api/family/requests/' + rid, { jar: 'p1', body: { approve: true, minutes: 20 } });
+  assert.equal(r.data.status, 'approved');
+  assert.equal((await req('POST', '/api/family/requests/' + rid, { jar: 'p1', body: { approve: false } })).status, 409);
+  assert.equal(fam.bonusToday(kid.id), 35);
+  // holiday mode uses the weekend limit every day
+  await req('PUT', '/api/controls/' + kid.id, { jar: 'p1', body: { game_limit: 30, game_limit_weekend: 120 } });
+  r = await req('PUT', '/api/family/schedule', { jar: 'p1', body: { vacation: true, prayer: { on: true, minutes: 20 }, ramadan: true, ramadan_shift: 90 } });
+  assert.equal(r.data.vacation, true); assert.equal(r.data.prayer.minutes, 20);
+  assert.equal(controls.effectiveLimit(controls.ruleFor(kid.id)), 120);
+  r = await req('GET', '/api/family', { jar: 'p1' });
+  assert.equal(r.data.day_type, 'holiday');
+  assert.match(r.data.prayer_times.maghrib, /^\d\d:\d\d$/);
+  assert.ok(r.data.today.find((t) => t.child_id === kid.id).left > 0);
+  assert.ok(r.data.requests.length && r.data.bonus.length && r.data.mood.length);
+  await req('PUT', '/api/family/schedule', { jar: 'p1', body: { vacation: false, prayer: { on: false }, ramadan: false } });
+  // Dubai prayer times are close to the published ones (25 Dec: Maghrib about 17:37)
+  const pt = fam.prayerTimes('2026-12-25');
+  assert.ok(Math.abs((+pt.maghrib.slice(0, 2) * 60 + +pt.maghrib.slice(3)) - (17 * 60 + 37)) <= 5, pt.maghrib);
+  // study window on school days stops games, social and video only
+  if (fam.dayType() === 'school') {
+    const now = fam.hmOf(); const later = fam.shiftHm(now, 60); const before = fam.shiftHm(now, -1);
+    await req('PUT', '/api/controls/' + kid.id, { jar: 'p1', body: { game_limit: 0, study: { on: true, from: before, to: later } } });
+    assert.equal(controls.verdict('www.tiktok.com', ip)?.category, 'study');
+    assert.equal(controls.verdict('classroom.google.com', ip), null);
+  }
+  await req('DELETE', '/api/controls/' + kid.id, { jar: 'p1' });
+  // activity helpers: first use once, late night once per night
+  assert.equal(fam.firstUse('c' + kid.id, 'roblox'), true); assert.equal(fam.firstUse('c' + kid.id, 'roblox'), false);
+  assert.equal(fam.lateOnce('10.77.0.63'), true); assert.equal(fam.lateOnce('10.77.0.63'), false);
+  assert.equal((await req('GET', '/api/family', { jar: 'c1' })).status, 403);
+  await req('PATCH', '/api/lan/' + ip, { jar: 'p1', body: { child_id: null } }); controls.forgetIp(ip);
+});
+
 test('served under /aman/ (Tailscale Serve / reverse proxy): pages, API and same-origin check work', async () => {
   let r = await fetch(base + '/aman', { redirect: 'manual' });
   assert.equal(r.status, 301); assert.equal(r.headers.get('location'), '/aman/');

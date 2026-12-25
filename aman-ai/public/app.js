@@ -215,6 +215,13 @@
       if (S.me?.role === 'child') { toast(t('sos_ack'), 'ok'); const n = $('#sos-ack'); if (n) n.textContent = `${t('sos_ack')} (${a.by})`; }
     });
     es.addEventListener('report', () => toast(t('nav_reports') + ' ✓'));
+    es.addEventListener('family', (ev) => {
+      const d = JSON.parse(ev.data); const p = (location.hash || '').split('/')[1];
+      if (S.me?.role === 'child') { if (d.what === 'request_decided') { Sound.play('ok'); toast(t(d.status === 'approved' ? 'rq_ok' : 'rq_no').replace('{m}', d.minutes), d.status === 'approved' ? 'ok' : 'warn'); } if (d.what === 'bonus') { Sound.play('ok'); toast(t('rq_bonus').replace('{m}', d.minutes), 'ok'); } render(); return; }
+      if (d.what === 'request') { Sound.play('medium'); toast(`${S.children.find((c) => c.id === d.child_id)?.name || ''} ${t('rq_' + d.kind)}`, 'info'); }
+      else if (d.what === 'late_night' || d.what === 'new_app') Sound.play('low');
+      if (['dashboard', '', undefined, 'time'].includes(p)) render();
+    });
     es.addEventListener('pause', () => { Sound.play('ok'); const p = (location.hash || '').split('/')[1]; if (['dashboard', '', undefined, 'time'].includes(p)) render(); });
     es.addEventListener('device_paired', (ev) => { const d = JSON.parse(ev.data); toast(`${t('device_paired_toast')}: ${d.child_name} (${d.kind})`, 'ok'); const p = (location.hash || '').split('/')[1]; if (['devices', 'child', 'network'].includes(p)) render(); });
     es.addEventListener('device_online', (ev) => { const d = JSON.parse(ev.data); Sound.play('ok'); toast(`${t('device_back_online')}: ${d.device}`, 'ok'); });
@@ -277,7 +284,8 @@
 
   // ─── dashboard ───────────────────────────────────────────────
   async function viewDashboard() {
-    const [d, sys, ctl, sec] = await Promise.all([api('GET', '/api/dashboard'), api('GET', '/api/system').catch(() => null), api('GET', '/api/controls').catch(() => null), api('GET', '/api/security').catch(() => null)]);
+    const [d, sys, ctl, sec, fm] = await Promise.all([api('GET', '/api/dashboard'), api('GET', '/api/system').catch(() => null), api('GET', '/api/controls').catch(() => null), api('GET', '/api/security').catch(() => null), api('GET', '/api/family').catch(() => null)]);
+    if (fm) APPS_META = fm.apps;
     const kpi = (icon, label, value, cls = '', sub = null) => el('div', { class: 'kpi ' + cls }, el('div', { class: 'kpi-ic' }, ic(icon, 22)), el('div', {}, el('div', { class: 'kpi-value' }, String(value)), el('div', { class: 'kpi-label' }, label), sub ? el('div', { class: 'kpi-sub muted small' }, sub) : null));
     const threat = d.totals.critical_open ? 'critical' : d.totals.open ? 'watch' : 'safe';
     const layer = (icon, name, ok, detail) => el('li', { class: 'layer ' + (ok === true ? 'ok' : ok === false ? 'off' : 'warn') },
@@ -303,6 +311,7 @@
     return el('div', { class: 'stack' },
       hero,
       el('div', { class: 'grid-2 dash-top' }, ctl ? quickControl(ctl) : null, sec ? safetyScore(sec) : null),
+      fm ? el('div', { class: 'grid-2' }, familyToday(fm), activityCard(fm)) : null,
       el('div', { class: 'kpis' },
         kpi('bell', t('kpi_open'), d.totals.open, d.totals.open ? 'kpi-warn' : ''),
         kpi('octagon', t('kpi_critical'), d.totals.critical_open, d.totals.critical_open ? 'kpi-crit' : ''),
@@ -316,6 +325,7 @@
       el('div', { class: 'grid-2' },
         icard('chart', t('alerts_7d'), barChart(d.days.map((x) => ({ label: x.day.slice(5), value: x.alerts })))),
         icard('radar', t('by_category'), d.by_category.length ? hbars(d.by_category.map((x) => ({ label: catLabel(x.category), value: x.n, icon: AmanIcon.CATEGORY[x.category] }))) : el('p', { class: 'muted' }, t('no_alerts')))),
+      fm && fm.mood.length ? moodCard(fm) : null,
       icard('activity', t('recent_alerts'), d.recent.length ? el('div', { class: 'alert-list' }, d.recent.map((a) => alertRow(a, true))) : el('p', { class: 'muted' }, t('no_alerts'))));
   }
 
@@ -970,7 +980,7 @@
 
   // ── Time & games: AI analysis, time online, home devices, internet rules per child ──
   async function viewTime() {
-    const [u, c, n] = await Promise.all([api('GET', '/api/usage'), api('GET', '/api/controls'), api('GET', '/api/network')]);
+    const [u, c, n, f] = await Promise.all([api('GET', '/api/usage'), api('GET', '/api/controls'), api('GET', '/api/network'), api('GET', '/api/family')]);
     const appName = (id) => { const a = u.apps.find((x) => x.id === id); return a ? (S.lang === 'ar' ? a.ar : a.en) : id; };
     const mins = (m) => m >= 60 ? `${Math.floor(m / 60)} ${t('h_short')} ${m % 60} ${t('m_short')}` : `${m} ${t('m_short')}`;
     // per child today: total online minutes and apps
@@ -1024,19 +1034,26 @@
       const from = el('input', { type: 'time', value: r.bedtime.from, class: 'input-sm' });
       const to = el('input', { type: 'time', value: r.bedtime.to, class: 'input-sm' });
       const lim = el('input', { type: 'number', min: 0, max: 1440, step: 15, value: r.game_limit, class: 'input-sm' });
+      const limW = el('input', { type: 'number', min: 0, max: 1440, step: 15, value: r.game_limit_weekend || 0, class: 'input-sm' });
+      const st = r.study || { on: false, from: '16:00', to: '19:00' };
+      const stOn = el('input', { type: 'checkbox', checked: st.on, class: 'switch' });
+      const stFrom = el('input', { type: 'time', value: st.from, class: 'input-sm' });
+      const stTo = el('input', { type: 'time', value: st.to, class: 'input-sm' });
       const checks = u.apps.map((a) => el('label', { class: 'app-chk' }, el('input', { type: 'checkbox', value: a.id, checked: r.blocked.includes(a.id) }), ' ', S.lang === 'ar' ? a.ar : a.en));
       const groups = ['game', 'social', 'video', 'chat', 'vpn'].map((ty) => el('div', { class: 'app-group' }, el('h4', {}, t('apptype_' + ty)), el('div', { class: 'app-grid' }, checks.filter((_, i) => u.apps[i].type === ty))));
       const save = async () => {
         try {
           const blocked = checks.map((l) => l.querySelector('input')).filter((i) => i.checked).map((i) => i.value);
-          await api('PUT', '/api/controls/' + key, { bedtime: { on: on.checked, from: from.value, to: to.value }, game_limit: Number(lim.value) || 0, blocked });
+          await api('PUT', '/api/controls/' + key, { bedtime: { on: on.checked, from: from.value, to: to.value }, game_limit: Number(lim.value) || 0, game_limit_weekend: Number(limW.value) || 0, study: { on: stOn.checked, from: stFrom.value, to: stTo.value }, blocked });
           toast(t('saved'), 'ok'); sessionStorage.setItem('aman_rules_for', key); render();
         } catch (e) { toast(errMsg(e), 'warn'); }
       };
       box.replaceChildren(
         el('div', { class: 'kv-grid' },
           el('div', { class: 'kv' }, el('span', { class: 'muted' }, t('bedtime')), el('div', { class: 'row gap center wrap' }, el('label', { class: 'toggle' }, on, el('span', { class: 'toggle-ui', 'aria-hidden': 'true' })), t('from'), from, t('to'), to)),
-          el('div', { class: 'kv' }, el('span', { class: 'muted' }, t('game_limit')), el('div', { class: 'row gap center' }, lim, t('m_short'), el('span', { class: 'muted small' }, t('zero_no_limit'))))),
+          el('div', { class: 'kv' }, el('span', { class: 'muted' }, t('game_limit')), el('div', { class: 'row gap center' }, lim, t('m_short'), el('span', { class: 'muted small' }, t('zero_no_limit')))),
+          el('div', { class: 'kv' }, el('span', { class: 'muted' }, t('game_limit_weekend')), el('div', { class: 'row gap center' }, limW, t('m_short'), el('span', { class: 'muted small' }, t('weekend_hint')))),
+          el('div', { class: 'kv' }, el('span', { class: 'muted' }, t('study_window')), el('div', { class: 'row gap center wrap' }, el('label', { class: 'toggle' }, stOn, el('span', { class: 'toggle-ui', 'aria-hidden': 'true' })), t('from'), stFrom, t('to'), stTo, el('span', { class: 'muted small' }, t('study_hint'))))),
         el('h4', {}, ic('ban', 15), ' ', t('blocked_apps')), ...groups,
         grp ? el('p', { class: 'muted small' }, ic('info', 13), ' ', grp.custom ? t('grp_custom') : t('grp_preset')) : null,
         el('div', { class: 'row gap' }, btn(t('save'), save, 'btn btn-primary', 'check'),
@@ -1045,6 +1062,7 @@
     target.addEventListener('change', drawRules); drawRules();
 
     return el('div', { class: 'stack' },
+      scheduleCard(f),
       icard('sparkles', t('ai_title'), el('p', { class: 'muted' }, t('ai_help')), el('div', { class: 'row gap center wrap' }, aiTarget, btn(t('ai_run'), runAi, 'btn btn-primary', 'sparkles')), aiOut),
       icard('clock', t('time_today'), kids.length ? el('div', { class: 'kid-usage' }, kids.map((k) => el('div', { class: 'card inner' },
         el('h3', {}, k.name, ' · ', el('span', { class: 'muted' }, mins(k.today))),
@@ -1056,6 +1074,71 @@
         el('tbody', {}, n.protect.clients.map(devRow)))) : el('p', { class: 'muted' }, t('no_home_devices'))),
       icard('shield', t('rules_title'), el('p', { class: 'muted' }, t('rules_help')), el('div', { class: 'row gap center' }, el('span', {}, t('rules_for')), target), box));
   }
+
+  // ─── family schedule: school days / weekend / holiday, Ramadan, prayer times ───
+  const PRAYERS = ['fajr', 'dhuhr', 'asr', 'maghrib', 'isha'];
+  function scheduleCard(f) {
+    const s = f.schedule;
+    const put = async (b) => { try { await api('PUT', '/api/family/schedule', b); toast(t('saved'), 'ok'); render(); } catch (e) { toast(errMsg(e), 'warn'); } };
+    const sw = (checked, onchange) => el('label', { class: 'toggle' }, el('input', { type: 'checkbox', class: 'switch', checked, onchange: (e) => onchange(e.target.checked) }), el('span', { class: 'toggle-ui', 'aria-hidden': 'true' }));
+    const row = (icon, title, help, control) => el('div', { class: 'sch-row' }, el('span', { class: 'sch-ic' }, ic(icon, 18)), el('div', { class: 'sch-tx' }, el('strong', {}, title), el('span', { class: 'muted small' }, help)), control);
+    const shift = el('select', { class: 'input-sm', onchange: (e) => put({ ramadan_shift: Number(e.target.value) }) }, [30, 60, 90, 120].map((m) => el('option', { value: m, selected: s.ramadan_shift === m }, `+${m} ${t('m_short')}`)));
+    const pm = el('select', { class: 'input-sm', onchange: (e) => put({ prayer: { minutes: Number(e.target.value) } }) }, [10, 15, 20, 30].map((m) => el('option', { value: m, selected: s.prayer.minutes === m }, `${m} ${t('m_short')}`)));
+    return icard('calendar', t('sch_title'),
+      el('div', { class: 'day-type' }, el('span', { class: 'pill dt-' + f.day_type }, t('dt_' + f.day_type)), el('span', { class: 'muted small' }, t('sch_daytype_help'))),
+      row('sun', t('sch_vacation'), t('sch_vacation_help'), sw(s.vacation, (v) => put({ vacation: v }))),
+      row('moon', t('sch_ramadan'), t('sch_ramadan_help'), el('div', { class: 'row gap center' }, s.ramadan ? shift : null, sw(s.ramadan, (v) => put({ ramadan: v })))),
+      row('clock', t('sch_prayer'), t('sch_prayer_help'), el('div', { class: 'row gap center' }, s.prayer.on ? pm : null, sw(s.prayer.on, (v) => put({ prayer: { on: v } })))),
+      s.prayer.on ? el('div', { class: 'prayer-times' }, PRAYERS.map((k) => el('div', { class: 'pt' + (f.prayer_now?.prayer === k ? ' now' : '') + (k === 'fajr' && !s.prayer.fajr ? ' off' : '') }, el('span', {}, t('pr_' + k)), el('b', { dir: 'ltr' }, f.prayer_times[k]))),
+        el('label', { class: 'check small' }, el('input', { type: 'checkbox', checked: s.prayer.fajr, onchange: (e) => put({ prayer: { fajr: e.target.checked } }) }), ' ', t('sch_fajr'))) : null,
+      row('moon', t('sch_late'), t('sch_late_help'), sw(s.late_alerts, (v) => put({ late_alerts: v }))),
+      row('sparkles', t('sch_newapp'), t('sch_newapp_help'), sw(s.new_app_alerts, (v) => put({ new_app_alerts: v }))));
+  }
+
+  // ─── today: time left, rewards, children's requests ───
+  function familyToday(f) {
+    const mins = (m) => `${m} ${t('m_short')}`;
+    const act = async (fn) => { try { await fn(); toast(t('saved'), 'ok'); render(); } catch (e) { toast(errMsg(e), 'warn'); } };
+    const pending = f.requests.filter((r) => r.status === 'pending');
+    const kidName2 = (id) => S.children.find((c) => c.id === id)?.name || '';
+    return icard('gift', t('ft_title'),
+      pending.length ? el('div', { class: 'req-list' }, pending.map((r) => el('div', { class: 'req' },
+        el('span', { class: 'req-ic' }, { more_time: '⏳', homework: '📚', reading: '📖', chores: '🧹' }[r.kind] || '⏳'),
+        el('div', { class: 'req-tx' }, el('strong', {}, `${kidName2(r.child_id)} ${t('rq_' + r.kind)}`), el('span', { class: 'muted small' }, `${ago(r.created_at)} · ${t('ft_asks')} ${mins(r.minutes)}`)),
+        el('div', { class: 'row gap' }, btn(`${t('ft_approve')} +${r.minutes}`, () => act(() => api('POST', '/api/family/requests/' + r.id, { approve: true })), 'btn btn-primary btn-sm', 'check'),
+          btn(t('ft_decline'), () => act(() => api('POST', '/api/family/requests/' + r.id, { approve: false })), 'btn btn-ghost btn-sm'))))) : null,
+      f.today.length ? el('div', { class: 'ft-kids' }, f.today.map((k) => {
+        const pct = k.limit ? Math.min(100, Math.round((k.used / (k.limit + k.bonus)) * 100)) : 0;
+        return el('div', { class: 'ft-kid' },
+          el('div', { class: 'ft-head' }, el('span', { class: 'ft-av' }, k.avatar || '🙂'), el('div', {}, el('strong', {}, k.name), el('span', { class: 'muted small' }, k.limit ? `${t('ft_games')}: ${mins(k.used)} / ${mins(k.limit + k.bonus)}${k.bonus ? ` (${t('ft_incl_bonus')} +${k.bonus})` : ''}` : t('ft_no_limit'))),
+            k.limit ? el('span', { class: 'ft-left' + (k.left === 0 ? ' out' : '') }, el('b', {}, String(k.left)), el('span', {}, t('ft_left'))) : null),
+          k.limit ? el('div', { class: 'ft-bar' }, el('span', { style: `width:${pct}%` })) : null,
+          el('div', { class: 'row gap wrap' }, [['📚', 'homework', 20], ['📖', 'reading', 15], ['⭐', 'reward', 30]].map(([e, why, m]) => el('button', { type: 'button', class: 'btn btn-ghost btn-sm', onclick: () => act(() => api('POST', '/api/family/bonus', { child_id: k.child_id, minutes: m, reason: why })) }, `${e} +${m} ${t('rw_' + why)}`))));
+      })) : el('p', { class: 'muted' }, t('no_children')),
+      el('p', { class: 'muted small' }, ic('info', 13), ' ', t('ft_note')));
+  }
+  const ACT_IC = { new_app: 'sparkles', late_night: 'moon', request: 'clock', bonus: 'gift' };
+  function activityCard(f) {
+    const kidName2 = (id) => S.children.find((c) => c.id === id)?.name || '';
+    const label = (a) => a.kind === 'new_app' ? t('act_new_app').replace('{app}', appLabel(a.detail)) : a.kind === 'late_night' ? t('act_late').replace('{dev}', a.detail || a.ip) : a.kind === 'request' ? t('rq_' + a.detail) : a.kind === 'bonus' ? (() => { const [m, why] = String(a.detail).split('|'); const k = 'rw_' + (why || 'reward'); return `${t('act_bonus')} +${m} ${t('m_short')} · ${t(k) !== k ? t(k) : why}`; })() : a.detail;
+    return icard('pulse', t('act_title'), f.activity.length ? el('ul', { class: 'act-list' }, f.activity.slice(0, 12).map((a) => el('li', { class: 'act-' + a.kind },
+      el('span', { class: 'act-ic' }, ic(ACT_IC[a.kind] || 'info', 15)), el('span', { class: 'act-tx' }, el('strong', {}, kidName2(a.child_id)), ' ', label(a)), el('span', { class: 'muted small' }, ago(a.created_at))))) : el('p', { class: 'muted' }, t('act_none')));
+  }
+  function moodCard(f) {
+    const kidName2 = (id) => S.children.find((c) => c.id === id)?.name || '';
+    return icard('heart', t('mood_title'), el('p', { class: 'muted small' }, t('mood_help')), el('div', { class: 'mood-list' }, f.mood.map((m) => {
+      const max = Math.max(1, ...m.weeks.map((w) => w.bullying + w.selfharm + w.grooming));
+      return el('div', { class: 'mood mood-' + m.level },
+        el('div', { class: 'mood-head' }, el('strong', {}, kidName2(m.child_id)), el('span', { class: 'pill mood-pill' }, t('mood_' + m.level))),
+        el('div', { class: 'mood-bars', title: t('mood_bars') }, m.weeks.map((w, i) => {
+          const h = (n) => Math.round((n / max) * 100);
+          return el('div', { class: 'mood-col' }, el('div', { class: 'mood-stack' }, el('span', { class: 'mb-g', style: `height:${h(w.grooming)}%` }), el('span', { class: 'mb-s', style: `height:${h(w.selfharm)}%` }), el('span', { class: 'mb-b', style: `height:${h(w.bullying)}%` })), el('small', {}, i === 3 ? t('mood_this_week') : `-${3 - i}`));
+        })),
+        el('p', { class: 'small' }, t('mood_advice_' + m.level)), m.late_nights ? el('p', { class: 'muted small' }, ic('moon', 13), ' ', t('mood_late').replace('{n}', m.late_nights)) : null);
+    })), el('div', { class: 'mood-legend muted small' }, el('span', { class: 'lg lg-b' }), t('mood_l_bullying'), el('span', { class: 'lg lg-s' }), t('mood_l_selfharm'), el('span', { class: 'lg lg-g' }), t('mood_l_grooming')));
+  }
+  let APPS_META = null;
+  const appLabel = (id) => { const a = APPS_META?.find((x) => x.id === id); return a ? (S.lang === 'ar' ? a.ar : a.en) : id; };
 
   const protBadge = (c) => c.router ? el('span', { class: 'badge sev-none' }, '✓ ', t('dev_router')) :
     c.protected ? el('span', { class: 'badge sev-none', title: c.via_router ? t('dev_via_router_tip') : '' }, '✓ ', t(c.via_router ? 'dev_via_router' : 'dev_protected')) :
@@ -1344,7 +1427,7 @@
 
   // ─── child (kid) view ────────────────────────────────────────
   async function viewKid() {
-    const h = await api('GET', '/api/child/home');
+    const [h, tm] = await Promise.all([api('GET', '/api/child/home'), api('GET', '/api/child/time').catch(() => null)]);
     const c = h.child;
     const band = h.age_band === 'young' ? 'young' : h.age_band === 'middle' ? 'mid' : 'teen';
     const n = band === 'young' ? 3 : 4;
@@ -1378,6 +1461,17 @@
     const content = el('div', { class: 'kid' },
       el('header', { class: 'kid-top' }, el('div', { class: 'row gap center' }, el('span', { class: 'avatar big' }, c.avatar), el('h1', {}, `${t('hi')} ${c.name}!`)), el('div', { class: 'row gap' }, btn(t('lang_switch'), switchLang, 'btn btn-ghost btn-sm', 'languages'), btn(t('logout'), logout, 'btn btn-ghost btn-sm', 'logout'))),
       el('div', { class: 'kid-shield' }, ic('shieldCheck', 22), t('kid_protected')),
+      tm ? el('section', { class: 'card kid-time' },
+        el('h2', { class: 'card-title' }, el('span', { class: 'title-ic' }, ic('clock', 18)), t('kt_title')),
+        tm.limit ? el('div', { class: 'kt-big' + (tm.left === 0 ? ' out' : '') }, el('b', {}, String(tm.left)), el('span', {}, t('kt_left'))) : el('p', { class: 'muted' }, t('kt_no_limit')),
+        tm.bonus ? el('p', { class: 'small kt-bonus' }, '⭐ ', t('kt_bonus').replace('{m}', tm.bonus)) : null,
+        tm.prayer_now ? el('p', { class: 'small' }, '🕌 ', t('kt_prayer')) : null,
+        el('p', { class: 'muted small' }, t('kt_ask')),
+        el('div', { class: 'kt-asks' }, [['more_time', '⏳'], ['homework', '📚'], ['reading', '📖'], ['chores', '🧹']].map(([k, e]) => {
+          const pend = tm.requests.find((r) => r.kind === k && r.status === 'pending');
+          return el('button', { type: 'button', class: 'kt-ask' + (pend ? ' sent' : ''), disabled: Boolean(pend), onclick: async () => { try { await api('POST', '/api/child/request', { kind: k }); toast(t('kt_sent'), 'ok'); render(); } catch (e) { toast(errMsg(e), 'warn'); } } },
+            el('span', { class: 'kt-e' }, e), el('span', {}, t('kq_' + k)), pend ? el('small', {}, t('kt_waiting')) : null);
+        }))) : null,
       el('section', { class: 'card sos-card' }, sosBtn, status, msg, el('label', { class: 'check' }, loc, ic('pin', 16), t('share_location'))),
       el('section', { class: 'card' }, el('h2', { class: 'card-title' }, el('span', { class: 'title-ic' }, ic('flag', 18)), t('report_title')), el('p', { class: 'muted' }, t('report_help')), repText, el('div', { class: 'row gap' }, field(t('platform'), repPlat), btn(t('report_btn'), report, 'btn btn-primary', 'flag'))),
       el('section', { class: 'card' }, el('h2', { class: 'card-title' }, el('span', { class: 'title-ic' }, ic('shieldCheck', 18)), t('how_protects')), el('ul', { class: 'kid-list' }, Array.from({ length: n }, (_, i) => el('li', {}, t(`kid_${band}_${i + 1}`))))),

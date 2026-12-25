@@ -17,7 +17,7 @@ const { startDnsServer } = require('./src/dns');
 const portal = require('./src/portal');
 const crypto = require('node:crypto');
 
-const VERSION = '2.2.0';
+const VERSION = '2.3.0';
 const MAX_JSON = 1024 * 1024;
 const MAX_AUDIO = 25 * 1024 * 1024;
 
@@ -130,6 +130,7 @@ const lan = require('./src/lan');
 const apps = require('./src/apps');
 const controls = require('./src/controls');
 const ages = require('./src/agegroups');
+const fam = require('./src/family');
 const PLATFORMS = ['roblox', 'minecraft', 'fortnite', 'discord', 'pubg', 'browser', 'other', 'manual', 'audio', 'child_report'];
 
 function childOfFamily(familyId, childId) {
@@ -375,7 +376,7 @@ route('GET', '/api/dashboard', { auth: 'parent' }, async (req, res, ctx) => {
     critical_open: db.get("SELECT COUNT(*) n FROM alerts WHERE family_id = ? AND status = 'new' AND severity = 'critical'", fid).n,
     analyzed_7d: days.reduce((a, d) => a + d.analyzed, 0),
     dns_blocked_7d: days.reduce((a, d) => a + d.dns_blocked, 0),
-    suspicious_sites_7d: db.get("SELECT COUNT(DISTINCT domain) n FROM dns_events WHERE family_id = ? AND created_at > ? AND category NOT IN ('bedtime','app_blocked','time_limit','bypass','paused','focus')", fid, Date.now() - 7 * 86400000).n,
+    suspicious_sites_7d: db.get("SELECT COUNT(DISTINCT domain) n FROM dns_events WHERE family_id = ? AND created_at > ? AND category NOT IN ('bedtime','app_blocked','time_limit','bypass','paused','focus','study','prayer')", fid, Date.now() - 7 * 86400000).n,
   };
   const recent = db.all('SELECT * FROM alerts WHERE family_id = ? ORDER BY created_at DESC LIMIT 8', fid).map((r) => S.alertView(r));
   return { children, by_category: byCategory, days, totals, recent };
@@ -563,6 +564,59 @@ route('POST', '/api/pause', { auth: 'parent' }, async (req, res, ctx) => {
   S.audit(ctx.user.family_id, ctx.user.id, 'pause', `${key} ${p ? p.mode + ' until ' + new Date(p.until).toISOString() : 'resume'}`, ctx.ip);
   notify.publish(ctx.user.family_id, { type: 'pause', target: key, pause: p });
   return { target: key, pause: p };
+});
+
+// ─── Family schedule, rewards, children's requests, activity ───
+const REQ_LABEL = { more_time: ['يطلب وقت ألعاب زيادة', 'asks for more game time'], homework: ['يقول خلّص الواجب', 'says homework is done'], reading: ['يقول قرأ', 'says they read'], chores: ['يقول ساعد في البيت', 'says they helped at home'] };
+const kidName = (fid, id) => db.get("SELECT name FROM users WHERE id = ? AND family_id = ?", id, fid)?.name || '';
+function todayFor(fid, child) {
+  const r = controls.ruleFor(child.id) || null;
+  const limit = controls.effectiveLimit(r);
+  const used = controls.gameMinutesToday(child.id);
+  const bonus = fam.bonusToday(child.id);
+  return { child_id: child.id, name: child.name, avatar: child.avatar, day_type: fam.dayType(), limit, bonus, used, left: limit ? Math.max(0, limit + bonus - used) : null, bedtime: r?.bedtime?.on ? r.bedtime : null, pause: controls.activePause(controls.ipsOfChild(child.id)[0] || '0.0.0.0') };
+}
+route('GET', '/api/family', { auth: 'parent' }, (req, res, ctx) => {
+  const fid = ctx.user.family_id;
+  const kids = db.all("SELECT id, name, avatar FROM users WHERE family_id = ? AND role = 'child' ORDER BY id", fid);
+  return {
+    schedule: fam.schedule(), day_type: fam.dayType(), prayer_times: fam.prayerTimes(), prayer_now: fam.prayerNow(),
+    today: kids.map((k) => todayFor(fid, k)),
+    requests: fam.requests(fid), bonus: fam.bonusLog(fid), activity: fam.activity(fid),
+    mood: kids.map((k) => ({ child_id: k.id, ...fam.moodTrend(fid, k.id) })),
+    apps: apps.view().map((a) => ({ id: a.id, ar: a.ar, en: a.en, type: a.type })),
+  };
+});
+route('PUT', '/api/family/schedule', { auth: 'parent' }, async (req, res, ctx) => {
+  const v = fam.setSchedule(await readJson(req));
+  S.audit(ctx.user.family_id, ctx.user.id, 'schedule', JSON.stringify(v), ctx.ip);
+  return v;
+});
+route('POST', '/api/family/bonus', { auth: 'parent' }, async (req, res, ctx) => {
+  const b = await readJson(req);
+  const child = childOfFamily(ctx.user.family_id, b.child_id);
+  const r = fam.grant(ctx.user.family_id, child.id, b.minutes, str(b.reason || 'reward', 'reason', { max: 60 }), ctx.user.id);
+  fam.note(ctx.user.family_id, child.id, 'bonus', `${r.minutes}|${b.reason || 'reward'}`);
+  notify.publish(ctx.user.family_id, { type: 'family', what: 'bonus', child_id: child.id, minutes: r.minutes }, { parentsOnly: false, childId: child.id });
+  return r;
+});
+route('POST', '/api/family/requests/:id', { auth: 'parent' }, async (req, res, ctx) => {
+  const b = await readJson(req);
+  const r = fam.decide(ctx.user.family_id, Number(ctx.params.id), Boolean(b.approve), b.minutes, ctx.user.id);
+  S.audit(ctx.user.family_id, ctx.user.id, 'time_request', `${r.id} ${r.status} ${r.minutes}`, ctx.ip);
+  notify.publish(ctx.user.family_id, { type: 'family', what: 'request_decided', child_id: r.child_id, status: r.status, minutes: r.minutes }, { parentsOnly: false, childId: r.child_id });
+  return r;
+});
+route('GET', '/api/child/time', { auth: 'child' }, (req, res, ctx) => ({ ...todayFor(ctx.user.family_id, ctx.user), requests: fam.requests(ctx.user.family_id, { childId: ctx.user.id, days: 2 }), kinds: fam.REQ_KINDS, prayer_now: fam.prayerNow() }));
+route('POST', '/api/child/request', { auth: 'child' }, async (req, res, ctx) => {
+  rateLimit('treq:' + ctx.user.id, 6, 3600000);
+  const b = await readJson(req);
+  const r = fam.request(ctx.user.family_id, ctx.user.id, b.kind, b.note);
+  const L = REQ_LABEL[r.kind];
+  fam.note(ctx.user.family_id, ctx.user.id, 'request', r.kind);
+  notify.publish(ctx.user.family_id, { type: 'family', what: 'request', id: r.id, child_id: ctx.user.id, kind: r.kind, minutes: r.minutes });
+  notify.pushExternal({ title: `AMAN - ${ctx.user.name}`, message: `${ctx.user.name} ${L[0]} (${r.minutes} د) / ${L[1]}`, severity: 'low', tags: ['hourglass'] });
+  return r;
 });
 
 // ─── Home safety score: what is protected now, and the next thing to fix ───
@@ -759,7 +813,7 @@ route('GET', '/api/system', { auth: 'parent' }, async () => ({
 }));
 route('GET', '/api/audit', { auth: 'parent' }, (req, res, ctx) => db.all('SELECT a.action, a.detail, a.ip, a.created_at, u.name AS user_name FROM audit a LEFT JOIN users u ON u.id = a.user_id WHERE a.family_id = ? ORDER BY a.id DESC LIMIT 200', ctx.user.family_id));
 // Suspicious sites that devices tried to open (blocked by AMAN), grouped by site, with the full link
-const RULE_CATS = new Set(['bedtime', 'app_blocked', 'time_limit', 'bypass', 'paused', 'focus']);
+const RULE_CATS = new Set(['bedtime', 'app_blocked', 'time_limit', 'bypass', 'paused', 'focus', 'study', 'prayer']);
 function suspiciousSites(fid, q) {
   const days = Math.min(90, Math.max(1, Number(q.get('days')) || 7));
   const since = Date.now() - days * 86400000;
@@ -1287,6 +1341,31 @@ async function start(opts = {}) {
       excerpt: { device: ip, kind: 'new', ip, last_seen: Date.now() },
     }).catch((e) => console.error('[aman] new device alert', e));
   }
+  // Activity the parent asked to hear about: a child's first use of an app, and use after bedtime
+  function familyWatch(fid, ip, domain, cv) {
+    try {
+      const sch = fam.schedule();
+      const child = controls.childOfIp(ip);
+      if (!child) return;
+      if (cv?.category === 'bedtime' && sch.late_alerts && fam.lateOnce(ip)) {
+        const nm = kidName(fid, child); const dev = db.get('SELECT name, hostname FROM lan_clients WHERE ip = ?', ip);
+        fam.note(fid, child, 'late_night', dev?.name || dev?.hostname || ip, ip);
+        notify.publish(fid, { type: 'family', what: 'late_night', child_id: child, ip });
+        notify.pushExternal({ title: `AMAN - ${nm}`, message: `${nm}: جهاز يستخدم الإنترنت بعد وقت النوم / device online after bedtime`, severity: 'low', tags: ['crescent_moon'] });
+      }
+      const a = apps.appOf(domain);
+      if (a && sch.new_app_alerts && fam.firstUse('c' + child, a.id)) {
+        const learning = db.get("SELECT MIN(first_seen) AS t FROM child_apps WHERE who = ?", 'c' + child).t;
+        // the first 3 days only learn the child's usual apps; after that a new one is worth a note
+        const nm = kidName(fid, child);
+        if (Date.now() - learning >= (Number(process.env.AMAN_APP_LEARN_MS) || 3 * 86400000)) {
+          fam.note(fid, child, 'new_app', a.id, ip);
+          notify.publish(fid, { type: 'family', what: 'new_app', child_id: child, app: a.id });
+          notify.pushExternal({ title: `AMAN - ${nm}`, message: `${nm} بدأ يستخدم ${a.ar} لأول مرة / first use of ${a.en}`, severity: 'low', tags: ['new'] });
+        }
+      }
+    } catch (e) { console.error('[aman] family watch', e.message); }
+  }
   let dnsHandle = null;
   if (dns) {
     try {
@@ -1305,6 +1384,7 @@ async function start(opts = {}) {
           const v = decide(blocklist, familyRules(fid), domain);
           if (v.reason === 'allow') { controls.noteUsage(ip, domain); return v; } // parent's allow rule wins
           const cv = exempt ? null : controls.verdict(domain, ip); // bedtime, blocked apps, daily game limit
+          if (!exempt && fid) familyWatch(fid, ip, domain, cv);
           if (cv) return cv;
           if (v.blocked) return v;
           controls.noteUsage(ip, domain);

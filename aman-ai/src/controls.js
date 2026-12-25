@@ -4,6 +4,7 @@
 const db = require('./db');
 const apps = require('./apps');
 const ages = require('./agegroups');
+const fam = require('./family');
 
 const TZ = 'Asia/Dubai';
 const dayOf = (ts = Date.now()) => new Date(ts).toLocaleDateString('en-CA', { timeZone: TZ });
@@ -27,7 +28,13 @@ function setRule(key, r) {
   const lim = Number(r.game_limit ?? 0);
   if (!Number.isInteger(lim) || lim < 0 || lim > 1440) throw Object.assign(new Error('invalid_limit'), { status: 400, code: 'invalid_limit' });
   const blocked = [...new Set((Array.isArray(r.blocked) ? r.blocked : []).filter((id) => apps.byId(id)))];
-  const rule = { bedtime: { on: Boolean(b.on), from: b.from || DEFAULT_RULE.bedtime.from, to: b.to || DEFAULT_RULE.bedtime.to }, blocked, game_limit: lim };
+  const limW = Number(r.game_limit_weekend ?? 0);
+  if (!Number.isInteger(limW) || limW < 0 || limW > 1440) throw Object.assign(new Error('invalid_limit'), { status: 400, code: 'invalid_limit' });
+  const st = r.study || {};
+  if (st.from !== undefined && !HM.test(st.from)) throw Object.assign(new Error('invalid_time'), { status: 400, code: 'invalid_time' });
+  if (st.to !== undefined && !HM.test(st.to)) throw Object.assign(new Error('invalid_time'), { status: 400, code: 'invalid_time' });
+  const rule = { bedtime: { on: Boolean(b.on), from: b.from || DEFAULT_RULE.bedtime.from, to: b.to || DEFAULT_RULE.bedtime.to }, blocked, game_limit: lim,
+    game_limit_weekend: limW, study: { on: Boolean(st.on), from: st.from || '16:00', to: st.to || '19:00' } };
   const next = { ...all(), [key]: rule };
   db.run("INSERT INTO settings (key, value) VALUES ('controls', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value", JSON.stringify(next));
   cache = next;
@@ -153,11 +160,20 @@ function verdict(domain, ip, now = Date.now()) {
   if (pz?.mode === 'focus') { const a = apps.appOf(domain); if (a && FOCUS_TYPES.has(a.type)) return { blocked: true, category: 'focus', app: a.id }; }
   const r = ruleForIp(ip);
   if (!r) return null;
-  if (r.bedtime?.on && inWindow(hmOf(now), r.bedtime.from, r.bedtime.to)) return { blocked: true, category: 'bedtime' };
+  const sch = fam.schedule();
+  const hm = hmOf(now);
+  if (r.bedtime?.on) {
+    const from = sch.ramadan ? fam.shiftHm(r.bedtime.from, sch.ramadan_shift) : r.bedtime.from;
+    if (inWindow(hm, from, r.bedtime.to)) return { blocked: true, category: 'bedtime' };
+  }
   const a = apps.appOf(domain);
   if (!a) return null;
   if (r.blocked?.includes(a.id)) return { blocked: true, category: 'app_blocked', app: a.id };
-  if (a.type === 'game' && r.game_limit > 0 && gameMinutesToday(child || 'ip:' + ip) >= r.game_limit) return { blocked: true, category: 'time_limit', app: a.id };
+  const type = fam.dayType(now);
+  if (r.study?.on && type === 'school' && FOCUS_TYPES.has(a.type) && inWindow(hm, r.study.from, r.study.to)) return { blocked: true, category: 'study', app: a.id };
+  if (a.type === 'game' && sch.prayer.on && fam.prayerNow(now)) return { blocked: true, category: 'prayer', app: a.id };
+  const limit = type !== 'school' && r.game_limit_weekend > 0 ? r.game_limit_weekend : r.game_limit;
+  if (a.type === 'game' && limit > 0 && gameMinutesToday(child || 'ip:' + ip) >= limit + fam.bonusToday(child)) return { blocked: true, category: 'time_limit', app: a.id };
   return null;
 }
 
@@ -178,6 +194,7 @@ function usage(days = 7) {
 
 function prune(keepDays = 90) { db.run('DELETE FROM usage WHERE day < ?', dayOf(Date.now() - keepDays * 86400000)); }
 
-module.exports = { pauses, setPause, activePause, all, setRule, clearRule, groupRule, ruleFor, ruleForIp, isInfra, whoIs, verdict, noteUsage, flush, usage, gameMinutesToday, childOfIp, forgetIp, ipsOfChild, inWindow, dayOf, prune, DEFAULT_RULE };
+const effectiveLimit = (r, now = Date.now()) => (fam.dayType(now) !== 'school' && r?.game_limit_weekend > 0 ? r.game_limit_weekend : r?.game_limit || 0);
+module.exports = { effectiveLimit, pauses, setPause, activePause, all, setRule, clearRule, groupRule, ruleFor, ruleForIp, isInfra, whoIs, verdict, noteUsage, flush, usage, gameMinutesToday, childOfIp, forgetIp, ipsOfChild, inWindow, dayOf, prune, DEFAULT_RULE };
 /** Save the last minute even when no new lookups arrive (called every minute). */
 module.exports.tick = (now = Date.now()) => { if (Math.floor(now / 60000) !== minute) flush(now); };

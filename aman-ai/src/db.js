@@ -88,6 +88,23 @@ CREATE TABLE IF NOT EXISTS stats (
   dns_blocked INTEGER NOT NULL DEFAULT 0,
   PRIMARY KEY (day, family_id, child_id)
 );
+CREATE TABLE IF NOT EXISTS bonus (
+  id INTEGER PRIMARY KEY, family_id INTEGER NOT NULL REFERENCES families(id) ON DELETE CASCADE,
+  child_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE, day TEXT NOT NULL, minutes INTEGER NOT NULL,
+  reason TEXT, by_user INTEGER, created_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_bonus_child ON bonus(child_id, day);
+CREATE TABLE IF NOT EXISTS time_requests (
+  id INTEGER PRIMARY KEY, family_id INTEGER NOT NULL REFERENCES families(id) ON DELETE CASCADE,
+  child_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE, kind TEXT NOT NULL, minutes INTEGER NOT NULL,
+  note TEXT, status TEXT NOT NULL, created_at INTEGER NOT NULL, decided_at INTEGER
+);
+CREATE TABLE IF NOT EXISTS activity (
+  id INTEGER PRIMARY KEY, family_id INTEGER NOT NULL REFERENCES families(id) ON DELETE CASCADE,
+  child_id INTEGER, ip TEXT, kind TEXT NOT NULL, detail TEXT, created_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_activity_family ON activity(family_id, created_at);
+CREATE TABLE IF NOT EXISTS child_apps (who TEXT NOT NULL, app TEXT NOT NULL, first_seen INTEGER NOT NULL, PRIMARY KEY (who, app));
 -- audio evidence: the clip around speech that raised an alert (guard mode), sealed with the family key
 CREATE TABLE IF NOT EXISTS alert_audio (
   alert_id INTEGER PRIMARY KEY REFERENCES alerts(id) ON DELETE CASCADE,

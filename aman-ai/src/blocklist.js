@@ -9,7 +9,7 @@ const CATEGORY_LABELS = {
   adult: { ar: 'محتوى للبالغين', en: 'Adult content' },
   bedtime: { ar: 'وقت النوم (الإنترنت متوقف)', en: 'Bedtime (internet paused)' },
   paused: { ar: 'الإنترنت موقوف مؤقتاً من ولي الأمر', en: 'Internet paused by parent' },
-  focus: { ar: 'وقت الدراسة (الألعاب والتواصل والفيديو متوقفة)', en: 'Study time (games, social and video paused)' },
+  study: { ar: 'وقت المذاكرة (أيام الدراسة)', en: 'Study time (school days)' }, prayer: { ar: 'وقت الصلاة — الألعاب ترجع بعد دقائق', en: 'Prayer time — games back in a few minutes' }, focus: { ar: 'وقت الدراسة (الألعاب والتواصل والفيديو متوقفة)', en: 'Study time (games, social and video paused)' },
   app_blocked: { ar: 'تطبيق محظور من ولي الأمر', en: 'App blocked by parent' },
   time_limit: { ar: 'انتهى وقت الألعاب اليوم', en: 'Daily game time used up' },
   bypass: { ar: 'محاولة تجاوز الحماية (DNS مشفّر / Private Relay)', en: 'Filter bypass (encrypted DNS / Private Relay)' },
