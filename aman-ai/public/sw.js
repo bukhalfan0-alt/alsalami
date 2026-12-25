@@ -1,7 +1,8 @@
 'use strict';
 // Caches only the static app shell. API responses (family data) are never cached.
-const CACHE = 'aman-shell-v2';
-const SHELL = ['/', '/index.html', '/styles.css', '/app.js', '/i18n.js', '/icons.js', '/icon.svg', '/icon-192.png', '/manifest.webmanifest'];
+const CACHE = 'aman-shell-v3';
+// relative to this worker's own folder, so it works at / and under a prefix such as /aman/
+const SHELL = ['./', 'index.html', 'styles.css', 'app.js', 'i18n.js', 'icons.js', 'icon.svg', 'icon-192.png', 'manifest.webmanifest'];
 
 self.addEventListener('install', (e) => {
   e.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting()));
@@ -11,11 +12,11 @@ self.addEventListener('activate', (e) => {
 });
 self.addEventListener('fetch', (e) => {
   const url = new URL(e.request.url);
-  if (e.request.method !== 'GET' || url.origin !== location.origin || url.pathname.startsWith('/api/')) return;
+  if (e.request.method !== 'GET' || url.origin !== location.origin || /\/(api|download)\//.test(url.pathname)) return;
   // network-first so updates arrive immediately; cache as offline fallback
   e.respondWith(fetch(e.request).then((res) => {
     const copy = res.clone();
     caches.open(CACHE).then((c) => c.put(e.request, copy));
     return res;
-  }).catch(() => caches.match(e.request).then((r) => r || caches.match('/index.html'))));
+  }).catch(() => caches.match(e.request).then((r) => r || caches.match('index.html'))));
 });

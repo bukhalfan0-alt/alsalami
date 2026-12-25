@@ -1035,10 +1035,14 @@ function serveStatic(req, res, pathname) {
 // Home-network only: AMAN refuses connections from public internet addresses (defence in depth behind the
 // router). Set AMAN_ALLOW_PUBLIC=true only if you deliberately publish it behind your own secure proxy.
 const lanOnly = process.env.AMAN_ALLOW_PUBLIC !== 'true';
+const BASE_PATH = (process.env.AMAN_BASE_PATH ?? '/aman').replace(/\/+$/, '');
 function outsider(req) { return lanOnly && !lan.isPrivate(req.socket.remoteAddress); }
 async function handle(req, res) {
   if (outsider(req)) { req.socket.destroy(); return; }
   const ctx = { ip: clientIp(req), url: new URL(req.url, 'http://local') };
+  // Also served under a path prefix (e.g. https://<tailscale name>/aman/ through Tailscale Serve or nginx).
+  if (BASE_PATH && ctx.url.pathname === BASE_PATH) { res.writeHead(301, { Location: BASE_PATH + '/' + ctx.url.search }); return res.end(); }
+  if (BASE_PATH && ctx.url.pathname.startsWith(BASE_PATH + '/')) ctx.url.pathname = ctx.url.pathname.slice(BASE_PATH.length);
   try {
     if (!ctx.url.pathname.startsWith('/api/') && !ctx.url.pathname.startsWith('/download/')) {
       if (req.method !== 'GET' && req.method !== 'HEAD') return send(res, 405, 'method not allowed');
@@ -1069,7 +1073,10 @@ async function handle(req, res) {
         try { host = new URL(origin).host; } catch { /* "null" or malformed */ }
         // the AMAN browser extension links itself with a one-time parent code (no cookies involved)
         const extPair = /^(chrome|extension)-extension:\/\//.test(origin) && ctx.url.pathname === '/api/portal/pair';
-        if (host !== req.headers.host && !extPair) throw new HttpError(403, 'bad_origin');
+        // behind a local reverse proxy (Tailscale Serve, nginx) the public host arrives as X-Forwarded-Host
+        const loop = /^(::ffff:)?127\.|^::1$/.test(req.socket.remoteAddress || '');
+        const fwdHost = loop ? String(req.headers['x-forwarded-host'] || '').split(',')[0].trim() : '';
+        if (host !== req.headers.host && !(fwdHost && host === fwdHost) && !extPair) throw new HttpError(403, 'bad_origin');
       }
     }
     const out = await r.handler(req, res, ctx);

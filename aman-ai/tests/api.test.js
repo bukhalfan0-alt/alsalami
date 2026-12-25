@@ -614,6 +614,24 @@ test('home network: "add every device" saves all neighbours; router-forwarding m
   assert.equal(r.data.protect.unprotected, 0);
 });
 
+test('served under /aman/ (Tailscale Serve / reverse proxy): pages, API and same-origin check work', async () => {
+  let r = await fetch(base + '/aman', { redirect: 'manual' });
+  assert.equal(r.status, 301); assert.equal(r.headers.get('location'), '/aman/');
+  r = await fetch(base + '/aman/');
+  assert.equal(r.status, 200); const html = await r.text();
+  assert.match(html, /src="app\.js"/, 'assets are relative so they load under the prefix');
+  assert.equal((await fetch(base + '/aman/app.js')).status, 200);
+  assert.equal((await req('GET', '/aman/api/health')).data.ok, true);
+  // proxy keeps the public host in X-Forwarded-Host; the request itself comes from loopback
+  r = await req('GET', '/aman/api/me', { jar: 'p1' });
+  assert.equal(r.status, 200);
+  r = await req('POST', '/aman/api/network/rules', { jar: 'p1', body: { domain: 'proxy-test.example', action: 'block' }, headers: { origin: 'https://uaehi-server.tail1234.ts.net', 'x-forwarded-host': 'uaehi-server.tail1234.ts.net' } });
+  assert.equal(r.status, 200, 'forwarded host accepted from the local proxy: ' + JSON.stringify(r.data));
+  if (r.data.id) await req('DELETE', '/aman/api/network/rules/' + r.data.id, { jar: 'p1' });
+  r = await req('POST', '/aman/api/network/rules', { jar: 'p1', body: { domain: 'proxy-test2.example', action: 'block' }, headers: { origin: 'https://evil.example', 'x-forwarded-host': 'uaehi-server.tail1234.ts.net' } });
+  assert.equal(r.status, 403);
+});
+
 test('live listen: browser 16 kHz WAV chunk is transcribed without ffmpeg; silence hallucinations dropped', async () => {
   const n = 16000; const b = Buffer.alloc(44 + n * 2);
   b.write('RIFF', 0); b.writeUInt32LE(36 + n * 2, 4); b.write('WAVE', 8); b.write('fmt ', 12); b.writeUInt32LE(16, 16);

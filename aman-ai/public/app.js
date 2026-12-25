@@ -26,12 +26,14 @@
     return e;
   }
 
+  // '' when served at /, '/aman' when served at /aman/ (Tailscale Serve / reverse proxy)
+  const BASE = location.pathname.replace(/\/[^/]*$/, '');
   async function api(method, path, body, opts = {}) {
     const headers = { 'X-Aman': '1' };
     let payload;
     if (body instanceof Blob || body instanceof ArrayBuffer) { headers['Content-Type'] = opts.type || 'application/octet-stream'; payload = body; }
     else if (body !== undefined) { headers['Content-Type'] = 'application/json'; payload = JSON.stringify(body); }
-    const res = await fetch(path, { method, headers, body: payload, credentials: 'same-origin' });
+    const res = await fetch(BASE + path, { method, headers, body: payload, credentials: 'same-origin' });
     const data = res.headers.get('content-type')?.includes('json') ? await res.json() : await res.text();
     if (!res.ok) {
       const err = new Error((data && data.error) || 'error'); err.status = res.status; err.code = data && data.error;
@@ -145,7 +147,7 @@
   // ─── live events (SSE) ───────────────────────────────────────
   function connectEvents() {
     if (S.es) return;
-    const es = new EventSource('/api/events');
+    const es = new EventSource(BASE + '/api/events');
     S.es = es;
     es.addEventListener('hello', () => { S.live = true; const l = $('.live'); if (l) { l.className = 'live on'; l.lastChild.textContent = t('live'); } });
     es.onerror = () => { S.live = false; const l = $('.live'); if (l) { l.className = 'live off'; l.lastChild.textContent = t('offline'); } };
@@ -811,11 +813,11 @@
             standalone ? el('span', { class: 'badge sev-none' }, ic('check', 14), t('installed')) : btn(t('install_app'), install, 'btn btn-light', 'download'),
             el('span', { class: 'dl-addr', dir: 'ltr' }, ic('server', 16), info.app_url)))),
       el('div', { class: 'dl-grid' },
-        plat('windows', 'windows', 'Windows', [el('a', { class: 'btn btn-primary', href: '/download/windows-setup.cmd', download: 'AMAN-Setup.cmd' }, ic('download', 16), t('dl_windows')), btn(t('install_app'), install, 'btn', 'monitor')]),
-        plat('browser', 'globe', t('dl_browser_title'), [el('a', { class: 'btn btn-primary', href: '/download/aman-browser.zip', download: 'aman-browser.zip' }, ic('download', 16), t('dl_browser')), el('a', { class: 'btn', href: '/download/windows-browser-safety.cmd', download: 'AMAN-Browser-Safety.cmd' }, ic('lock', 16), t('dl_browser_policy'))]),
+        plat('windows', 'windows', 'Windows', [el('a', { class: 'btn btn-primary', href: BASE + '/download/windows-setup.cmd', download: 'AMAN-Setup.cmd' }, ic('download', 16), t('dl_windows')), btn(t('install_app'), install, 'btn', 'monitor')]),
+        plat('browser', 'globe', t('dl_browser_title'), [el('a', { class: 'btn btn-primary', href: BASE + '/download/aman-browser.zip', download: 'aman-browser.zip' }, ic('download', 16), t('dl_browser')), el('a', { class: 'btn', href: BASE + '/download/windows-browser-safety.cmd', download: 'AMAN-Browser-Safety.cmd' }, ic('lock', 16), t('dl_browser_policy'))]),
         plat('android', 'android', 'Android', [btn(t('install_app'), install, 'btn btn-primary', 'download')]),
-        plat('iphone', 'phone', 'iPhone', [el('a', { class: 'btn btn-primary', href: '/download/aman.mobileconfig' }, ic('download', 16), t('dl_profile'))]),
-        plat('ipad', 'tablet', 'iPad', [el('a', { class: 'btn btn-primary', href: '/download/aman.mobileconfig' }, ic('download', 16), t('dl_profile'))])),
+        plat('iphone', 'phone', 'iPhone', [el('a', { class: 'btn btn-primary', href: BASE + '/download/aman.mobileconfig' }, ic('download', 16), t('dl_profile'))]),
+        plat('ipad', 'tablet', 'iPad', [el('a', { class: 'btn btn-primary', href: BASE + '/download/aman.mobileconfig' }, ic('download', 16), t('dl_profile'))])),
       el('section', { class: 'card dl-note' }, el('h2', { class: 'card-title' }, el('span', { class: 'title-ic' }, ic('lock', 18)), t('dl_trust_title')), el('ul', { class: 'check-list' }, [1, 2, 3, 4].map((i) => el('li', {}, ic('check', 16), t('dl_trust_' + i))))));
   }
   const DL_STEPS = {
@@ -963,7 +965,7 @@
         kv('DNS', el('span', { class: 'st ' + (sys.dns.running ? 'st-on' : 'st-off') }, sys.dns.running ? `UDP ${sys.dns.port}` : (sys.dns.error || ''))), kv(t('layer_portal'), ok(sys.portal.enabled)),
         kv(t('whisper'), ok(sys.whisper.configured)), kv(t('push'), ok(sys.notifications.ntfy)), kv(t('live_updates'), el('span', { class: 'st st-on' }, t('live'))), kv(t('version'), sys.version))),
       card(t('privacy'), el('p', {}, t('privacy_text')), el('div', { class: 'kv-grid' }, kv(t('retention'), `${sys.privacy.retention_days} ${t('days')}`), kv(t('layer_crypto'), sys.privacy.encryption)),
-        el('a', { class: 'btn', href: '/api/export', download: true }, ic('download', 16), t('export'))),
+        el('a', { class: 'btn', href: BASE + '/api/export', download: true }, ic('download', 16), t('export'))),
       el('div', { class: 'grid-2' },
         card(t('co_parent'), el('ul', {}, parents.map((p) => el('li', {}, `${p.name} — ${p.email}`))), co),
         card(t('change_password'), el('p', { class: 'muted' }, `${t('family_code_label')}: `, el('code', { class: 'mono' }, me.family.family_code)), pw)),
@@ -1017,6 +1019,6 @@
 
   // ─── boot ────────────────────────────────────────────────────
   applyLang();
-  if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {});
+  if ('serviceWorker' in navigator) navigator.serviceWorker.register(BASE + '/sw.js', { scope: BASE + '/' }).catch(() => {});
   render();
 })();
