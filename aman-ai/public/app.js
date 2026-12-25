@@ -956,7 +956,8 @@
       audioOut.replaceChildren(el('p', { class: 'muted' }, t('loading')));
       try {
         const r = await api('POST', `/api/audio/analyze?child_id=${audioChild.value}&consent=yes`, f, { type: f.type || 'application/octet-stream' });
-        audioOut.replaceChildren(el('h4', {}, t('transcript')), el('div', { class: 'bubble' }, r.transcript || '—'), el('p', {}, `${t('alerts')}: ${r.alerts.length}`), r.results[0] ? sevBadge(r.results[0].severity) : null);
+        audioOut.replaceChildren(el('h4', {}, t('transcript')), el('div', { class: 'bubble' }, r.transcript || '—'), el('p', {}, `${t('alerts')}: ${r.alerts.length}`), r.results[0] ? sevBadge(r.results[0].severity) : null,
+          r.deepfake ? el('p', { class: r.deepfake.synthetic ? 'df-warn' : 'muted small' }, r.deepfake.synthetic ? '⚠ ' + t('df_synthetic').replace('{p}', Math.round(r.deepfake.score * 100)) : t('df_real').replace('{p}', Math.round((1 - r.deepfake.score) * 100))) : null);
       } catch (e) { audioOut.replaceChildren(el('p', { class: 'error' }, e.status === 503 ? `${t('whisper')}: ${t('not_configured')} (AMAN_WHISPER_CMD)` : errMsg(e))); }
     };
     return el('div', { class: 'stack' },
@@ -969,7 +970,28 @@
       card(t('audio_title'), el('p', { class: 'muted' }, t('audio_help')),
         el('div', { class: 'row gap wrap' }, field(t('for_child'), audioChild), field(t('audio_file'), file)),
         el('label', { class: 'check' }, consent, ' ', t('consent')),
-        btn(t('upload'), upload, 'btn btn-primary', 'mic'), audioOut));
+        btn(t('upload'), upload, 'btn btn-primary', 'mic'), audioOut),
+      imageCheckCard());
+  }
+
+  // Optional on-device image check ("is this safe to send?"). Needs a local classifier (AMAN_NSFW_CMD).
+  function imageCheckCard() {
+    const imgFile = el('input', { type: 'file', accept: 'image/*' });
+    const imgOut = el('div');
+    const check = async () => {
+      const f = imgFile.files[0]; if (!f) return;
+      imgOut.replaceChildren(el('p', { class: 'muted' }, t('loading')));
+      try {
+        const r = await api('POST', '/api/analyze/image', f, { type: f.type || 'application/octet-stream' });
+        const pct = r.score == null ? '—' : Math.round(r.score * 100) + '%';
+        imgOut.replaceChildren(r.unsafe
+          ? el('p', { class: 'df-warn' }, '⚠ ' + t('img_unsafe').replace('{p}', pct))
+          : el('p', { class: 'ok' }, '✓ ' + t('img_safe').replace('{p}', pct)));
+      } catch (e) { imgOut.replaceChildren(el('p', { class: 'muted' }, e.status === 503 ? t('img_not_configured') : errMsg(e))); }
+    };
+    return card(t('img_title'), el('p', { class: 'muted' }, t('img_help')),
+      el('div', { class: 'row gap wrap' }, field(t('img_file'), imgFile), btn(t('img_check'), check, 'btn btn-primary', 'scan')),
+      imgOut);
   }
 
   function renderAnalysis(r) {
@@ -1720,7 +1742,9 @@
       card(t('system_status'), el('div', { class: 'kv-grid' },
         kv(t('ollama'), el('span', { class: 'st ' + (sys.ollama.ok ? 'st-on' : 'st-off') }, `${sys.ollama.model} (${sys.ollama.mode})${sys.ollama.error ? ' — ' + sys.ollama.error : ''}`)),
         kv('DNS', el('span', { class: 'st ' + (sys.dns.running ? 'st-on' : 'st-off') }, sys.dns.running ? `UDP ${sys.dns.port}` : (sys.dns.error || ''))), kv(t('layer_portal'), ok(sys.portal.enabled)),
-        kv(t('whisper'), ok(sys.whisper.configured)), kv(t('push'), ok(sys.notifications.ntfy)), kv(t('live_updates'), el('span', { class: 'st st-on' }, t('live'))), kv(t('version'), sys.version))),
+        kv(t('whisper'), ok(sys.whisper.configured)), kv(t('push'), ok(sys.notifications.ntfy)),
+        sys.models ? kv(t('model_image'), ok(sys.models.image)) : null, sys.models ? kv(t('model_deepfake'), ok(sys.models.deepfake)) : null,
+        kv(t('live_updates'), el('span', { class: 'st st-on' }, t('live'))), kv(t('version'), sys.version))),
       card(t('privacy'), el('p', {}, t('privacy_text')), el('div', { class: 'kv-grid' }, kv(t('retention'), `${sys.privacy.retention_days} ${t('days')}`), kv(t('layer_crypto'), sys.privacy.encryption)),
         el('a', { class: 'btn', href: BASE + '/api/export', download: true }, ic('download', 16), t('export'))),
       el('div', { class: 'grid-2' },

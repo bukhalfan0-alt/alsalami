@@ -62,4 +62,17 @@ async function transcribe(buffer) {
   }
 }
 
-module.exports = { transcribe, available, splitArgs, isWav16kMono, dropHallucinations };
+// Produce a 16 kHz mono WAV in a fresh temp dir (caller removes the dir). Used by the deepfake detector.
+async function toWav(buffer) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'aman-wav-'));
+  const wav = path.join(dir, 'audio.wav');
+  if (isWav16kMono(buffer)) fs.writeFileSync(wav, buffer, { mode: 0o600 });
+  else {
+    const input = path.join(dir, 'in.bin');
+    fs.writeFileSync(input, buffer, { mode: 0o600 });
+    await run('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-y', '-i', input, '-ar', '16000', '-ac', '1', '-t', '600', wav], 120000);
+  }
+  return { wav, dir, cleanup: () => fs.rmSync(dir, { recursive: true, force: true }) };
+}
+
+module.exports = { transcribe, available, splitArgs, isWav16kMono, dropHallucinations, toWav };

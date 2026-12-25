@@ -61,6 +61,19 @@ module.exports = {
     timeoutMs: int(env.AMAN_WHISPER_TIMEOUT_MS, 180000),
   },
 
+  // Optional local image classifier (NSFW / violence). {img} is replaced by an image path.
+  // Must print JSON like {"nsfw":0.97,"label":"porn"} on stdout. Runs on-device; nothing leaves the home.
+  nsfw: {
+    cmd: env.AMAN_NSFW_CMD || '',
+    timeoutMs: int(env.AMAN_NSFW_TIMEOUT_MS, 30000),
+  },
+  // Optional local deepfake / synthetic-voice detector. {wav} is replaced by a 16 kHz mono WAV path.
+  // Must print JSON like {"synthetic":0.88} on stdout. Runs on-device.
+  deepfake: {
+    cmd: env.AMAN_DEEPFAKE_CMD || '',
+    timeoutMs: int(env.AMAN_DEEPFAKE_TIMEOUT_MS, 60000),
+  },
+
   notify: {
     // Optional self-hosted ntfy topic for phone push, e.g. http://192.168.1.10:8090/aman-family
     ntfyUrl: env.AMAN_NTFY_URL || '',

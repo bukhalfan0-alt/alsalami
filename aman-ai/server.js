@@ -11,6 +11,7 @@ const engine = require('./src/detector/engine');
 const ollama = require('./src/detector/ollama');
 const notify = require('./src/notify');
 const audio = require('./src/audio');
+const vision = require('./src/vision');
 const integrations = require('./src/integrations');
 const { Blocklist, decide, CATEGORY_LABELS, ALERT_CATEGORIES } = require('./src/blocklist');
 const { startDnsServer } = require('./src/dns');
@@ -18,7 +19,7 @@ const portal = require('./src/portal');
 const coach = require('./src/coach');
 const crypto = require('node:crypto');
 
-const VERSION = '3.3.0';
+const VERSION = '3.4.0';
 const MAX_JSON = 1024 * 1024;
 const MAX_AUDIO = 25 * 1024 * 1024;
 
@@ -510,11 +511,32 @@ route('POST', '/api/audio/analyze', { auth: 'parent' }, async (req, res, ctx) =>
   if (!buf.length) throw bad('empty_audio');
   const raw = await audio.transcribe(buf);
   const transcript = live ? audio.dropHallucinations(raw) : raw;
-  if (!transcript) return { transcript: '', results: [], alerts: [] };
+  // Optional: on an uploaded clip (not every live chunk), flag a synthetic / cloned voice if a detector is configured
+  let deepfake = null;
+  if (!live && vision.deepfakeAvailable()) {
+    try { const w = await audio.toWav(buf); try { deepfake = await vision.detectDeepfake(w.wav); } finally { w.cleanup(); } } catch { /* never block on detector */ }
+  }
+  if (!transcript) return { transcript: '', results: [], alerts: [], deepfake };
   // Only text that raises an alert is stored (encrypted); ordinary speech is shown once and forgotten.
   const out = await S.processMessages({ familyId: ctx.user.family_id, child, platform: 'audio', source: 'audio', messages: [{ sender: live ? 'mic' : 'audio', text: transcript, direction: 'in' }] });
   if (!live || ctx.url.searchParams.get('seq') === '0') S.audit(ctx.user.family_id, ctx.user.id, live ? 'audio_live_started' : 'audio_analyzed', live ? `child ${child.id}` : `${buf.length} bytes`, ctx.ip);
-  return { transcript, ...out };
+  return { transcript, ...out, deepfake };
+});
+
+// Optional on-device image check ("before you send"). Needs a local classifier (AMAN_NSFW_CMD).
+// The image is classified on the server and NOT stored; only the score comes back.
+const MAX_IMAGE = 8 * 1024 * 1024;
+route('POST', '/api/analyze/image', { auth: 'any' }, async (req, res, ctx) => {
+  rateLimit('img:' + ctx.user.id, 30, 60000);
+  if (!vision.imageAvailable()) throw new HttpError(503, 'image_not_configured');
+  const ct = String(req.headers['content-type'] || '');
+  if (!/^image\//.test(ct) && ct !== 'application/octet-stream') throw new HttpError(415, 'image_required');
+  const buf = await readBody(req, MAX_IMAGE);
+  if (!buf.length) throw bad('empty_image');
+  const ext = (ct.split('/')[1] || 'jpg').replace(/[^a-z0-9]/gi, '').slice(0, 5);
+  const r = await vision.classifyImage(buf, ext);
+  if (ctx.user.role === 'child' && r.unsafe) S.audit(ctx.user.family_id, ctx.user.id, 'image_warned', null, ctx.ip);
+  return { score: r.score, label: r.label, unsafe: r.unsafe };
 });
 
 // Guard mode: the clip (≈30 s) around speech that raised an alert is kept as evidence, sealed, parents only.
@@ -1034,6 +1056,7 @@ route('GET', '/api/system', { auth: 'parent' }, async () => ({
   dns: { ...dnsState, blocklist_size: blocklist.size },
   portal: { ...portal.settings(), port: config.portal.port, server_ip: portal.SERVER_IP },
   whisper: { configured: audio.available() },
+  models: { image: vision.imageAvailable(), deepfake: vision.deepfakeAvailable() },
   notifications: { sse: true, ntfy: Boolean(config.notify.ntfyUrl), webhook: Boolean(config.notify.webhookUrl) },
   privacy: { retention_days: config.retentionDays, stored_when: 'severity >= medium (others analysed in memory only)', encryption: 'AES-256-GCM, per-family key' },
 }));

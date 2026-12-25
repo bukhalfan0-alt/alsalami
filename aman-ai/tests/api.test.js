@@ -55,6 +55,11 @@ before(async () => {
   // Fake whisper (prints a transcript like whisper.cpp)
   const whisper = path.join(TMP, 'fake-whisper.sh');
   fs.writeFileSync(whisper, '#!/bin/sh\ntest -f "$1" || exit 3\necho "[00:00:00.000 --> 00:00:03.000]  اذا ما ترسل صور ثانية بنشر صورك لاهلك"\n', { mode: 0o755 });
+  // Fake optional models: image classifier (flags any file >1KB as unsafe) and deepfake detector
+  const nsfw = path.join(TMP, 'fake-nsfw.sh');
+  fs.writeFileSync(nsfw, '#!/bin/sh\nsz=$(wc -c < "$1")\nif [ "$sz" -gt 1024 ]; then echo \'{"nsfw":0.95,"label":"porn"}\'; else echo \'{"nsfw":0.05,"label":"safe"}\'; fi\n', { mode: 0o755 });
+  const deepfake = path.join(TMP, 'fake-deepfake.sh');
+  fs.writeFileSync(deepfake, '#!/bin/sh\ntest -f "$1" || exit 3\necho \'{"synthetic":0.88}\'\n', { mode: 0o755 });
 
   // Synthetic neighbour + route tables (what Linux shows in /proc/net/arp and /proc/net/route)
   fs.writeFileSync(path.join(TMP, 'arp'), 'IP address       HW type     Flags       HW address            Mask     Device\n' +
@@ -85,7 +90,7 @@ before(async () => {
   Object.assign(process.env, {
     AMAN_DATA_DIR: path.join(TMP, 'data'), OLLAMA_URL: `http://127.0.0.1:${op}`, OLLAMA_MODE: 'flagged',
     AMAN_DNS_HOST: '127.0.0.1', AMAN_DNS_PORT: String(dnsPort), AMAN_DNS_UPSTREAM: '127.0.0.1', AMAN_DNS_UPSTREAM_PORT: String(upstreamDns.address().port),
-    AMAN_WHISPER_CMD: `${whisper} {wav}`, AMAN_LOGIN_RATE: '40', AMAN_SERVER_IP: '10.77.0.1',
+    AMAN_WHISPER_CMD: `${whisper} {wav}`, AMAN_NSFW_CMD: `${nsfw} {img}`, AMAN_DEEPFAKE_CMD: `${deepfake} {wav}`, AMAN_LOGIN_RATE: '40', AMAN_SERVER_IP: '10.77.0.1',
     AMAN_ARP_FILE: path.join(TMP, 'arp'), AMAN_ROUTE_FILE: path.join(TMP, 'route'), AMAN_PROBE: '0',
     AMAN_FEEDS_AUTO: '0', AMAN_NET_MONITOR: '0', AMAN_FEED_THREATS_URL: fu + '/hosts', AMAN_FEED_PHISHING_URL: fu + '/urls', AMAN_FEED_ADS_URL: fu + '/hosts', AMAN_IOT_LEARN_MS: '1000', AMAN_TELEGRAM_API: `http://127.0.0.1:${tgMock.address().port}`,
   });
@@ -300,6 +305,26 @@ test('3.2: exam mode blocks entertainment; family charter sign; child coach', as
   assert.ok(home.coach && typeof home.coach.ar === 'string' && home.coach.ar.length > 0);
   await req('POST', '/api/charter/sign', { jar: 'c1' });
   assert.equal((await req('GET', '/api/charter', { jar: 'c1' })).data.me_signed, true);
+});
+
+test('3.4: optional models — image check endpoint and deepfake flag (fake local models)', async () => {
+  // image classifier: a large buffer trips the fake "unsafe" branch, a tiny one is safe
+  const big = Buffer.alloc(4096, 1);
+  let r = await req('POST', '/api/analyze/image', { jar: 'p1', raw: true, body: big, headers: { 'content-type': 'image/jpeg' } });
+  assert.equal(r.status, 200); assert.equal(r.data.unsafe, true); assert.ok(r.data.score >= 0.7);
+  r = await req('POST', '/api/analyze/image', { jar: 'p1', raw: true, body: Buffer.alloc(100, 1), headers: { 'content-type': 'image/jpeg' } });
+  assert.equal(r.data.unsafe, false);
+  // a child may use the before-send check too
+  r = await req('POST', '/api/analyze/image', { jar: 'c1', raw: true, body: big, headers: { 'content-type': 'image/png' } });
+  assert.equal(r.data.unsafe, true);
+  // deepfake flag rides along on an uploaded audio clip
+  const dfWav = path.join(TMP, 'df.wav');
+  execFileSync('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-y', '-f', 'lavfi', '-i', 'sine=frequency=440:duration=1', dfWav]);
+  r = await req('POST', `/api/audio/analyze?child_id=${ids.hamdan}&consent=yes`, { jar: 'p1', raw: true, body: fs.readFileSync(dfWav), headers: { 'content-type': 'audio/wav' } });
+  assert.ok(r.data.deepfake && r.data.deepfake.synthetic === true, 'synthetic voice flagged');
+  // system status exposes both models as configured
+  const sys = (await req('GET', '/api/system', { jar: 'p1' })).data;
+  assert.equal(sys.models.image, true); assert.equal(sys.models.deepfake, true);
 });
 
 test('3.3: emergency screen, submission report with integrity, national concept', async () => {
