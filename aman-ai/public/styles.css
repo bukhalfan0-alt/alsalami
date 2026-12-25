@@ -485,3 +485,8 @@ body { background: radial-gradient(900px 500px at 100% -10%, rgba(20, 184, 166, 
   .row.gap.wrap > .btn { flex: 1 1 auto; justify-content: center; }
 }
 @media (max-width: 380px) { .nav-item { font-size: .6rem; } }
+@media (min-width: 2200px) {
+  .page { max-width: 1640px; font-size: 1.05rem; }
+  .topbar { padding-inline: max(1.4rem, calc((100% - 1640px) / 2 + 1.4rem)); }
+  .layout { grid-template-columns: 280px 1fr; }
+}
