@@ -17,6 +17,7 @@
       else if (k.startsWith('on')) e.addEventListener(k.slice(2), v);
       else if (k === 'value' && !ns) e.value = v;
       else if (k === 'checked' && !ns) e.checked = !!v;
+      else if (k === 'style') { for (const decl of String(v).split(';')) { const i = decl.indexOf(':'); if (i > 0) e.style.setProperty(decl.slice(0, i).trim(), decl.slice(i + 1).trim()); } } // CSSOM: allowed by the strict CSP
       else e.setAttribute(k, v === true ? '' : v);
     }
     for (const c of kids.flat(Infinity)) {
@@ -167,6 +168,7 @@
       if (!S.me) {
         try { const r = await api('GET', '/api/me'); S.me = r.user; S.family = r.family; if (r.user.lang && !localStorage.getItem('aman_lang')) { S.lang = r.user.lang; applyLang(); } connectEvents(); } catch { /* not logged in */ }
       }
+      if (page === 'screen' && arg) return viewScreen(arg);
       if (page === 'download' && (!S.me || S.me.role !== 'parent')) { const c = await viewDownload(); return shell(null, el('div', { class: 'public-page' }, publicTop(), c)); }
       if (!S.me) {
         const st = await api('GET', '/api/setup/status');
@@ -174,9 +176,9 @@
       }
       if (S.me.role === 'child') return viewKid();
       S.children = await api('GET', '/api/children');
-      const views = { download: viewDownload, dashboard: viewDashboard, alerts: viewAlerts, children: viewChildren, child: viewChild, analyze: viewAnalyze, network: viewNetwork, sites: viewSites, map: viewMap, time: viewTime, devices: viewDevices, integrations: viewIntegrations, reports: viewReports, settings: viewSettings };
+      const views = { download: viewDownload, dashboard: viewDashboard, alerts: viewAlerts, children: viewChildren, child: viewChild, analyze: viewAnalyze, network: viewNetwork, sites: viewSites, map: viewMap, time: viewTime, devices: viewDevices, integrations: viewIntegrations, reports: viewReports, weekly: viewWeekly, settings: viewSettings };
       const v = views[page] || viewDashboard;
-      shell(views[page] ? (page === 'child' ? 'children' : page) : 'dashboard', el('div', { class: 'loading' }, t('loading')));
+      shell(views[page] ? (page === 'child' ? 'children' : page === 'weekly' ? 'reports' : page) : 'dashboard', el('div', { class: 'loading' }, t('loading')));
       const content = await v(arg);
       const p = $('#page'); if (p) p.replaceChildren(content);
     } catch (e) {
@@ -957,6 +959,8 @@
       protectCard(n.protect),
       routerCard(n.protect),
       ngd ? netguardCard(ngd) : null,
+      icard('globe', t('away_title'), el('p', { class: 'muted small' }, t('away_help')),
+        el('ol', { class: 'steps small' }, el('li', {}, t('away_s1'), ' ', el('code', { class: 'mono', dir: 'ltr' }, 'sudo bash ~/aman-ai/deploy/enable-away.sh')), el('li', {}, t('away_s2')), el('li', {}, t('away_s3')))),
       portalCard(cons),
       icard('wifi', t('net_title'),
         el('div', { class: 'kv-grid' },
@@ -1406,6 +1410,7 @@
     const saved = await api('GET', '/api/reports/saved');
     await load();
     return el('div', { class: 'stack' },
+      el('a', { class: 'week-cta no-print', href: '#/weekly' }, el('span', { class: 'sch-ic' }, ic('calendar', 18)), el('div', {}, el('b', {}, t('wk_title')), el('span', { class: 'muted small' }, t('wk_cta'))), ic('chevron', 16)),
       card(t('reports_title'), el('div', { class: 'row gap wrap no-print' }, field(t('nav_reports'), period), field(t('start_date'), start), btn(t('generate'), load, 'btn btn-primary'), btn(t('print'), () => window.print(), 'btn', 'printer')), out),
       el('div', { class: 'no-print' }, card(t('saved_reports'), saved.length ? el('ul', { class: 'rules' }, saved.map((r) => el('li', {}, btn(`${t(r.period)} · ${r.period_start}`, async () => show(await api('GET', '/api/reports/saved/' + r.id)), 'btn btn-sm btn-ghost')))) : el('p', { class: 'muted' }, '—'))));
   }
@@ -1439,9 +1444,11 @@
     const del = el('form', { class: 'form', onsubmit: async (e) => { e.preventDefault(); const d = Object.fromEntries(new FormData(e.target)); try { await api('POST', '/api/family/delete', d); S.me = null; go('#/'); } catch (err) { toast(errMsg(err), 'warn'); } } },
       field(t('family_name'), el('input', { name: 'confirm', required: true })), field(t('password'), el('input', { name: 'password', type: 'password', required: true })), el('button', { class: 'btn btn-danger', type: 'submit' }, t('delete_family')));
     const portalNow = await api('GET', '/api/network').then((x) => x.protect.portal_enabled).catch(() => sys.portal.enabled);
+    const [tg, scr] = await Promise.all([api('GET', '/api/telegram').catch(() => ({ on: false })), api('GET', '/api/screen').catch(() => ({ on: false }))]);
     return el('div', { class: 'stack' },
       card(t('admit_title'), admitChoice(portalNow, false)),
       soundCard(),
+      el('div', { class: 'grid-2' }, telegramCard(tg), screenCard(scr)),
       card(t('system_status'), el('div', { class: 'kv-grid' },
         kv(t('ollama'), el('span', { class: 'st ' + (sys.ollama.ok ? 'st-on' : 'st-off') }, `${sys.ollama.model} (${sys.ollama.mode})${sys.ollama.error ? ' — ' + sys.ollama.error : ''}`)),
         kv('DNS', el('span', { class: 'st ' + (sys.dns.running ? 'st-on' : 'st-off') }, sys.dns.running ? `UDP ${sys.dns.port}` : (sys.dns.error || ''))), kv(t('layer_portal'), ok(sys.portal.enabled)),
@@ -1449,10 +1456,100 @@
       card(t('privacy'), el('p', {}, t('privacy_text')), el('div', { class: 'kv-grid' }, kv(t('retention'), `${sys.privacy.retention_days} ${t('days')}`), kv(t('layer_crypto'), sys.privacy.encryption)),
         el('a', { class: 'btn', href: BASE + '/api/export', download: true }, ic('download', 16), t('export'))),
       el('div', { class: 'grid-2' },
-        card(t('co_parent'), el('ul', {}, parents.map((p) => el('li', {}, `${p.name} — ${p.email}`))), co),
+        card(t('co_parent'), el('p', { class: 'muted small' }, t('co_parent_help')), el('ul', { class: 'parent-list' }, parents.map((p) => el('li', {}, el('span', {}, `${p.name} — `, el('span', { dir: 'ltr' }, p.email)), p.id === S.me.id ? el('span', { class: 'pill' }, t('you')) : btn(t('remove'), async () => { if (!confirm(t('co_remove_confirm').replace('{n}', p.name))) return; try { await api('DELETE', '/api/parents/' + p.id); toast(t('saved'), 'ok'); render(); } catch (err) { toast(errMsg(err), 'warn'); } }, 'btn btn-sm btn-ghost', 'trash')))), co),
         card(t('change_password'), el('p', { class: 'muted' }, `${t('family_code_label')}: `, el('code', { class: 'mono' }, me.family.family_code)), pw)),
       card(t('audit'), el('div', { class: 'table-wrap' }, el('table', { class: 'table small' }, el('tbody', {}, audit.slice(0, 60).map((a) => el('tr', {}, el('td', {}, fmtTime(a.created_at)), el('td', {}, a.user_name || '—'), el('td', {}, a.action), el('td', { dir: 'ltr' }, a.detail || ''), el('td', { dir: 'ltr' }, a.ip || ''))))))),
       card(t('danger'), el('p', { class: 'muted' }, t('delete_family_help')), del));
+  }
+
+  function telegramCard(tg) {
+    const token = el('input', { placeholder: '123456789:AA…', dir: 'ltr', autocomplete: 'off' });
+    const chat = el('input', { placeholder: '123456789', dir: 'ltr', inputmode: 'numeric' });
+    const save = btn(t('tg_connect'), async () => { save.disabled = true; try { await api('PUT', '/api/telegram', { token: token.value, chat: chat.value }); toast(t('tg_ok'), 'ok'); render(); } catch (e) { toast(errMsg(e), 'warn'); save.disabled = false; } }, 'btn btn-primary', 'send');
+    return icard('send', t('tg_title'),
+      el('p', { class: 'muted small' }, t('tg_help')),
+      tg.on ? el('div', { class: 'stack-sm' },
+        el('p', {}, el('span', { class: 'st st-on' }, '✓ ' + t('tg_on')), tg.chat && tg.chat !== 'env' ? el('span', { class: 'muted small', dir: 'ltr' }, '  · ' + tg.chat) : null),
+        el('div', { class: 'row gap wrap' },
+          btn(t('tg_test'), async () => { try { await api('POST', '/api/telegram/test'); toast(t('tg_sent'), 'ok'); } catch (e) { toast(errMsg(e), 'warn'); } }, 'btn btn-sm', 'send'),
+          tg.from_env ? null : btn(t('tg_off'), async () => { await api('PUT', '/api/telegram', { off: true }); render(); }, 'btn btn-sm btn-ghost', 'x')))
+        : el('div', { class: 'stack-sm' },
+          el('ol', { class: 'steps small' }, el('li', {}, t('tg_s1')), el('li', {}, t('tg_s2')), el('li', {}, t('tg_s3'))),
+          field(t('tg_token'), token), field(t('tg_chat'), chat), save));
+  }
+  function screenCard(scr) {
+    const out = el('div');
+    const make = btn(scr.on ? t('scr_new') : t('scr_make'), async () => {
+      if (scr.on && !confirm(t('scr_new_confirm'))) return;
+      const r = await api('POST', '/api/screen', {});
+      const url = location.origin + BASE + '/#/screen/' + r.key;
+      out.replaceChildren(el('div', { class: 'token-box' }, el('p', { class: 'small' }, t('scr_once')), el('code', { class: 'mono token', dir: 'ltr' }, url),
+        el('div', { class: 'row gap' }, btn(t('copy'), () => { navigator.clipboard?.writeText(url); toast(t('copied'), 'ok'); }, 'btn btn-sm', 'copy'), el('a', { class: 'btn btn-sm btn-ghost', href: url, target: '_blank', rel: 'noopener' }, t('scr_open')))));
+    }, 'btn btn-primary', 'monitor');
+    return icard('monitor', t('scr_title'), el('p', { class: 'muted small' }, t('scr_help')),
+      scr.on ? el('p', {}, el('span', { class: 'st st-on' }, '✓ ' + t('scr_on'))) : null,
+      el('div', { class: 'row gap wrap' }, make, scr.on ? btn(t('scr_off'), async () => { await api('POST', '/api/screen', { off: true }); render(); }, 'btn btn-ghost', 'x') : null), out);
+  }
+
+  // ─── family screen (kiosk: a tablet or TV in the living room; read-only, time left only) ───
+  async function viewScreen(key) {
+    document.body.classList.add('kiosk');
+    const root = el('div', { class: 'screen' });
+    $('#app').replaceChildren(root);
+    const clock = () => new Date().toLocaleTimeString(S.lang === 'ar' ? 'ar-AE' : 'en-GB', { hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Dubai' });
+    const paint = async () => {
+      let d;
+      try { d = await api('GET', '/api/screen/' + encodeURIComponent(key)); } catch { root.replaceChildren(el('div', { class: 'screen-gone' }, ic('lock', 40), el('h1', {}, t('scr_gone')))); return false; }
+      root.replaceChildren(
+        el('header', { class: 'scr-top' }, el('div', {}, el('h1', {}, d.family || t('app_name')), el('span', { class: 'dt-pill dt-' + d.day_type }, t('dt_' + d.day_type))),
+          el('div', { class: 'scr-clock' }, el('b', {}, clock()), d.prayer_now ? el('span', {}, '🕌 ' + t('pr_' + d.prayer_now.prayer)) : d.next_prayer ? el('span', {}, `🕌 ${t('pr_' + d.next_prayer.prayer)} ${d.next_prayer.at}`) : null)),
+        el('div', { class: 'scr-kids' }, d.kids.map((k) => {
+          const pct = k.limit ? Math.max(0, Math.min(100, Math.round(100 * k.left / (k.limit + k.bonus)))) : 100;
+          return el('div', { class: 'scr-kid' + (k.limit && k.left === 0 ? ' out' : '') + (k.paused ? ' paused' : '') },
+            el('div', { class: 'scr-av' }, k.avatar || '🙂'), el('h2', {}, k.name),
+            el('div', { class: 'scr-ring', style: `--p:${pct}` }, el('div', {}, k.paused ? el('b', {}, '⏸') : k.limit ? el('b', {}, String(k.left)) : el('b', {}, '∞'), el('span', {}, k.paused ? t('scr_paused') : k.limit ? t('scr_min_left') : t('scr_no_limit')))),
+            k.bonus ? el('p', { class: 'scr-bonus' }, '⭐ +' + k.bonus) : null,
+            k.bedtime ? el('p', { class: 'scr-bed' }, '🌙 ' + k.bedtime.from) : null);
+        })),
+        el('footer', { class: 'scr-foot' }, ic('shield', 14), ' ', t('scr_foot')));
+      return true;
+    };
+    if (await paint()) { const tm = setInterval(async () => { if (!document.body.classList.contains('kiosk') || !(await paint())) clearInterval(tm); }, 60000); }
+  }
+
+  // ─── weekly summary (print or share) ───
+  async function viewWeekly() {
+    const w = await api('GET', '/api/weekly');
+    const d = (ts) => new Date(ts).toLocaleDateString(S.lang === 'ar' ? 'ar-AE' : 'en-GB', { day: 'numeric', month: 'long', timeZone: 'Asia/Dubai' });
+    const sev = w.severity; const total = Object.values(sev).reduce((a, b) => a + b, 0);
+    const MOOD = { calm: '🟢', check_in: '🟡', talk_now: '🔴' };
+    const text = () => [
+      `🛡 ${t('wk_title')} — ${w.family || ''}`, `${d(w.from)} – ${d(w.to)}`, '',
+      `${t('wk_alerts')}: ${total} (${t('sev_critical')} ${sev.critical || 0} · ${t('sev_high')} ${sev.high || 0})`, `${t('wk_sites')}: ${w.sites.domains}`, '',
+      ...w.kids.map((k) => `${k.avatar || '🙂'} ${k.name}: ${t('wk_games')} ${k.games.reduce((a, b) => a + b, 0)} ${t('m_short')} · ${t('wk_alerts')} ${k.alerts} · ${t('wk_late')} ${k.late_nights} · ${MOOD[k.mood] || ''} ${t('mood_' + k.mood)}`),
+      '', t('wk_foot')].join('\n');
+    const share = async () => { const tx = text(); try { if (navigator.share) await navigator.share({ title: t('wk_title'), text: tx }); else { await navigator.clipboard.writeText(tx); toast(t('copied'), 'ok'); } } catch { /* cancelled */ } };
+    const maxG = Math.max(30, ...w.kids.flatMap((k) => k.games));
+    const dayName = (day) => new Date(day + 'T12:00:00+04:00').toLocaleDateString(S.lang === 'ar' ? 'ar-AE' : 'en-GB', { weekday: 'short', timeZone: 'Asia/Dubai' });
+    return el('div', { class: 'stack weekly' },
+      el('section', { class: 'card wk-head' },
+        el('div', {}, el('h1', {}, t('wk_title')), el('p', { class: 'muted' }, `${w.family || ''} · ${d(w.from)} – ${d(w.to)}`)),
+        el('div', { class: 'row gap no-print' }, btn(t('wk_share'), share, 'btn btn-primary', 'send'), btn(t('print'), () => window.print(), 'btn', 'printer'), el('a', { class: 'btn btn-ghost', href: '#/reports' }, t('wk_details')))),
+      el('div', { class: 'wk-stats' },
+        [[total, t('wk_alerts'), 'bell'], [(sev.critical || 0) + (sev.high || 0), t('wk_serious'), 'alert'], [w.sites.domains, t('wk_sites'), 'globe'], [w.internet.uptime != null ? w.internet.uptime + '%' : '—', t('wk_internet'), 'wifi']].map(([v, l, i]) => el('div', { class: 'card wk-stat' }, el('span', { class: 'sch-ic' }, ic(i, 18)), el('b', {}, String(v)), el('span', { class: 'muted small' }, l)))),
+      ...w.kids.map((k) => el('section', { class: 'card wk-kid' },
+        el('div', { class: 'ft-head' }, el('span', { class: 'ft-av' }, k.avatar || '🙂'), el('div', {}, el('b', {}, k.name), el('span', { class: 'muted small' }, k.age ? `${k.age} ${t('years')}` : '')), el('span', { class: 'mood-pill pill mood-' + k.mood }, `${MOOD[k.mood] || ''} ${t('mood_' + k.mood)}`)),
+        el('div', { class: 'wk-chart' }, k.games.map((m, i) => el('div', { class: 'wk-col' }, el('span', { class: 'wk-v' }, m ? String(m) : ''), el('div', { class: 'wk-bar', style: `height:${Math.round(100 * m / maxG)}%` }), el('small', {}, dayName(w.days[i]))))),
+        el('div', { class: 'wk-facts' },
+          el('span', {}, '🎮 ', t('wk_games'), ': ', el('b', {}, `${k.games.reduce((a, b) => a + b, 0)} ${t('m_short')}`)),
+          k.top.length ? el('span', {}, '⭐ ', k.top.map((x) => `${L(x)} (${x.m})`).join('، ')) : null,
+          el('span', {}, '🔔 ', t('wk_alerts'), ': ', el('b', {}, String(k.alerts)), k.high ? ` (${k.high} ${t('wk_serious')})` : ''),
+          el('span', {}, '🌙 ', t('wk_late'), ': ', el('b', {}, String(k.late_nights))),
+          k.new_apps ? el('span', {}, '✨ ', t('wk_new_apps'), ': ', el('b', {}, String(k.new_apps))) : null,
+          el('span', {}, '🎁 ', t('wk_rewards'), ': ', el('b', {}, String(k.rewards)))),
+        el('p', { class: 'wk-advice' }, t('mood_advice_' + k.mood)))),
+      w.categories.length ? icard('alert', t('wk_kinds'), el('ul', { class: 'act-list' }, w.categories.map((c) => el('li', {}, el('span', { class: 'act-tx' }, catLabel(c.category)), el('b', {}, String(c.n)))))) : null,
+      el('p', { class: 'muted small center' }, t('wk_foot')));
   }
 
   // ─── child (kid) view ────────────────────────────────────────

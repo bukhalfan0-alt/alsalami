@@ -17,7 +17,7 @@ const { startDnsServer } = require('./src/dns');
 const portal = require('./src/portal');
 const crypto = require('node:crypto');
 
-const VERSION = '2.4.0';
+const VERSION = '2.5.0';
 const MAX_JSON = 1024 * 1024;
 const MAX_AUDIO = 25 * 1024 * 1024;
 
@@ -618,6 +618,95 @@ route('POST', '/api/child/request', { auth: 'child' }, async (req, res, ctx) => 
   notify.publish(ctx.user.family_id, { type: 'family', what: 'request', id: r.id, child_id: ctx.user.id, kind: r.kind, minutes: r.minutes });
   notify.pushExternal({ title: `AMAN - ${ctx.user.name}`, message: `${ctx.user.name} ${L[0]} (${r.minutes} د) / ${L[1]}`, severity: 'low', tags: ['hourglass'] });
   return r;
+});
+
+// ─── Telegram alerts (bot token + chat id, sealed in the database) ───
+const TG_RX = /^\d{5,12}:[A-Za-z0-9_-]{30,50}$/;
+notify.setTelegramSource(() => {
+  const r = db.get("SELECT value FROM settings WHERE key = 'telegram'");
+  if (!r) return null;
+  const v = JSON.parse(r.value);
+  const token = S.dec(v.fid, v.token, 'telegram');
+  return token ? { token, chat: v.chat } : null;
+});
+route('GET', '/api/telegram', { auth: 'parent' }, () => {
+  const r = db.get("SELECT value FROM settings WHERE key = 'telegram'");
+  const v = r ? JSON.parse(r.value) : null;
+  return { on: notify.telegramOn(), chat: v?.chat || (config.notify.telegramChat ? 'env' : null), from_env: !v && Boolean(config.notify.telegramToken) };
+});
+route('PUT', '/api/telegram', { auth: 'parent' }, async (req, res, ctx) => {
+  rateLimit('telegram:' + ctx.user.family_id, 10, 600000);
+  const b = await readJson(req);
+  if (b.off) { db.run("DELETE FROM settings WHERE key = 'telegram'"); S.audit(ctx.user.family_id, ctx.user.id, 'telegram', 'off', ctx.ip); return { on: notify.telegramOn() }; }
+  const token = str(b.token, 'token', { max: 80 }).trim();
+  const chat = str(b.chat, 'chat', { max: 32 }).trim();
+  if (!TG_RX.test(token)) throw bad('invalid_token');
+  if (!/^-?\d{3,20}$|^@[A-Za-z0-9_]{5,32}$/.test(chat)) throw bad('invalid_chat');
+  const test = await notify.sendTelegram('🛡 AMAN — أمان: تم ربط التنبيهات بتيليجرام ✓ / Telegram alerts connected', { token, chat });
+  if (!test.ok) throw new HttpError(400, 'telegram_failed', test.error);
+  db.run("INSERT INTO settings (key, value) VALUES ('telegram', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value", JSON.stringify({ fid: ctx.user.family_id, token: S.enc(ctx.user.family_id, token, 'telegram'), chat }));
+  S.audit(ctx.user.family_id, ctx.user.id, 'telegram', 'on', ctx.ip);
+  return { on: true };
+});
+route('POST', '/api/telegram/test', { auth: 'parent' }, async (req, res, ctx) => {
+  rateLimit('telegram-test:' + ctx.user.family_id, 5, 600000);
+  const r = await notify.sendTelegram('🛡 AMAN — رسالة تجربة / test message');
+  if (!r.ok) throw new HttpError(400, 'telegram_failed', r.error);
+  return r;
+});
+
+// ─── Second parent: remove (never yourself, never the last parent) ───
+route('DELETE', '/api/parents/:id', { auth: 'parent' }, (req, res, ctx) => {
+  const id = Number(ctx.params.id);
+  if (id === ctx.user.id) throw bad('cannot_remove_self');
+  const p = db.get("SELECT id, email FROM users WHERE id = ? AND family_id = ? AND role = 'parent'", id, ctx.user.family_id);
+  if (!p) throw new HttpError(404, 'not_found');
+  db.run('DELETE FROM sessions WHERE user_id = ?', id);
+  db.run('DELETE FROM users WHERE id = ?', id);
+  S.audit(ctx.user.family_id, ctx.user.id, 'parent_removed', p.email, ctx.ip);
+  return { ok: true };
+});
+
+// ─── Family screen: a read-only page for a tablet or TV (time left per child, nothing else) ───
+const screenKey = () => { const r = db.get("SELECT value FROM settings WHERE key = 'screen'"); return r ? JSON.parse(r.value) : null; };
+route('POST', '/api/screen', { auth: 'parent' }, async (req, res, ctx) => {
+  const b = await readJson(req).catch(() => ({}));
+  if (b.off) { db.run("DELETE FROM settings WHERE key = 'screen'"); S.audit(ctx.user.family_id, ctx.user.id, 'family_screen', 'off', ctx.ip); return { on: false }; }
+  const key = require('node:crypto').randomBytes(18).toString('base64url');
+  db.run("INSERT INTO settings (key, value) VALUES ('screen', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value", JSON.stringify({ fid: ctx.user.family_id, key: require('node:crypto').createHash('sha256').update(key).digest('hex'), at: Date.now() }));
+  S.audit(ctx.user.family_id, ctx.user.id, 'family_screen', 'new link', ctx.ip);
+  return { on: true, key };
+});
+route('GET', '/api/screen', { auth: 'parent' }, () => ({ on: Boolean(screenKey()) }));
+route('GET', '/api/screen/:key', {}, (req, res, ctx) => {
+  rateLimit('screen:' + ctx.ip, 120, 60000);
+  const s = screenKey();
+  const h = require('node:crypto').createHash('sha256').update(String(ctx.params.key)).digest('hex');
+  if (!s || s.key.length !== h.length || !require('node:crypto').timingSafeEqual(Buffer.from(s.key), Buffer.from(h))) throw new HttpError(404, 'not_found');
+  const kids = db.all("SELECT id, name, avatar FROM users WHERE family_id = ? AND role = 'child' ORDER BY id", s.fid);
+  return { family: db.get('SELECT name FROM families WHERE id = ?', s.fid)?.name, day_type: fam.dayType(), prayer_now: fam.prayerNow(), next_prayer: fam.nextPrayer?.() || null, now: Date.now(),
+    kids: kids.map((k) => { const x = todayFor(s.fid, k); return { name: k.name, avatar: k.avatar, limit: x.limit, left: x.left, bonus: x.bonus, bedtime: x.bedtime ? { from: x.bedtime.from, to: x.bedtime.to } : null, paused: Boolean(x.pause) }; }) };
+});
+
+// ─── Weekly report: a summary to read, print or share (counts only; no messages) ───
+route('GET', '/api/weekly', { auth: 'parent' }, (req, res, ctx) => {
+  const fid = ctx.user.family_id; const since = Date.now() - 7 * 86400000;
+  const kids = db.all("SELECT id, name, avatar, age FROM users WHERE family_id = ? AND role = 'child' ORDER BY id", fid);
+  const sev = db.all('SELECT severity, COUNT(*) AS n FROM alerts WHERE family_id = ? AND created_at > ? GROUP BY severity', fid, since);
+  const cats = db.all("SELECT category, COUNT(*) AS n FROM alerts WHERE family_id = ? AND created_at > ? AND source != 'dns' GROUP BY category ORDER BY n DESC LIMIT 6", fid, since);
+  const sites = db.get(`SELECT COUNT(DISTINCT domain) AS d, COUNT(*) AS n FROM dns_events WHERE created_at > ? AND category NOT IN (${[...RULE_CATS].map(() => '?').join(',')}, 'ads')`, since, ...RULE_CATS);
+  const days = []; for (let i = 6; i >= 0; i--) days.push(fam.dayOf(Date.now() - i * 86400000));
+  const per = kids.map((k) => {
+    const ips = controls.ipsOfChild(k.id);
+    const games = ips.length ? db.all(`SELECT day, SUM(minutes) AS m FROM usage WHERE ip IN (${ips.map(() => '?').join(',')}) AND day IN (${days.map(() => '?').join(',')}) GROUP BY day`, ...ips, ...days) : [];
+    const top = ips.length ? db.all(`SELECT app, SUM(minutes) AS m FROM usage WHERE ip IN (${ips.map(() => '?').join(',')}) AND day IN (${days.map(() => '?').join(',')}) GROUP BY app ORDER BY m DESC LIMIT 3`, ...ips, ...days).map((x) => { const a = apps.view().find((y) => y.id === x.app); return { ...x, ar: a?.ar || x.app, en: a?.en || x.app }; }) : [];
+    const al = db.get("SELECT COUNT(*) AS n, SUM(severity IN ('high','critical')) AS hi FROM alerts WHERE family_id = ? AND child_id = ? AND created_at > ?", fid, k.id, since);
+    const act = db.all('SELECT kind, COUNT(*) AS n FROM activity WHERE family_id = ? AND child_id = ? AND created_at > ? GROUP BY kind', fid, k.id, since);
+    const a = Object.fromEntries(act.map((x) => [x.kind, x.n]));
+    return { id: k.id, name: k.name, avatar: k.avatar, age: k.age, games: days.map((d) => games.find((g) => g.day === d)?.m || 0), top, alerts: al.n || 0, high: al.hi || 0,
+      late_nights: a.late_night || 0, new_apps: a.new_app || 0, rewards: a.bonus || 0, mood: fam.moodTrend(fid, k.id).level };
+  });
+  return { from: since, to: Date.now(), days, family: db.get('SELECT name FROM families WHERE id = ?', fid)?.name, severity: Object.fromEntries(sev.map((x) => [x.severity, x.n])), categories: cats, sites: { domains: sites.d || 0, attempts: sites.n || 0 }, kids: per, internet: ng.netStatus() };
 });
 
 // ─── Network guard: daily lists, smart devices, router watch, firmware reminders, internet ───

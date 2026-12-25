@@ -65,6 +65,8 @@ module.exports = {
     // Optional self-hosted ntfy topic for phone push, e.g. http://192.168.1.10:8090/aman-family
     ntfyUrl: env.AMAN_NTFY_URL || '',
     webhookUrl: env.AMAN_WEBHOOK_URL || '',
+    telegramToken: env.AMAN_TELEGRAM_TOKEN || '',
+    telegramChat: env.AMAN_TELEGRAM_CHAT || '',
   },
 
   sessionHours: { parent: int(env.AMAN_PARENT_SESSION_HOURS, 12), child: int(env.AMAN_CHILD_SESSION_HOURS, 24 * 30) },

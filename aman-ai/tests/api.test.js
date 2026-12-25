@@ -12,7 +12,7 @@ const dgram = require('node:dgram');
 const { execFileSync, spawn } = require('node:child_process');
 
 const TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'aman-test-'));
-let base; let app; let ollamaMock; let upstreamDns; let dnsPort; let feedMock;
+let base; let app; let ollamaMock; let upstreamDns; let dnsPort; let feedMock; let tgMock; const tgSent = [];
 const jars = {}; // name -> cookie
 const MARK_RISK = 'ZX-RISK-' + Date.now();
 const MARK_SAFE = 'ZX-SAFE-' + Date.now();
@@ -71,6 +71,15 @@ before(async () => {
     r.statusCode = 500; r.end('down');
   });
   await new Promise((r) => feedMock.listen(0, '127.0.0.1', r));
+  // Fake Telegram Bot API (records messages)
+  tgMock = http.createServer((q, r) => {
+    let b = ''; q.on('data', (c) => { b += c; }); q.on('end', () => {
+      const m = q.url.match(/^\/bot([^/]+)\/sendMessage$/);
+      if (!m || m[1].startsWith('000')) { r.statusCode = 401; return r.end(JSON.stringify({ ok: false, description: 'Unauthorized' })); }
+      tgSent.push({ token: m[1], ...JSON.parse(b) }); r.end(JSON.stringify({ ok: true }));
+    });
+  });
+  await new Promise((r) => tgMock.listen(0, '127.0.0.1', r));
   const fu = `http://127.0.0.1:${feedMock.address().port}`;
   dnsPort = 20000 + Math.floor(Math.random() * 20000);
   Object.assign(process.env, {
@@ -78,12 +87,12 @@ before(async () => {
     AMAN_DNS_HOST: '127.0.0.1', AMAN_DNS_PORT: String(dnsPort), AMAN_DNS_UPSTREAM: '127.0.0.1', AMAN_DNS_UPSTREAM_PORT: String(upstreamDns.address().port),
     AMAN_WHISPER_CMD: `${whisper} {wav}`, AMAN_LOGIN_RATE: '40', AMAN_SERVER_IP: '10.77.0.1',
     AMAN_ARP_FILE: path.join(TMP, 'arp'), AMAN_ROUTE_FILE: path.join(TMP, 'route'), AMAN_PROBE: '0',
-    AMAN_FEEDS_AUTO: '0', AMAN_NET_MONITOR: '0', AMAN_FEED_THREATS_URL: fu + '/hosts', AMAN_FEED_PHISHING_URL: fu + '/urls', AMAN_FEED_ADS_URL: fu + '/hosts', AMAN_IOT_LEARN_MS: '1000',
+    AMAN_FEEDS_AUTO: '0', AMAN_NET_MONITOR: '0', AMAN_FEED_THREATS_URL: fu + '/hosts', AMAN_FEED_PHISHING_URL: fu + '/urls', AMAN_FEED_ADS_URL: fu + '/hosts', AMAN_IOT_LEARN_MS: '1000', AMAN_TELEGRAM_API: `http://127.0.0.1:${tgMock.address().port}`,
   });
   app = await require('../server.js').start({ port: 0, host: '127.0.0.1', portalPort: 0 });
   base = `http://127.0.0.1:${app.port}`;
 });
-after(() => { app?.close(); ollamaMock?.close(); upstreamDns?.close(); feedMock?.close(); });
+after(() => { app?.close(); ollamaMock?.close(); upstreamDns?.close(); feedMock?.close(); tgMock?.close(); });
 
 const S = () => require('../src/service');
 const db = () => require('../src/db');
@@ -924,6 +933,66 @@ test('network guard: daily lists, smart-device learning, router impersonation, f
   // score includes the new checks
   r = await req('GET', '/api/security', { jar: 'p1' });
   assert.equal(r.data.checks.find((c) => c.id === 'feeds').ok, true);
+});
+
+test('family extras: Telegram alerts, second parent, family screen, weekly summary', async () => {
+  const notify = require('../src/notify');
+  // Telegram: bad input refused, a refused token is not saved, a good one is saved sealed and gets a test message
+  const TOK = '123456789:AAHdqTcvCH1vGWJxfSeofSAs0K5PALDsaw';
+  assert.equal((await req('PUT', '/api/telegram', { jar: 'p1', body: { token: 'nope', chat: '42' } })).status, 400);
+  assert.equal((await req('PUT', '/api/telegram', { jar: 'p1', body: { token: TOK, chat: 'abc' } })).status, 400);
+  let r = await req('PUT', '/api/telegram', { jar: 'p1', body: { token: '000000000:AAHdqTcvCH1vGWJxfSeofSAs0K5PALDsaw', chat: '4242' } });
+  assert.equal(r.status, 400); assert.equal(r.data.error, 'telegram_failed');
+  assert.equal(notify.telegramOn(), false);
+  r = await req('PUT', '/api/telegram', { jar: 'p1', body: { token: TOK, chat: '4242' } });
+  assert.equal(r.status, 200);
+  assert.equal(tgSent.at(-1).chat_id, '4242');
+  const raw = db().get("SELECT value FROM settings WHERE key = 'telegram'").value;
+  assert.ok(!raw.includes('AAHdq'), 'token is sealed at rest');
+  assert.equal((await req('GET', '/api/telegram', { jar: 'p1' })).data.on, true);
+  assert.equal((await req('GET', '/api/telegram', { jar: 'c1' })).status, 403);
+  const before = tgSent.length;
+  await notify.pushExternal({ title: 'AMAN', message: 'Hamdan: grooming (high)', severity: 'high' });
+  assert.equal(tgSent.length, before + 1); assert.match(tgSent.at(-1).text, /🟠 AMAN/);
+  assert.equal((await req('POST', '/api/telegram/test', { jar: 'p1' })).status, 200);
+  await req('PUT', '/api/telegram', { jar: 'p1', body: { off: true } });
+  assert.equal(notify.telegramOn(), false);
+
+  // second parent: added, can sign in, removed by the first; nobody removes themselves
+  r = await req('POST', '/api/parents', { jar: 'p1', body: { name: 'Mum', email: 'mum@test.local', password: 'Another-Horse-7' } });
+  assert.equal(r.status, 200); const mum = r.data.id;
+  assert.equal((await req('POST', '/api/login/parent', { jar: 'mum', body: { email: 'mum@test.local', password: 'Another-Horse-7' } })).status, 200);
+  assert.equal((await req('GET', '/api/alerts', { jar: 'mum' })).status, 200, 'second parent sees alerts');
+  const me = (await req('GET', '/api/me', { jar: 'p1' })).data.user.id;
+  assert.equal((await req('DELETE', '/api/parents/' + me, { jar: 'p1' })).status, 400);
+  assert.equal((await req('DELETE', '/api/parents/' + mum, { jar: 'c1' })).status, 403);
+  assert.equal((await req('DELETE', '/api/parents/' + mum, { jar: 'p1' })).status, 200);
+  assert.equal((await req('GET', '/api/alerts', { jar: 'mum' })).status, 401, 'removed parent is signed out');
+
+  // family screen: no link → 404; link works without login and shows only time; a new link kills the old one
+  assert.equal((await req('GET', '/api/screen/whatever')).status, 404);
+  r = await req('POST', '/api/screen', { jar: 'p1', body: {} });
+  const key = r.data.key; assert.ok(key.length >= 20);
+  assert.ok(!db().get("SELECT value FROM settings WHERE key = 'screen'").value.includes(key), 'only a hash is stored');
+  r = await req('GET', '/api/screen/' + key);
+  assert.equal(r.status, 200);
+  assert.ok(r.data.kids.length >= 1);
+  assert.ok(!JSON.stringify(r.data).match(/email|alert|excerpt|ip"/), 'screen shows no private details');
+  const k2 = (await req('POST', '/api/screen', { jar: 'p1', body: {} })).data.key;
+  assert.equal((await req('GET', '/api/screen/' + key)).status, 404, 'old link stops');
+  assert.equal((await req('GET', '/api/screen/' + k2)).status, 200);
+  await req('POST', '/api/screen', { jar: 'p1', body: { off: true } });
+  assert.equal((await req('GET', '/api/screen/' + k2)).status, 404);
+
+  // weekly summary: counts per child, 7 days, no message text
+  r = await req('GET', '/api/weekly', { jar: 'p1' });
+  assert.equal(r.status, 200);
+  assert.equal(r.data.days.length, 7);
+  const h = r.data.kids.find((k) => k.id === ids.hamdan);
+  assert.ok(h && h.games.length === 7 && h.alerts >= 1);
+  assert.ok(['calm', 'check_in', 'talk_now'].includes(h.mood));
+  assert.ok(!JSON.stringify(r.data).includes('excerpt'));
+  assert.equal((await req('GET', '/api/weekly', { jar: 'c1' })).status, 403);
 });
 
 test('live listen: browser 16 kHz WAV chunk is transcribed without ffmpeg; silence hallucinations dropped', async () => {

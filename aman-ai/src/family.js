@@ -175,4 +175,10 @@ function moodTrend(familyId, childId, now = Date.now()) {
   return { weeks, late_nights: late, level };
 }
 
-module.exports = { schedule, setSchedule, dayType, isWeekend, prayerTimes, prayerNow, shiftHm, bonusToday, grant, bonusLog, request, requests, decide, note, activity, firstUse, lateOnce, moodTrend, REQ_KINDS, dayOf, hmOf, DEFAULT_SCHEDULE, _reset: () => { schedCache = null; ptCache.clear(); lateSeen.clear(); } };
+/** The next prayer today (for the family screen), or null after Isha. */
+function nextPrayer(ts = Date.now()) {
+  const pt = prayerTimes(dayOf(ts)); const now = toMin(hmOf(ts));
+  for (const [k, hm] of Object.entries(pt)) if (toMin(hm) > now) return { prayer: k, at: hm };
+  return null;
+}
+module.exports = { nextPrayer, schedule, setSchedule, dayType, isWeekend, prayerTimes, prayerNow, shiftHm, bonusToday, grant, bonusLog, request, requests, decide, note, activity, firstUse, lateOnce, moodTrend, REQ_KINDS, dayOf, hmOf, DEFAULT_SCHEDULE, _reset: () => { schedCache = null; ptCache.clear(); lateSeen.clear(); } };
