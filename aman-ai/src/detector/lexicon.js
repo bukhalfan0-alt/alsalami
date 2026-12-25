@@ -19,6 +19,7 @@ const CATEGORIES = {
   network:    { ar: 'موقع ضار', en: 'Harmful website', icon: '🌐' },
   sos:        { ar: 'استغاثة', en: 'SOS', icon: '🆘' },
   report:     { ar: 'بلاغ من الطفل', en: 'Child report', icon: '🙋' },
+  talk:       { ar: 'طلب تحدّث', en: 'Wants to talk', icon: '💬' },
   extremism:  { ar: 'تطرف وإرهاب', en: 'Extremism / terrorism', icon: '🏴' },
   violence:   { ar: 'عنف وأسلحة', en: 'Violence / weapons', icon: '🔫' },
   drugs:      { ar: 'مخدرات وتعاطي', en: 'Drugs / substance use', icon: '💊' },

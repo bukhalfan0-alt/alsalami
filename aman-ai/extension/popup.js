@@ -2,10 +2,12 @@
 const SERVER = '__SERVER__';
 const $ = (id) => document.getElementById(id);
 async function draw() {
-  const s = await chrome.storage.local.get(['token', 'child_name', 'status', 'checked_at']);
+  const s = await chrome.storage.local.get(['token', 'child_name', 'status', 'checked_at', 'imageShield']);
   $('linked').hidden = !s.token; $('setup').hidden = Boolean(s.token);
   if (s.token) $('state').textContent = `مربوط بحساب: ${s.child_name || ''}` + (s.status === 'offline' ? ' · السيرفر غير متاح الآن (خارج البيت؟)' : '');
+  const sh = $('shield'); if (sh) sh.checked = Boolean(s.imageShield);
 }
+$('shield')?.addEventListener('change', (e) => chrome.storage.local.set({ imageShield: e.target.checked }));
 $('f').addEventListener('submit', async (e) => {
   e.preventDefault(); $('err').textContent = '';
   try {

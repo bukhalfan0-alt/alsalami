@@ -17,7 +17,7 @@ const { startDnsServer } = require('./src/dns');
 const portal = require('./src/portal');
 const crypto = require('node:crypto');
 
-const VERSION = '2.6.0';
+const VERSION = '2.8.0';
 const MAX_JSON = 1024 * 1024;
 const MAX_AUDIO = 25 * 1024 * 1024;
 
@@ -1024,7 +1024,7 @@ route('GET', '/api/child/home', { auth: 'child' }, (req, res, ctx) => {
   const showAlerts = c.age >= 13; // teens see warnings about them (transparency); younger kids get a simpler view
   const parents = db.all("SELECT name FROM users WHERE family_id = ? AND role = 'parent'", c.family_id).map((p) => p.name);
   return {
-    child: publicUser(c), parents, helplines: config.helplines,
+    child: publicUser(c), parents, helplines: config.helplines, help_contact: portal.settings().help_contact || null,
     age_band: c.age <= 8 ? 'young' : c.age <= 12 ? 'middle' : 'teen',
     my_alerts: showAlerts ? db.all('SELECT * FROM alerts WHERE child_id = ? ORDER BY created_at DESC LIMIT 20', c.id).map((r) => S.alertView(r, { forChild: true })) : null,
     sos: db.all("SELECT id, status, created_at FROM alerts WHERE child_id = ? AND source = 'sos' ORDER BY created_at DESC LIMIT 5", c.id),
@@ -1054,6 +1054,16 @@ route('POST', '/api/child/report', { auth: 'child' }, async (req, res, ctx) => {
   S.bumpStats(ctx.user.family_id, ctx.user.id, 'analyzed', messages.length);
   S.audit(ctx.user.family_id, ctx.user.id, 'child_report', null, ctx.ip);
   return { ok: true, id, severity: sev, category: conv.category };
+});
+// Non-emergency help line: "I want to talk" — gently notifies parents, no analysis, no content required.
+route('POST', '/api/child/talk', { auth: 'child' }, async (req, res, ctx) => {
+  rateLimit('talk:' + ctx.user.id, 6, 300000);
+  const b = await readJson(req);
+  const note = typeof b.message === 'string' && b.message.trim() ? b.message.trim().slice(0, 500) : null;
+  const reasons = [{ id: 'child_talk', ar: 'الطفل طلب التحدث مع ولي الأمر', en: 'The child asked to talk with a parent' }];
+  const id = await S.createAlert({ familyId: ctx.user.family_id, childId: ctx.user.id, source: 'talk', platform: null, category: 'talk', severity: 'medium', score: 0.5, reasons, excerpt: note ? { message: { sender: ctx.user.name, direction: 'out', text: note } } : null });
+  S.audit(ctx.user.family_id, ctx.user.id, 'child_talk', null, ctx.ip);
+  return { ok: true, id };
 });
 
 
@@ -1181,7 +1191,7 @@ route('GET', '/api/consents', { auth: 'parent' }, (req, res, ctx) => ({
 }));
 route('PATCH', '/api/portal/settings', { auth: 'parent' }, async (req, res, ctx) => {
   const b = await readJson(req);
-  const st = portal.updateSettings({ enabled: b.enabled, consent_days: b.consent_days, offline_hours: b.offline_hours, safe_search: b.safe_search, block_bypass: b.block_bypass, new_device_alerts: b.new_device_alerts, escalate_minutes: b.escalate_minutes });
+  const st = portal.updateSettings({ enabled: b.enabled, consent_days: b.consent_days, offline_hours: b.offline_hours, safe_search: b.safe_search, block_bypass: b.block_bypass, new_device_alerts: b.new_device_alerts, escalate_minutes: b.escalate_minutes, help_contact: b.help_contact });
   S.audit(ctx.user.family_id, ctx.user.id, 'portal_settings', JSON.stringify(st), ctx.ip);
   return st;
 });

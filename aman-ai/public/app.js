@@ -1519,10 +1519,15 @@
     const portalNow = await api('GET', '/api/network').then((x) => x.protect.portal_enabled).catch(() => sys.portal.enabled);
     const [tg, scr] = await Promise.all([api('GET', '/api/telegram').catch(() => ({ on: false })), api('GET', '/api/screen').catch(() => ({ on: false }))]);
     const escMin = el('input', { type: 'number', min: 0, max: 1440, value: sys.portal.escalate_minutes ?? 30, style: 'max-width:7rem' });
+    const helpC = el('input', { type: 'text', maxlength: 64, value: sys.portal.help_contact || '', placeholder: '+9715… / https://…' });
     const escCard = icard('bell', t('escalate_title'), el('p', { class: 'muted small' }, t('escalate_help')),
       el('div', { class: 'row gap wrap center' }, field(t('escalate_minutes'), escMin),
         btn(t('save'), async () => { try { await api('PATCH', '/api/portal/settings', { escalate_minutes: Number(escMin.value) }); toast(t('saved'), 'ok'); } catch (e) { toast(errMsg(e), 'warn'); } }, 'btn btn-primary')),
-      el('p', { class: 'muted small' }, t('escalate_zero')));
+      el('p', { class: 'muted small' }, t('escalate_zero')),
+      el('hr', { class: 'soft' }),
+      el('p', { class: 'muted small' }, t('help_contact_help')),
+      el('div', { class: 'row gap wrap center' }, field(t('help_contact'), helpC),
+        btn(t('save'), async () => { try { await api('PATCH', '/api/portal/settings', { help_contact: helpC.value.trim() }); toast(t('saved'), 'ok'); } catch (e) { toast(errMsg(e), 'warn'); } }, 'btn btn-primary')));
     return el('div', { class: 'stack' },
       card(t('admit_title'), admitChoice(portalNow, false)),
       el('div', { class: 'grid-2' }, soundCard(), escCard),
@@ -1678,6 +1683,19 @@
             el('span', { class: 'kt-e' }, e), el('span', {}, t('kq_' + k)), pend ? el('small', {}, t('kt_waiting')) : null);
         }))) : null,
       el('section', { class: 'card sos-card' }, sosBtn, status, msg, el('label', { class: 'check' }, loc, ic('pin', 16), t('share_location'))),
+      (() => {
+        const talkMsg = el('textarea', { rows: 2, maxlength: 500, placeholder: t('talk_ph') });
+        const talkStatus = el('p', { class: 'muted small', 'aria-live': 'polite' });
+        const talk = async () => { try { await api('POST', '/api/child/talk', { message: talkMsg.value || null }); talkMsg.value = ''; talkStatus.textContent = t('talk_sent'); if (navigator.vibrate) navigator.vibrate(120); } catch (e) { toast(errMsg(e), 'warn'); } };
+        return el('section', { class: 'card talk-card' },
+          el('h2', { class: 'card-title' }, el('span', { class: 'title-ic' }, ic('chat', 18)), t('talk_title')),
+          el('p', { class: 'muted' }, t('talk_help')),
+          talkMsg,
+          el('div', { class: 'row gap wrap' },
+            btn(t('talk_btn'), talk, 'btn btn-primary', 'chat'),
+            h.help_contact ? el('a', { class: 'btn btn-ghost', href: (/^[+\d][\d\s-]+$/.test(h.help_contact) ? 'tel:' : '') + h.help_contact }, ic('phoneCall', 16), t('talk_contact')) : null),
+          talkStatus);
+      })(),
       el('section', { class: 'card' }, el('h2', { class: 'card-title' }, el('span', { class: 'title-ic' }, ic('flag', 18)), t('report_title')), el('p', { class: 'muted' }, t('report_help')), repText, el('div', { class: 'row gap' }, field(t('platform'), repPlat), btn(t('report_btn'), report, 'btn btn-primary', 'flag'))),
       el('section', { class: 'card' }, el('h2', { class: 'card-title' }, el('span', { class: 'title-ic' }, ic('shieldCheck', 18)), t('how_protects')), el('ul', { class: 'kid-list' }, Array.from({ length: n }, (_, i) => el('li', {}, t(`kid_${band}_${i + 1}`))))),
       el('section', { class: 'card' }, el('h2', { class: 'card-title' }, el('span', { class: 'title-ic' }, ic('phoneCall', 18)), t('helplines')), el('div', { class: 'helplines' }, h.helplines.map((x) => el('a', { class: 'helpline', href: 'tel:' + x.number }, el('strong', {}, x.number), el('span', {}, S.lang === 'ar' ? x.name_ar : x.name_en))))),

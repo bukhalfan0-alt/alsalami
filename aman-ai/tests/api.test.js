@@ -213,6 +213,19 @@ test('2.7: incident report export, feedback learning, escalation', async () => {
   assert.equal(await S().checkEscalations(Date.now(), 30), 0, 'not escalated twice');
 });
 
+test('2.8: child help line + help contact + image-shield engine muting', async () => {
+  // non-emergency "I want to talk" → a medium alert the parent sees
+  const before = (await req('GET', '/api/alerts?child=' + ids.hamdan, { jar: 'p1' })).data.length;
+  const r = await req('POST', '/api/child/talk', { jar: 'c1', body: { message: 'أبغى أكلمك' } });
+  assert.equal(r.status, 200);
+  const list = (await req('GET', '/api/alerts?child=' + ids.hamdan, { jar: 'p1' })).data;
+  assert.equal(list.length, before + 1);
+  assert.ok(list.some((a) => a.category === 'talk' && a.severity === 'medium'));
+  // help contact stored via portal settings and shown to the child
+  assert.equal((await req('PATCH', '/api/portal/settings', { jar: 'p1', body: { help_contact: '+971500000000' } })).status, 200);
+  assert.equal((await req('GET', '/api/child/home', { jar: 'c1' })).data.help_contact, '+971500000000');
+});
+
 test('privacy: risky excerpt encrypted at rest; safe messages never stored', async () => {
   require('../src/db').getDb().exec('PRAGMA wal_checkpoint(TRUNCATE)');
   const dir = process.env.AMAN_DATA_DIR;

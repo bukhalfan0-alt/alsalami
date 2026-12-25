@@ -791,3 +791,7 @@ body.kiosk { background: #0b1f24; }
 :root[data-theme="dark"] .inc-evidence { background: #1f2937; }
 .inc-foot { margin-top: 1.2rem; border-top: 1px dashed var(--line, #e5e7eb); padding-top: .6rem; }
 @media print { .inc-head h2 .title-ic, .no-print { } .incident-doc { box-shadow: none; border: none; } }
+
+/* 2.8: child help-line + talk card */
+.talk-card textarea { width: 100%; margin: .4rem 0; }
+hr.soft { border: none; border-top: 1px solid var(--line, #e5e7eb); margin: .8rem 0; }

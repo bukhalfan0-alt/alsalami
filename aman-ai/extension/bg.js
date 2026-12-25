@@ -78,8 +78,35 @@ chrome.webNavigation.onBeforeNavigate.addListener((d) => {
   siteCheck(d.tabId, d.url);
 });
 
+// Image shield (opt-in, off by default): on image-search / social sites, blur images and videos
+// until the child taps/holds them. This injects ONLY a stylesheet — it never reads the page's
+// contents, DOM, text or any media. Scoped to the image-heavy hosts listed in the manifest.
+const IMG_HOSTS = /(^|\.)(pinterest\.com|reddit\.com|tumblr\.com|giphy\.com|tenor\.com)$/;
+const IMG_SEARCH = [
+  { host: /(^|\.)google\.[a-z.]+$/, q: (u) => u.searchParams.get('tbm') === 'isch' },
+  { host: /(^|\.)bing\.com$/, q: (u) => u.pathname.startsWith('/images') },
+  { host: /(^|\.)duckduckgo\.com$/, q: (u) => u.searchParams.get('ia') === 'images' || u.searchParams.get('iax') === 'images' },
+  { host: /(^|\.)search\.yahoo\.com$/, q: (u) => u.pathname.startsWith('/search/images') },
+];
+const SHIELD_CSS = `
+  img, picture, video, [style*="background-image"] { filter: blur(22px) grayscale(.2) !important; transition: filter .15s; }
+  img:hover, img:active, img:focus, picture:hover, video:hover, video:active, [style*="background-image"]:hover { filter: none !important; }
+  html::before { content: "🛡️ أمان — المس الصورة لإظهارها / AMAN — tap an image to reveal"; position: fixed; inset-inline: 0; top: 0; z-index: 2147483647;
+    background: #0F2A3F; color: #fff; font: 600 13px/1.6 system-ui, sans-serif; text-align: center; padding: 6px 8px; }
+  body { margin-top: 2.2em !important; }`;
+async function shield(tabId, url) {
+  try {
+    const { imageShield } = await chrome.storage.local.get('imageShield');
+    if (!imageShield) return;
+    const u = new URL(url);
+    const on = IMG_HOSTS.test(u.hostname) || IMG_SEARCH.some((e) => e.host.test(u.hostname) && e.q(u));
+    if (!on) return;
+    await chrome.scripting.insertCSS({ target: { tabId }, css: SHIELD_CSS });
+  } catch { /* host not granted or tab gone */ }
+}
+
 const filter = { url: [{ schemes: ['https', 'http'] }] };
-chrome.webNavigation.onCommitted.addListener((d) => { if (d.frameId === 0) check(d.tabId, d.url); }, filter);
+chrome.webNavigation.onCommitted.addListener((d) => { if (d.frameId === 0) { check(d.tabId, d.url); shield(d.tabId, d.url); } }, filter);
 chrome.webNavigation.onHistoryStateUpdated.addListener((d) => { if (d.frameId === 0) check(d.tabId, d.url); }, filter);
 chrome.tabs?.onRemoved?.addListener((id) => last.delete(id));
 
