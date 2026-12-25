@@ -603,7 +603,7 @@
     for (const [re, k] of KIND_RULES) if (re.test(txt)) return k;
     return c.private_mac ? 'phone' : 'devices';
   }
-  const INFRA_IC = { camera: 'eye', ap: 'wifi', switch: 'server', nas: 'server' };
+  const INFRA_IC = { camera: 'eye', ap: 'wifi', switch: 'server', nas: 'server', iot: 'bulb' };
   async function viewMap() {
     const [n, ctl] = await Promise.all([api('GET', '/api/network'), api('GET', '/api/controls')]);
     const p = n.protect;

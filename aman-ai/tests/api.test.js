@@ -652,6 +652,14 @@ test('age groups (UAE-based) and network gear: drag a device into a group, rules
   assert.equal(lan.infraKindOf({ vendor: 'TP-Link TL-SG108E' }), 'switch');
   assert.equal(lan.infraKindOf({}, [80, 554]), 'camera');
   assert.equal(lan.infraKindOf({ hostname: 'iPhone' }, [62078]), null);
+  assert.equal(lan.infraKindOf({ vendor: 'Hangzhou Tuya Information Technology' }), 'iot', 'Tuya is smart-home, not a camera');
+  assert.equal(lan.infraKindOf({ hostname: 'ESP_3A1F2C' }), 'iot');
+  assert.equal(lan.infraKindOf({ vendor: 'TP-LINK TECHNOLOGIES CO.,LTD.' }), 'ap');
+  assert.equal(lan.infraKindOf({ name: 'Tapo C200' }), 'camera');
+  assert.equal(lan.infraKindOf({ name: 'Tapo P100' }), 'iot');
+  assert.equal(lan.infraKindOf({ vendor: 'D-Link International' }), 'ap');
+  assert.equal(lan.infraKindOf({ vendor: 'Apple' }), null);
+  assert.equal(lan.infraKindOf({ vendor: 'Samsung Electronics' }), null);
   assert.deepEqual(lan.risksOf('camera', [23, 80, 554]), ['telnet', 'http_only']);
   const srv = require('node:net').createServer().listen(0, '127.0.0.1'); await new Promise((ok) => srv.once('listening', ok));
   const open = srv.address().port;

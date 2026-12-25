@@ -17,7 +17,7 @@ const { startDnsServer } = require('./src/dns');
 const portal = require('./src/portal');
 const crypto = require('node:crypto');
 
-const VERSION = '1.9.1';
+const VERSION = '1.9.2';
 const MAX_JSON = 1024 * 1024;
 const MAX_AUDIO = 25 * 1024 * 1024;
 
@@ -1232,7 +1232,7 @@ async function start(opts = {}) {
     await lan.discover();
     const fid = db.get('SELECT id FROM families ORDER BY id LIMIT 1')?.id;
     if (!fid) return;
-    const K = { camera: ['كاميرا', 'Camera'], ap: ['نقطة وصول', 'Access point'], switch: ['سويتش', 'Switch'], nas: ['جهاز تخزين', 'Storage'] };
+    const K = { camera: ['كاميرا', 'Camera'], ap: ['نقطة وصول', 'Access point'], switch: ['سويتش', 'Switch'], nas: ['جهاز تخزين', 'Storage'], iot: ['جهاز ذكي', 'Smart device'] };
     for (const g of lan.infraOffline()) {
       const nm = g.name || g.hostname || g.ip; const k = K[g.infra_kind] || ['جهاز شبكة', 'Network device'];
       await S.createAlert({ familyId: fid, childId: null, source: 'device', platform: 'network', category: 'security', severity: 'medium', score: 0.55,

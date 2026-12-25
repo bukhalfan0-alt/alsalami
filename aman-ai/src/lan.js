@@ -164,9 +164,11 @@ function importRouterList(list, now = Date.now()) {
 // ── network gear (cameras, access points, switches, storage): a separate, protected group ──
 // Found by name / vendor and by a light check of a few well-known service ports on the home network only.
 const INFRA_RULES = [
-  ['camera', /\b(ip-?)?cam(era)?\b|ipc|nvr|dvr|hikvision|hangzhou|ezviz|tiandy|zhejiang dahua|dahua|ezviz|imou|reolink|wyze|arlo|\bring\b|eufy|tapo[-_ ]?c|\byi[-_]|amcrest|uniview|axis|doorbell|foscam|annke|lorex|swann|blink/i],
-  ['ap', /\bap\b|access[-_ ]?point|unifi|\buap|u6[-_]|\beap\d|\bdeco\b|aimesh|zenwifi|\bxt[89]\b|\bxd[456]\b|\brp-|repeater|extender|\bmesh|aruba|ruckus|omada|mikrotik|cap ?ac|meraki|eero|orbi|velop|rt-[a-z]{1,3}\d|ubiquiti|cambium|tp-?link.*(eap|deco)|h3c|ruijie|reyee|grandstream/i],
+  // smart-home gear first: "Hangzhou Tuya" must not be read as a Hangzhou camera maker
+  ['iot', /tuya|smart ?life|espressif|\besp[-_]?(32|8266)?[-_]|\besp_|beken|sonoff|itead|shelly|broadlink|aqara|lumi united|yeelight|philips ?hue|signify|meross|wiz ?connected|govee|switchbot|tapo[-_ ]?[pl]\d|\bkasa\b|\bhs1\d\d|\bkp\d{3}|smart ?plug|\bplug\b|smart ?bulb|ewelink|xiaomi.*(plug|bulb|sensor|gateway)|chuangmi|zigbee/i],
+  ['camera', /\b(ip-?)?cam(era)?\b|ipc|nvr|dvr|tapo[-_ ]?c\d|\bdcs-|hikvision|hangzhou|ezviz|tiandy|zhejiang dahua|dahua|ezviz|imou|reolink|wyze|arlo|\bring\b|eufy|tapo[-_ ]?c|\byi[-_]|amcrest|uniview|axis|doorbell|foscam|annke|lorex|swann|blink/i],
   ['switch', /switch|\busw|tl-sg|\bgs\d{3}|\bsg\d{3}|catalyst|procurve|\bcrs\d|\bcss\d|edgeswitch|netgear-?gs/i],
+  ['ap', /\bap\b|access[-_ ]?point|unifi|\buap|u6[-_]|\beap\d|\bdeco\b|aimesh|zenwifi|\bxt[89]\b|\bxd[456]\b|\brp-|repeater|extender|\bmesh|aruba|ruckus|omada|mikrotik|cap ?ac|meraki|eero|orbi|velop|rt-[a-z]{1,3}\d|ubiquiti|cambium|tp-?link|d-?link|tenda|mercusys|totolink|h3c|ruijie|reyee|grandstream/i],
   ['nas', /\bnas\b|synology|diskstation|qnap|truenas|wd-?mycloud|terramaster/i],
 ];
 const PROBE_PORTS = [554, 8000, 37777, 8899, 34567, 23, 22, 80, 443, 8443];
