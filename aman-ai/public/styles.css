@@ -860,3 +860,22 @@ hr.soft { border: none; border-top: 1px solid var(--line, #e5e7eb); margin: .8re
 
 /* 3.4: optional model hooks */
 .df-warn { color: #b91c1c; font-weight: 600; } :root[data-theme="dark"] .df-warn { color: #f87171; }
+
+/* 3.5: presentation screen, decision log, school mode, demo */
+.present-head { display: flex; align-items: center; gap: .8rem; padding: .4rem 0; }
+.present-head h1 { margin: 0; font-size: 1.6rem; color: var(--accent,#0FA3A3); }
+.present-head .logo-dot { display: inline-flex; width: 42px; height: 42px; border-radius: 50%; background: #0FA3A3; color: #fff; align-items: center; justify-content: center; font-weight: 700; }
+.present-head .live-dot { margin-inline-start: auto; color: #16a34a; font-weight: 600; }
+.present-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 1rem; }
+.big-tile { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: .3rem; padding: 2rem 1rem; border-radius: 1rem; background: var(--card,#fff); border: 1px solid var(--line,#e2e8f0); box-shadow: 0 2px 10px #0001; }
+.big-tile.ok { border-color: #86efac; } .big-tile.warn { border-color: #fca5a5; }
+.big-ic { color: var(--accent,#0FA3A3); } .big-tile.warn .big-ic { color: #dc2626; }
+.big-val { font-size: 2.6rem; font-weight: 800; color: var(--ink,#0f2a4a); line-height: 1; }
+.big-l { color: var(--muted,#64748b); font-size: .95rem; text-align: center; }
+:root[data-theme="dark"] .big-val { color: #e5e7eb; }
+@media (max-width: 760px) { .present-grid { grid-template-columns: repeat(2, 1fr); } .big-val { font-size: 2rem; } }
+.decision-list { list-style: none; padding: 0; margin: 0; display: grid; gap: .5rem; }
+.decision { display: flex; gap: .6rem; align-items: flex-start; padding: .6rem .8rem; border: 1px solid var(--line,#e2e8f0); border-radius: .6rem; }
+.dec-ic { color: var(--accent,#0FA3A3); margin-top: .15rem; }
+.feat-row { display: flex; gap: .7rem; align-items: flex-start; padding: .55rem 0; border-bottom: 1px solid var(--line,#eef2f7); }
+.feat-row:last-child { border-bottom: 0; } .feat-ic { color: var(--accent,#0FA3A3); margin-top: .15rem; }

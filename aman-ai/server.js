@@ -12,6 +12,7 @@ const ollama = require('./src/detector/ollama');
 const notify = require('./src/notify');
 const audio = require('./src/audio');
 const vision = require('./src/vision');
+const demo = require('./src/demo');
 const integrations = require('./src/integrations');
 const { Blocklist, decide, CATEGORY_LABELS, ALERT_CATEGORIES } = require('./src/blocklist');
 const { startDnsServer } = require('./src/dns');
@@ -19,7 +20,7 @@ const portal = require('./src/portal');
 const coach = require('./src/coach');
 const crypto = require('node:crypto');
 
-const VERSION = '3.4.0';
+const VERSION = '3.5.0';
 const MAX_JSON = 1024 * 1024;
 const MAX_AUDIO = 25 * 1024 * 1024;
 
@@ -789,8 +790,9 @@ route('GET', '/api/screen/:key', {}, (req, res, ctx) => {
 });
 
 // ─── Weekly report: a summary to read, print or share (counts only; no messages) ───
-route('GET', '/api/weekly', { auth: 'parent' }, (req, res, ctx) => {
-  const fid = ctx.user.family_id; const since = Date.now() - 7 * 86400000;
+route('GET', '/api/weekly', { auth: 'parent' }, (req, res, ctx) => weeklyReport(ctx.user.family_id));
+function weeklyReport(fid) {
+  const since = Date.now() - 7 * 86400000;
   const kids = db.all("SELECT id, name, avatar, age FROM users WHERE family_id = ? AND role = 'child' ORDER BY id", fid);
   const sev = db.all('SELECT severity, COUNT(*) AS n FROM alerts WHERE family_id = ? AND created_at > ? GROUP BY severity', fid, since);
   const cats = db.all("SELECT category, COUNT(*) AS n FROM alerts WHERE family_id = ? AND created_at > ? AND source != 'dns' GROUP BY category ORDER BY n DESC LIMIT 6", fid, since);
@@ -824,6 +826,84 @@ route('GET', '/api/weekly', { auth: 'parent' }, (req, res, ctx) => {
   if (needTalk.length) { nar.ar.push(`يُفضّل تتكلم قريباً مع: ${needTalk.join('، ')}.`); nar.en.push(`Worth checking in soon with: ${needTalk.join(', ')}.`); }
   if (sites.d) { nar.ar.push(`وحجبت الحماية محاولات دخول لـ ${sites.d} موقع غير مناسب في الخلفية.`); nar.en.push(`Protection also blocked ${sites.d} unsuitable sites in the background.`); }
   return { from: since, to: Date.now(), days, family: db.get('SELECT name FROM families WHERE id = ?', fid)?.name, severity: sevMap, categories: cats, sites: { domains: sites.d || 0, attempts: sites.n || 0 }, kids: per, internet: ng.netStatus(), narrative: { ar: nar.ar.join(' '), en: nar.en.join(' ') } };
+}
+
+// Weekly report as a self-contained, print-ready HTML file (idea 3). Arabic renders correctly in the
+// browser's own print-to-PDF; counts only, never any message text. Downloaded, not stored.
+route('GET', '/api/weekly/report.html', { auth: 'parent' }, (req, res, ctx) => {
+  const w = weeklyReport(ctx.user.family_id);
+  const esc = (s) => String(s == null ? '' : s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+  const d = (ts) => new Date(ts).toLocaleDateString('ar', { day: 'numeric', month: 'long', year: 'numeric' });
+  const CATS = { ...CATEGORY_LABELS, ...engine.CATEGORIES };
+  const catLabel = (c) => (CATS[c]?.ar || c);
+  const sev = w.severity || {};
+  const sevRow = [['critical', 'حرج'], ['high', 'عالي'], ['medium', 'متوسط'], ['low', 'منخفض']]
+    .map(([k, ar]) => `<span class="pill ${k}">${ar}: <b>${sev[k] || 0}</b></span>`).join(' ');
+  const kidRows = w.kids.map((k) => `<tr><td>${esc(k.avatar || '')} ${esc(k.name)}</td><td>${k.age}</td><td>${k.alerts}</td><td>${k.high}</td><td>${(k.games || []).reduce((a, b) => a + b, 0)} د</td><td>${esc((k.top || []).map((t) => t.ar).join('، '))}</td></tr>`).join('');
+  const catRows = (w.categories || []).map((c) => `<tr><td>${esc(catLabel(c.category))}</td><td>${c.n}</td></tr>`).join('') || '<tr><td colspan="2" class="muted">لا يوجد</td></tr>';
+  const html = `<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>تقرير أمان الأسبوعي</title><style>
+*{box-sizing:border-box} body{font-family:'Segoe UI',Tahoma,Arial,sans-serif;margin:0;padding:32px;color:#1e293b;background:#fff;line-height:1.6}
+.wrap{max-width:820px;margin:0 auto} h1{color:#0f2a4a;margin:0 0 4px} .sub{color:#64748b;margin:0 0 20px}
+.band{background:#0f2a4a;color:#fff;border-radius:14px;padding:18px 22px;margin:0 0 22px}
+.band .logo{display:inline-flex;width:34px;height:34px;border-radius:50%;background:#0FA3A3;color:#fff;align-items:center;justify-content:center;font-weight:700;margin-inline-end:10px;vertical-align:middle}
+.card{border:1px solid #e2e8f0;border-radius:12px;padding:16px 18px;margin:0 0 16px} h2{font-size:1.1rem;color:#0f2a4a;margin:0 0 10px}
+.narr{background:#f0fdfa;border:1px solid #99f6e4;border-radius:12px;padding:14px 18px;margin:0 0 16px;font-size:1.05rem}
+table{width:100%;border-collapse:collapse} th,td{text-align:right;padding:8px 10px;border-bottom:1px solid #eef2f7} th{color:#64748b;font-weight:600;font-size:.9rem}
+.pill{display:inline-block;padding:3px 10px;border-radius:999px;background:#f1f5f9;margin:2px;font-size:.9rem}
+.pill.critical{background:#fee2e2} .pill.high{background:#ffedd5} .pill.medium{background:#fef9c3} .pill.low{background:#dcfce7}
+.muted{color:#94a3b8} .foot{color:#94a3b8;font-size:.8rem;margin-top:24px;text-align:center}
+.noprint{margin:0 0 18px} @media print{.noprint{display:none} body{padding:0}}
+button{background:#0FA3A3;color:#fff;border:0;border-radius:8px;padding:10px 18px;font-size:1rem;cursor:pointer}
+</style></head><body><div class="wrap">
+<div class="noprint"><button onclick="window.print()">طباعة / حفظ PDF</button></div>
+<div class="band"><span class="logo">أمان</span><b style="font-size:1.3rem">التقرير الأسبوعي للعائلة</b><div style="opacity:.85;margin-top:4px">${esc(w.family || '')} — ${d(w.from)} إلى ${d(w.to)}</div></div>
+<div class="narr">${esc(w.narrative?.ar || '')}</div>
+<div class="card"><h2>ملخص التنبيهات</h2>${sevRow}</div>
+<div class="card"><h2>حسب الطفل</h2><table><tr><th>الطفل</th><th>العمر</th><th>تنبيهات</th><th>مهمة</th><th>وقت الألعاب</th><th>أكثر التطبيقات</th></tr>${kidRows}</table></div>
+<div class="card"><h2>أنواع المخاطر</h2><table><tr><th>النوع</th><th>العدد</th></tr>${catRows}</table></div>
+<div class="card"><h2>حماية الشبكة</h2><p>حجبت الحماية محاولات دخول لـ <b>${w.sites.domains}</b> موقع غير مناسب (${w.sites.attempts} محاولة) في الخلفية هذا الأسبوع.</p></div>
+<div class="foot">تقرير محلي من أمان · أرقام فقط بدون نص أي محادثة · كل البيانات تبقى داخل المنزل</div>
+</div></body></html>`;
+  S.audit(ctx.user.family_id, ctx.user.id, 'export', 'weekly report', ctx.ip);
+  send(res, 200, html, { 'Content-Type': 'text/html; charset=utf-8', 'Content-Disposition': `attachment; filename="aman-weekly-${new Date().toISOString().slice(0, 10)}.html"` });
+});
+
+// Demo / presentation mode: seed or clear a fully synthetic dataset (idea 1). Everything is flagged
+// demo=1; clear() removes only that. Never touches real children, devices or alerts.
+route('GET', '/api/demo', { auth: 'parent' }, (req, res, ctx) => ({ active: demo.isActive(ctx.user.family_id) }));
+route('POST', '/api/demo/seed', { auth: 'parent' }, async (req, res, ctx) => {
+  const r = await demo.seed(ctx.user.family_id);
+  S.audit(ctx.user.family_id, ctx.user.id, 'demo_seed', `${r.children} children, ${r.alerts} alerts`, ctx.ip);
+  return { ok: true, ...r };
+});
+route('POST', '/api/demo/clear', { auth: 'parent' }, (req, res, ctx) => {
+  const r = demo.clear(ctx.user.family_id);
+  S.audit(ctx.user.family_id, ctx.user.id, 'demo_clear', null, ctx.ip);
+  return { ok: true, ...r };
+});
+
+// Decision log (idea 4): the parent-facing actions from the audit trail — proof that the human decides.
+const DECISION_ACTIONS = {
+  alert_resolved: { ar: 'إغلاق تنبيه (مراجعة تمت)', en: 'Resolved an alert' },
+  alert_ack: { ar: 'استلام تنبيه', en: 'Acknowledged an alert' },
+  alert_report: { ar: 'تجهيز بلاغ رسمي', en: 'Prepared an official report' },
+  alert_feedback_tp: { ar: 'تأكيد: تنبيه صحيح', en: 'Marked an alert correct' },
+  alert_feedback_fp: { ar: 'تأكيد: إنذار خاطئ', en: 'Marked an alert a false alarm' },
+  dns_rule: { ar: 'تغيير قاعدة حظر/سماح', en: 'Changed a block/allow rule' },
+  internet_rules: { ar: 'تعديل قواعد الإنترنت', en: 'Edited internet rules' },
+  schedule: { ar: 'تعديل جدول/وقت', en: 'Edited a schedule' },
+  portal_exempt: { ar: 'استثناء جهاز', en: 'Exempted a device' },
+  off: { ar: 'إيقاف إنترنت جهاز', en: 'Paused a device' },
+  resume: { ar: 'استئناف إنترنت جهاز', en: 'Resumed a device' },
+  evidence_played: { ar: 'الاستماع لتسجيل دليل', en: 'Played an evidence clip' },
+  consent_revoked: { ar: 'سحب موافقة', en: 'Revoked a consent' },
+};
+route('GET', '/api/decisions', { auth: 'parent' }, (req, res, ctx) => {
+  const keys = Object.keys(DECISION_ACTIONS);
+  const rows = db.all(`SELECT a.action, a.detail, a.created_at, u.name AS by FROM audit a LEFT JOIN users u ON u.id = a.user_id
+    WHERE a.family_id = ? AND a.action IN (${keys.map(() => '?').join(',')}) ORDER BY a.id DESC LIMIT 200`, ctx.user.family_id, ...keys);
+  return rows.map((r) => ({ action: r.action, label: DECISION_ACTIONS[r.action], detail: r.detail, by: r.by, at: r.created_at }));
 });
 
 // ─── Network guard: daily lists, smart devices, router watch, firmware reminders, internet ───

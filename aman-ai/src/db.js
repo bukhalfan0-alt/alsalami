@@ -252,6 +252,11 @@ function getDb() {
     ts INTEGER NOT NULL
   );
   CREATE INDEX IF NOT EXISTS idx_offenders ON offenders(family_id, ident_hash, ts);`);
+  // 3.5: demo-mode flag so a seeded presentation dataset can be removed cleanly, touching nothing real
+  for (const [tbl, col] of [['users', 'demo'], ['alerts', 'demo'], ['lan_clients', 'demo'], ['offenders', 'demo']]) {
+    const cols = new Set(db.prepare(`PRAGMA table_info(${tbl})`).all().map((c) => c.name));
+    if (!cols.has(col)) db.exec(`ALTER TABLE ${tbl} ADD COLUMN ${col} INTEGER DEFAULT 0`);
+  }
   // v1.2: consents.kind gained 'parent' — SQLite cannot alter a CHECK, so rebuild the table once
   const csql = db.prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'consents'").get()?.sql || '';
   if (!csql.includes("'parent'")) {

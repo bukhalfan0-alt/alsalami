@@ -115,7 +115,7 @@
 
   // ─── routing ─────────────────────────────────────────────────
   const PARENT_NAV = [
-    ['dashboard', 'radar'], ['alerts', 'bell'], ['sites', 'globe'], ['children', 'users'], ['analyze', 'scan'], ['network', 'wifi'], ['map', 'home'], ['time', 'clock'], ['devices', 'devices'], ['reports', 'chart'], ['charter', 'handshake'], ['pitch', 'file'], ['integrations', 'plug'], ['download', 'download'], ['settings', 'sliders'],
+    ['dashboard', 'radar'], ['alerts', 'bell'], ['sites', 'globe'], ['children', 'users'], ['analyze', 'scan'], ['network', 'wifi'], ['map', 'home'], ['time', 'clock'], ['devices', 'devices'], ['reports', 'chart'], ['charter', 'handshake'], ['pitch', 'file'], ['present', 'radar'], ['integrations', 'plug'], ['download', 'download'], ['settings', 'sliders'],
   ];
   function go(hash) { if (location.hash !== hash) location.hash = hash; else render(); }
   window.addEventListener('hashchange', () => { if (liveStop) liveStop(); }); // leaving the page always turns the microphone off
@@ -181,9 +181,9 @@
       }
       if (S.me.role === 'child') return viewKid();
       S.children = await api('GET', '/api/children');
-      const views = { download: viewDownload, dashboard: viewDashboard, alerts: viewAlerts, incident: viewIncident, emergency: viewEmergency, children: viewChildren, child: viewChild, analyze: viewAnalyze, network: viewNetwork, sites: viewSites, map: viewMap, time: viewTime, devices: viewDevices, integrations: viewIntegrations, reports: viewReports, weekly: viewWeekly, charter: viewCharter, pitch: viewPitch, settings: viewSettings };
+      const views = { download: viewDownload, dashboard: viewDashboard, alerts: viewAlerts, incident: viewIncident, emergency: viewEmergency, children: viewChildren, child: viewChild, analyze: viewAnalyze, network: viewNetwork, sites: viewSites, map: viewMap, time: viewTime, devices: viewDevices, integrations: viewIntegrations, reports: viewReports, weekly: viewWeekly, charter: viewCharter, pitch: viewPitch, present: viewPresent, decisions: viewDecisions, school: viewSchool, settings: viewSettings };
       const v = views[page] || viewDashboard;
-      const navFor = { child: 'children', weekly: 'reports', incident: 'alerts', emergency: 'alerts' };
+      const navFor = { child: 'children', weekly: 'reports', incident: 'alerts', emergency: 'alerts', decisions: 'reports', school: 'pitch' };
       shell(views[page] ? (navFor[page] || page) : 'dashboard', el('div', { class: 'loading' }, t('loading')));
       const content = await v(arg);
       const p = $('#page'); if (p) p.replaceChildren(content);
@@ -733,8 +733,68 @@
         btn(t('print') + ' / PDF', () => window.print(), 'btn btn-primary', 'printer')),
       el('section', { class: 'card pitch-head' }, el('h2', {}, ic('shield', 22), ' ', P('أمان — مؤشر الأثر والمقترح', 'AMAN — impact & proposal')),
         el('p', { class: 'muted' }, P('أرقام فعلية من التجربة المنزلية الحالية. البيانات التفصيلية تبقى داخل المنزل؛ هذه الصفحة تعرض مجاميع فقط.', 'Live figures from the current home pilot. Detailed data stays in the home; this page shows aggregates only.'))),
+      el('div', { class: 'row gap wrap no-print' },
+        btn(P('سجل القرارات', 'Decision log'), () => go('#/decisions'), 'btn btn-ghost', 'list'),
+        btn(P('وضع المدرسة', 'School mode'), () => go('#/school'), 'btn btn-ghost', 'home')),
       card(P('مؤشرات الأثر', 'Impact metrics'), kpis),
       nationalBox, roadmap, compliance, notDo);
+  }
+
+  // Presentation screen (idea 2): a few big live tiles for a projector; refreshes itself.
+  async function viewPresent() {
+    const P = (ar, en) => (S.lang === 'ar' ? ar : en);
+    let m = {}; let dash = {};
+    try { [m, dash] = await Promise.all([api('GET', '/api/impact'), api('GET', '/api/dashboard')]); } catch { /* empty */ }
+    const pct = (x) => (x == null ? '—' : Math.round(x * 100) + '%');
+    const open = dash.totals?.open || 0;
+    const big = (icn, val, label, cls) => el('div', { class: 'big-tile' + (cls ? ' ' + cls : '') },
+      el('span', { class: 'big-ic' }, ic(icn, 28)), el('b', { class: 'big-val' }, String(val)), el('span', { class: 'big-l' }, label));
+    const grid = el('div', { class: 'present-grid' },
+      big('wifi', `${m.devices_protected || 0}/${m.devices_seen || 0}`, P('أجهزة محمية', 'Protected devices'), 'ok'),
+      big('bell', open, P('تنبيهات مفتوحة', 'Open alerts'), open ? 'warn' : 'ok'),
+      big('check', pct(m.precision), P('دقة التنبيهات', 'Alert precision')),
+      big('users', m.children || 0, P('أطفال محميّون', 'Children protected')),
+      big('scan', (m.analyzed || 0).toLocaleString(), P('رسائل حُلّلت', 'Messages analysed')),
+      big('globe', (m.dns_blocked || 0).toLocaleString(), P('مواقع محظورة', 'Sites blocked')));
+    // auto-refresh every 15 s while this screen is open
+    if (window._presentTimer) clearInterval(window._presentTimer);
+    window._presentTimer = setInterval(() => { if (location.hash.includes('present')) render(); else clearInterval(window._presentTimer); }, 15000);
+    return el('div', { class: 'stack present' },
+      el('div', { class: 'present-head' }, el('span', { class: 'logo-dot' }, 'أمان'),
+        el('h1', {}, P('مركز حماية العائلة — مباشر', 'Family protection center — live')),
+        el('span', { class: 'live-dot' }, '● ', P('مباشر', 'live'))),
+      grid);
+  }
+
+  // Decision log (idea 4): proof the human decides — the parent actions from the audit trail.
+  async function viewDecisions() {
+    const P = (ar, en) => (S.lang === 'ar' ? ar : en);
+    let rows = [];
+    try { rows = await api('GET', '/api/decisions'); } catch { /* empty */ }
+    const body = rows.length ? el('ul', { class: 'decision-list' }, rows.map((r) => el('li', { class: 'decision' },
+      el('span', { class: 'dec-ic' }, ic('check', 16)),
+      el('div', {}, el('b', {}, L(r.label || { ar: r.action, en: r.action })), r.detail ? el('span', { class: 'muted small' }, ' — ' + r.detail) : null,
+        el('div', { class: 'muted small' }, (r.by ? r.by + ' · ' : '') + ago(r.at)))))) : el('p', { class: 'muted' }, P('لا توجد قرارات مسجّلة بعد.', 'No decisions recorded yet.'));
+    return el('div', { class: 'stack' },
+      card(P('سجل القرارات', 'Decision log'),
+        el('p', { class: 'muted small' }, P('كل إجراء يتخذه ولي الأمر مسجّل — دليل أن القرار بشري دائماً، لا آلي. يبقى داخل المنزل.', 'Every parent action is logged — evidence that the decision is always human, not automated. It stays in the home.')),
+        body));
+  }
+
+  // School mode (idea 5): how AMAN maps onto a school network — informational, supports the roadmap.
+  async function viewSchool() {
+    const P = (ar, en) => (S.lang === 'ar' ? ar : en);
+    const row = (icn, ar, en, dar, den) => el('div', { class: 'feat-row' }, el('span', { class: 'feat-ic' }, ic(icn, 20)),
+      el('div', {}, el('b', {}, P(ar, en)), el('p', { class: 'muted small' }, P(dar, den))));
+    return el('div', { class: 'stack' },
+      el('section', { class: 'card pitch-head' }, el('h2', {}, ic('home', 22), ' ', P('وضع المدرسة (تصوّر)', 'School mode (concept)')),
+        el('p', { class: 'muted' }, P('نفس تقنية أمان مطبّقة على شبكة مدرسة — نموذج يوضّح المرحلة الثالثة من خارطة الطريق. ليس مفعّلاً في هذه التجربة المنزلية.', 'The same AMAN technology applied to a school network — a model of roadmap phase 3. Not active in this home pilot.'))),
+      card(P('كيف ينطبق على المدرسة', 'How it maps to a school'),
+        row('wifi', 'حماية شبكة المدرسة', 'School-network protection', 'كل أجهزة المدرسة تمر عبر أمان: حظر المحتوى الضار والبحث الآمن إجبارياً.', 'All school devices pass through AMAN: harmful-content blocking and enforced safe search.'),
+        row('bell', 'تنبيه المرشد الطلابي', 'Counselor alerts', 'التنبيهات الخطيرة تصل للمرشد المختص بدل ولي الأمر، ضمن صلاحياته.', 'Serious alerts reach the school counselor instead of a parent, within their mandate.'),
+        row('chart', 'تقارير مجمّعة بلا هوية', 'Anonymized aggregate reports', 'لوحة للإدارة تعرض اتجاهات المخاطر دون كشف هوية أي طالب.', 'An admin dashboard shows risk trends without identifying any student.'),
+        row('shield', 'مواءمة سياسات الوزارة', 'Alignment with ministry policy', 'قوائم الحظر والفئات العمرية تتبع معايير موحّدة تحدّدها الجهة.', 'Block lists and age bands follow unified standards set by the authority.'),
+        row('handshake', 'موافقة وشفافية', 'Consent & transparency', 'الطلاب وأولياء الأمور يُعلَمون، ولا تسجيل خفيّ ولا كسر تشفير.', 'Students and parents are informed; no covert recording or encryption breaking.')));
   }
 
   // ─── children ────────────────────────────────────────────────
@@ -1734,10 +1794,18 @@
       el('div', { class: 'row gap wrap' },
         [2, 4, 8].map((h) => btn(h + ' ' + t('hours_short'), () => setGuest(h), 'btn btn-sm' + (gActive ? ' btn-ghost' : ' btn-primary'))),
         gActive ? btn(t('guest_stop'), () => setGuest(0), 'btn btn-sm btn-primary', 'x') : null));
+    const demoState = await api('GET', '/api/demo').catch(() => ({ active: false }));
+    const demoCard = icard('radar', t('demo_title'),
+      el('p', { class: 'muted small' }, t('demo_help')),
+      demoState.active ? el('p', { class: 'ok' }, '🟢 ' + t('demo_on')) : null,
+      el('div', { class: 'row gap wrap' },
+        btn(t('demo_seed'), async () => { try { const r = await api('POST', '/api/demo/seed'); toast(t('demo_seeded').replace('{a}', r.alerts).replace('{c}', r.children), 'ok'); render(); } catch (e) { toast(errMsg(e), 'warn'); } }, 'btn' + (demoState.active ? ' btn-ghost' : ' btn-primary'), 'radar'),
+        demoState.active ? btn(t('demo_clear'), async () => { if (!confirm(t('demo_clear_confirm'))) return; try { await api('POST', '/api/demo/clear'); toast(t('saved'), 'ok'); render(); } catch (e) { toast(errMsg(e), 'warn'); } }, 'btn btn-danger', 'trash') : null));
     return el('div', { class: 'stack' },
       card(t('admit_title'), admitChoice(portalNow, false)),
       el('div', { class: 'grid-2' }, soundCard(), escCard),
       guestCard,
+      demoCard,
       el('div', { class: 'grid-2' }, telegramCard(tg), screenCard(scr)),
       card(t('system_status'), el('div', { class: 'kv-grid' },
         kv(t('ollama'), el('span', { class: 'st ' + (sys.ollama.ok ? 'st-on' : 'st-off') }, `${sys.ollama.model} (${sys.ollama.mode})${sys.ollama.error ? ' — ' + sys.ollama.error : ''}`)),
@@ -1833,7 +1901,7 @@
     return el('div', { class: 'stack weekly' },
       el('section', { class: 'card wk-head' },
         el('div', {}, el('h1', {}, t('wk_title')), el('p', { class: 'muted' }, `${w.family || ''} · ${d(w.from)} – ${d(w.to)}`)),
-        el('div', { class: 'row gap no-print' }, btn(t('wk_share'), share, 'btn btn-primary', 'send'), btn(t('print'), () => window.print(), 'btn', 'printer'), el('a', { class: 'btn btn-ghost', href: '#/reports' }, t('wk_details')))),
+        el('div', { class: 'row gap no-print' }, btn(t('wk_share'), share, 'btn btn-primary', 'send'), el('a', { class: 'btn', href: BASE + '/api/weekly/report.html', target: '_blank', rel: 'noopener' }, ic('download', 16), ' ', t('wk_download')), btn(t('print'), () => window.print(), 'btn', 'printer'), el('a', { class: 'btn btn-ghost', href: '#/reports' }, t('wk_details')))),
       w.narrative ? el('section', { class: 'card wk-narrative' }, el('div', { class: 'coach-ic' }, '📝'), el('p', {}, S.lang === 'ar' ? w.narrative.ar : (w.narrative.en || w.narrative.ar))) : null,
       el('div', { class: 'wk-stats' },
         [[total, t('wk_alerts'), 'bell'], [(sev.critical || 0) + (sev.high || 0), t('wk_serious'), 'alert'], [w.sites.domains, t('wk_sites'), 'globe'], [w.internet.uptime != null ? w.internet.uptime + '%' : '—', t('wk_internet'), 'wifi']].map(([v, l, i]) => el('div', { class: 'card wk-stat' }, el('span', { class: 'sch-ic' }, ic(i, 18)), el('b', {}, String(v)), el('span', { class: 'muted small' }, l)))),

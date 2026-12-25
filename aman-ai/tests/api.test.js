@@ -307,6 +307,34 @@ test('3.2: exam mode blocks entertainment; family charter sign; child coach', as
   assert.equal((await req('GET', '/api/charter', { jar: 'c1' })).data.me_signed, true);
 });
 
+test('3.5: demo mode seeds and clears without touching real data; decisions log; weekly report html', async () => {
+  // count real children/alerts before
+  const before = (await req('GET', '/api/children', { jar: 'p1' })).data.length;
+  const alBefore = (await req('GET', '/api/alerts', { jar: 'p1' })).data.length;
+  // seed demo
+  let r = await req('POST', '/api/demo/seed', { jar: 'p1' });
+  assert.equal(r.status, 200); assert.ok(r.data.children >= 3 && r.data.alerts >= 6);
+  assert.equal((await req('GET', '/api/demo', { jar: 'p1' })).data.active, true);
+  const afterKids = (await req('GET', '/api/children', { jar: 'p1' })).data.length;
+  assert.equal(afterKids, before + 3, 'demo children added');
+  assert.ok((await req('GET', '/api/alerts', { jar: 'p1' })).data.length > alBefore, 'demo alerts added');
+  // decision log records a parent action (resolve one alert)
+  const anyAlert = (await req('GET', '/api/alerts', { jar: 'p1' })).data[0];
+  await req('PATCH', '/api/alerts/' + anyAlert.id, { jar: 'p1', body: { status: 'resolved' } });
+  const dec = (await req('GET', '/api/decisions', { jar: 'p1' })).data;
+  assert.ok(dec.some((d) => d.action === 'alert_resolved'), 'decision logged');
+  // weekly report renders as html
+  r = await req('GET', '/api/weekly/report.html', { jar: 'p1', raw: true });
+  assert.equal(r.status, 200);
+  assert.match(String(r.data), /<!doctype html>/i);
+  assert.match(String(r.data), /التقرير الأسبوعي/);
+  // clear demo → real data restored exactly
+  await req('POST', '/api/demo/clear', { jar: 'p1' });
+  assert.equal((await req('GET', '/api/demo', { jar: 'p1' })).data.active, false);
+  assert.equal((await req('GET', '/api/children', { jar: 'p1' })).data.length, before, 'real children untouched');
+  assert.equal((await req('GET', '/api/alerts', { jar: 'p1' })).data.length, alBefore, 'real alerts untouched');
+});
+
 test('discord router: only involved/mentioned children receive a channel message', () => {
   const { createRouter } = require('../scripts/connectors/discord-bot');
   let now = 1000;
