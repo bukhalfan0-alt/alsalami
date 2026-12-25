@@ -17,7 +17,7 @@ const { startDnsServer } = require('./src/dns');
 const portal = require('./src/portal');
 const crypto = require('node:crypto');
 
-const VERSION = '2.5.0';
+const VERSION = '2.5.1';
 const MAX_JSON = 1024 * 1024;
 const MAX_AUDIO = 25 * 1024 * 1024;
 
@@ -715,7 +715,7 @@ route('GET', '/api/netguard', { auth: 'parent' }, () => {
   return {
     feeds: Object.entries(ng.feedSettings()).map(([k, v]) => ({ id: k, ar: ng.FEEDS[k].ar, en: ng.FEEDS[k].en, ...v })),
     internet: ng.netStatus(),
-    gear: gear.map((g) => ({ ip: g.ip, name: g.name || g.hostname || null, kind: g.router ? 'router' : g.infra_kind, fw_checked: db.get('SELECT fw_checked FROM lan_clients WHERE ip = ?', g.ip)?.fw_checked || null, services: ng.infraProfile(g.ip).length, risks: g.risks || [] })),
+    gear: gear.map((g) => ({ ip: g.ip, name: g.name || g.hostname || g.vendor || null, kind: g.router ? 'router' : (g.infra_kind || 'other'), fw: ng.needsFw(g.router ? 'router' : g.infra_kind), fw_checked: db.get('SELECT fw_checked FROM lan_clients WHERE ip = ?', g.ip)?.fw_checked || null, services: ng.infraProfile(g.ip).length, risks: g.risks || [] })),
     fw_days: ng.FW_DAYS,
     gateway: (() => { const r = db.get("SELECT value FROM settings WHERE key = 'gw_mac'"); return r ? JSON.parse(r.value) : null; })(),
   };
@@ -732,6 +732,15 @@ route('POST', '/api/netguard/feeds/update', { auth: 'parent' }, async (req, res,
   rateLimit('feeds:' + ctx.user.family_id, 3, 600000);
   const r = await ng.updateFeeds(blocklist, { force: true });
   return { result: r, feeds: ng.feedSettings(), blocklist_size: blocklist.size };
+});
+route('POST', '/api/netguard/fw-checked', { auth: 'parent' }, async (req, res, ctx) => {
+  const b = await readJson(req);
+  const kind = oneOf(b.kind, 'kind', [...ng.FW_KINDS]);
+  const gw = gatewayIp();
+  const ips = lan.clients().filter((c) => c.grp === 'infra' || c.router).filter((c) => (c.router ? 'router' : c.infra_kind) === kind).map((c) => c.ip);
+  const n = ng.markUpdatedMany(ips.filter((ip) => validIp(ip) && lan.isPrivate(ip)));
+  S.audit(ctx.user.family_id, ctx.user.id, 'fw_checked', `${kind} ×${n}${gw ? '' : ''}`, ctx.ip);
+  return { ok: true, count: n };
 });
 route('POST', '/api/lan/:ip/fw-checked', { auth: 'parent' }, (req, res, ctx) => {
   const ip = ctx.params.ip; if (!validIp(ip) || !lan.isPrivate(ip)) throw bad('invalid_ip');
@@ -762,7 +771,7 @@ route('GET', '/api/security', { auth: 'parent' }, async (req, res, ctx) => {
     C('ai', om.ok, 5, '#/settings'),
     C('push', Boolean(config.notify.ntfyUrl) || Boolean(notify.telegramOn?.()), 5, '#/settings'),
     C('feeds', (() => { const f = ng.feedSettings(); return f.threats.on && f.phishing.on && (f.threats.count + f.phishing.count) > 0; })(), 10, '#/network'),
-    C('firmware', gear.every((g) => { const x = db.get('SELECT fw_checked FROM lan_clients WHERE ip = ?', g.ip)?.fw_checked; return x && Date.now() - x < ng.FW_DAYS * 86400000; }), 5, '#/network'),
+    C('firmware', gear.filter((g) => ng.needsFw(g.infra_kind)).every((g) => { const x = db.get('SELECT fw_checked FROM lan_clients WHERE ip = ?', g.ip)?.fw_checked; return x && Date.now() - x < ng.FW_DAYS * 86400000; }), 5, '#/network'),
   ];
   const max = checks.reduce((a, c) => a + c.weight, 0);
   const score = Math.round(100 * checks.filter((c) => c.ok).reduce((a, c) => a + c.weight, 0) / max);

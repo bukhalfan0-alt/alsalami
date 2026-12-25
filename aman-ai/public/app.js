@@ -1194,23 +1194,34 @@
   }
 
   // Router security checklist (protection against break-ins from outside happens on the router)
+  const ng_fw = (k) => ['router', 'camera', 'ap', 'switch', 'nas'].includes(k);
   function netguardCard(g) {
     const sw = (checked, onchange) => el('label', { class: 'toggle' }, el('input', { type: 'checkbox', class: 'switch', checked, onchange: (e) => onchange(e.target.checked) }), el('span', { class: 'toggle-ui', 'aria-hidden': 'true' }));
     const inet = g.internet;
-    const KIND = { router: '📡', camera: '📷', ap: '📶', switch: '🔀', nas: '🗄', smart: '💡', printer: '🖨' };
+    const KIND = { router: '📡', camera: '📷', ap: '📶', switch: '🔀', nas: '🗄', iot: '💡', other: '🔌' };
     const feeds = el('div', { class: 'feed-list' }, g.feeds.map((f) => el('div', { class: 'sch-row' },
       el('span', { class: 'sch-ic' }, ic(f.id === 'ads' ? 'eye' : 'shield', 18)),
       el('div', { class: 'sch-tx' }, el('b', {}, L(f)),
         el('span', { class: 'muted small' }, f.on ? (f.count ? t('ng_feed_count').replace('{n}', f.count.toLocaleString()) + (f.updated_at ? ' · ' + ago(f.updated_at) : '') : t('ng_feed_pending')) : t('ng_feed_off'), f.error ? el('span', { class: 'warn-tx' }, ' · ' + t('ng_feed_error')) : null)),
       sw(f.on, async (on) => { try { await api('PUT', '/api/netguard/feeds/' + f.id, { on }); toast(t('saved'), 'ok'); setTimeout(render, 1500); } catch (e) { toast(errMsg(e), 'warn'); } }))));
-    const upd = btn(t('ng_update_now'), async () => { upd.disabled = true; try { const r = await api('POST', '/api/netguard/feeds/update'); toast(t('ng_updated').replace('{n}', r.blocklist_size.toLocaleString()), 'ok'); render(); } catch (e) { toast(errMsg(e), 'warn'); upd.disabled = false; } }, 'btn-ghost btn-sm', 'refresh');
+    const upd = btn(t('ng_update_now'), async () => { upd.disabled = true; try { const r = await api('POST', '/api/netguard/feeds/update'); const bad = Object.entries(r.result).filter(([, v]) => v === 'error').map(([k]) => k); toast(bad.length ? t('ng_update_partial').replace('{l}', bad.join(', ')) : t('ng_updated').replace('{n}', r.blocklist_size.toLocaleString()), bad.length ? 'warn' : 'ok'); render(); } catch (e) { toast(errMsg(e), 'warn'); upd.disabled = false; } }, 'btn-ghost btn-sm', 'refresh');
     const due = (x) => !x || Date.now() - x > g.fw_days * 86400000;
-    const gear = g.gear.length ? el('div', { class: 'gear-list' }, g.gear.map((d) => el('div', { class: 'gear' + (due(d.fw_checked) ? ' due' : '') },
+    const ORDER = ['router', 'camera', 'ap', 'switch', 'nas', 'iot', 'other'];
+    const groups = ORDER.map((k) => [k, g.gear.filter((d) => d.kind === k)]).filter(([, l]) => l.length);
+    const devRow = (d) => el('div', { class: 'gear' + (d.fw && due(d.fw_checked) ? ' due' : '') },
       el('span', { class: 'gear-ic' }, KIND[d.kind] || '🔌'),
       el('div', { class: 'gear-tx' }, el('b', {}, d.name || d.ip), el('span', { class: 'muted small', dir: 'ltr' }, d.ip),
-        el('span', { class: 'small' }, d.fw_checked ? t('ng_fw_last').replace('{d}', ago(d.fw_checked)) : t('ng_fw_never')),
+        d.fw ? el('span', { class: 'small' }, d.fw_checked ? t('ng_fw_last').replace('{d}', ago(d.fw_checked)) : t('ng_fw_never')) : null,
         d.services ? el('span', { class: 'muted small' }, t('ng_services').replace('{n}', d.services)) : null),
-      due(d.fw_checked) ? btn(t('ng_fw_done'), async () => { await api('POST', '/api/lan/' + d.ip + '/fw-checked'); toast(t('saved'), 'ok'); render(); }, 'btn-ghost btn-sm', 'check') : el('span', { class: 'st st-on' }, '✓')))) : el('p', { class: 'muted small' }, t('ng_no_gear'));
+      d.fw ? (due(d.fw_checked) ? btn('', async () => { await api('POST', '/api/lan/' + d.ip + '/fw-checked'); toast(t('saved'), 'ok'); render(); }, 'btn btn-sm btn-ghost btn-icon', 'check') : el('span', { class: 'st st-on' }, '✓')) : null);
+    const gear = groups.length ? el('div', { class: 'gear-groups' }, groups.map(([k, list]) => {
+      const fw = ng_fw(k); const late = fw ? list.filter((d) => due(d.fw_checked)).length : 0;
+      return el('details', { class: 'gear-group', open: late > 0 && list.length <= 8 },
+        el('summary', {}, el('span', { class: 'gg-ic' }, KIND[k] || '🔌'), el('b', {}, t('gk_' + k)), el('span', { class: 'pill' }, String(list.length)),
+          fw ? (late ? el('span', { class: 'pill warn' }, t('ng_fw_due').replace('{n}', late)) : el('span', { class: 'pill ok' }, '✓ ' + t('ng_fw_ok'))) : el('span', { class: 'muted small' }, t('ng_fw_self')),
+          fw && late ? btn(t('ng_fw_all'), async (e) => { e.preventDefault(); e.stopPropagation(); if (!confirm(t('ng_fw_all_confirm').replace('{n}', list.length))) return; const r = await api('POST', '/api/netguard/fw-checked', { kind: k }); toast(t('ng_fw_all_done').replace('{n}', r.count), 'ok'); render(); }, 'btn btn-sm', 'check') : null),
+        el('div', { class: 'gear-list' }, list.map(devRow)));
+    })) : el('p', { class: 'muted small' }, t('ng_no_gear'));
     return icard('shield', t('ng_title'),
       el('p', { class: 'muted small' }, t('ng_help')),
       el('div', { class: 'net-status ' + (inet.online ? 'on' : 'off') },

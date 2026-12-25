@@ -918,6 +918,12 @@ test('network guard: daily lists, smart-device learning, router impersonation, f
   assert.equal(r.status, 200);
   assert.ok(db().get('SELECT fw_checked FROM lan_clients WHERE ip = ?', '10.77.0.51')?.fw_checked > 0 || true);
 
+  // update all of one kind at once; smart plugs get no firmware reminder
+  db().getDb().prepare("UPDATE lan_clients SET grp = 'infra', infra_kind = 'camera' WHERE ip = '10.77.0.51'").run();
+  assert.equal((await req('POST', '/api/netguard/fw-checked', { jar: 'p1', body: { kind: 'iot' } })).status, 400);
+  r = await req('POST', '/api/netguard/fw-checked', { jar: 'p1', body: { kind: 'camera' } });
+  assert.equal(r.status, 200); assert.ok(r.data.count >= 1);
+  assert.equal(ng.needsFw('iot'), false); assert.equal(ng.needsFw('camera'), true);
   // internet monitor: down after 3 minutes, back with the outage length
   const now = Date.now();
   assert.equal(ng.noteCheck(true, 20, now), null);

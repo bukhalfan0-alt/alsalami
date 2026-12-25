@@ -116,6 +116,10 @@ function checkGateway(gwIp, neigh) {
 
 // ── 4. firmware reminders ──
 function markUpdated(ip) { db.run('UPDATE lan_clients SET fw_checked = ? WHERE ip = ?', Date.now(), ip); }
+// Smart plugs/bulbs (Tuya, Shelly, ESP…) update themselves from their app: no firmware reminder for them.
+const FW_KINDS = new Set(['router', 'camera', 'ap', 'switch', 'nas']);
+const needsFw = (kind) => FW_KINDS.has(kind || '');
+function markUpdatedMany(ips) { const now = Date.now(); for (const ip of ips) db.run('UPDATE lan_clients SET fw_checked = ? WHERE ip = ?', now, ip); return ips.length; }
 const FW_DAYS = 90;
 
 // ── 5. internet monitor ──
@@ -149,4 +153,4 @@ function netStatus(now = Date.now()) {
   };
 }
 
-module.exports = { FEEDS, feedSettings, setFeed, parseFeed, loadFeeds, updateFeeds, baseDomain, noteInfra, infraProfile, checkGateway, markUpdated, FW_DAYS, noteCheck, netStatus, _net: net, _seen: seenMem };
+module.exports = { FEEDS, feedSettings, setFeed, parseFeed, loadFeeds, updateFeeds, baseDomain, noteInfra, infraProfile, checkGateway, markUpdated, markUpdatedMany, needsFw, FW_KINDS, FW_DAYS, noteCheck, netStatus, _net: net, _seen: seenMem };

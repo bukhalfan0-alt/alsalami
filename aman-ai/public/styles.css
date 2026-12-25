@@ -763,3 +763,12 @@ body.kiosk { background: #0b1f24; }
 .scr-foot { display: flex; align-items: center; justify-content: center; gap: .3rem; opacity: .55; font-size: .85rem; }
 .screen-gone { min-height: 100vh; display: grid; place-content: center; justify-items: center; gap: 1rem; color: #e8f4f2; text-align: center; padding: 2rem; }
 .screen .dt-pill { display: inline-block; padding: .2rem .7rem; border-radius: 99px; font-size: .9rem; }
+
+.gear-groups { display: grid; gap: .5rem; margin: .4rem 0; }
+.gear-group { border: 1px solid var(--border); border-radius: 14px; padding: .2rem .8rem; }
+.gear-group > summary { display: flex; align-items: center; gap: .55rem; flex-wrap: wrap; padding: .55rem 0; cursor: pointer; list-style: none; }
+.gear-group > summary::-webkit-details-marker { display: none; }
+.gear-group > summary > b { flex: 1; min-width: 8rem; }
+.gg-ic { font-size: 1.3rem; }
+.gear-group[open] > summary { border-bottom: 1px solid var(--border); margin-bottom: .5rem; }
+.pill.warn { background: #fff7ed; color: #b45309; } .pill.ok { background: #dcfce7; color: #15803d; }
