@@ -17,7 +17,7 @@ const { startDnsServer } = require('./src/dns');
 const portal = require('./src/portal');
 const crypto = require('node:crypto');
 
-const VERSION = '1.6.0';
+const VERSION = '1.7.0';
 const MAX_JSON = 1024 * 1024;
 const MAX_AUDIO = 25 * 1024 * 1024;
 
@@ -541,12 +541,14 @@ route('PATCH', '/api/lan/:ip', { auth: 'parent' }, async (req, res, ctx) => {
   const b = await readJson(req);
   const name = b.name === undefined ? undefined : (b.name ? String(b.name).slice(0, 60) : null);
   const child = b.child_id === undefined ? undefined : (b.child_id ? childOfFamily(ctx.user.family_id, Number(b.child_id)).id : null);
+  const room = b.room === undefined ? undefined : (b.room ? String(b.room).replace(/[\u0000-\u001f]/g, '').trim().slice(0, 40) || null : null);
   db.run('INSERT INTO lan_clients (ip, first_seen, last_seen, queries) VALUES (?,?,?,0) ON CONFLICT(ip) DO NOTHING', ip, Date.now(), Date.now());
   if (name !== undefined) db.run('UPDATE lan_clients SET name = ? WHERE ip = ?', name, ip);
   if (child !== undefined) db.run('UPDATE lan_clients SET child_id = ? WHERE ip = ?', child, ip);
+  if (room !== undefined) db.run('UPDATE lan_clients SET room = ? WHERE ip = ?', room, ip);
   controls.forgetIp(ip);
   S.audit(ctx.user.family_id, ctx.user.id, 'home_device', `${ip} ${name ?? ''} ${child ?? ''}`, ctx.ip);
-  return { ip, ...lan.nameOf(ip) };
+  return { ip, ...lan.nameOf(ip), room: db.get('SELECT room FROM lan_clients WHERE ip = ?', ip)?.room ?? null };
 });
 let gwCache = { at: 0, ip: null };
 function gatewayIp(now = Date.now()) {

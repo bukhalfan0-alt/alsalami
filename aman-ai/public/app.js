@@ -74,7 +74,7 @@
 
   // ─── routing ─────────────────────────────────────────────────
   const PARENT_NAV = [
-    ['dashboard', 'radar'], ['alerts', 'bell'], ['children', 'users'], ['analyze', 'scan'], ['network', 'wifi'], ['time', 'clock'], ['devices', 'devices'], ['reports', 'chart'], ['integrations', 'plug'], ['download', 'download'], ['settings', 'sliders'],
+    ['dashboard', 'radar'], ['alerts', 'bell'], ['children', 'users'], ['analyze', 'scan'], ['network', 'wifi'], ['map', 'home'], ['time', 'clock'], ['devices', 'devices'], ['reports', 'chart'], ['integrations', 'plug'], ['download', 'download'], ['settings', 'sliders'],
   ];
   function go(hash) { if (location.hash !== hash) location.hash = hash; else render(); }
   window.addEventListener('hashchange', () => { if (liveStop) liveStop(); }); // leaving the page always turns the microphone off
@@ -126,7 +126,7 @@
       }
       if (S.me.role === 'child') return viewKid();
       S.children = await api('GET', '/api/children');
-      const views = { download: viewDownload, dashboard: viewDashboard, alerts: viewAlerts, children: viewChildren, child: viewChild, analyze: viewAnalyze, network: viewNetwork, time: viewTime, devices: viewDevices, integrations: viewIntegrations, reports: viewReports, settings: viewSettings };
+      const views = { download: viewDownload, dashboard: viewDashboard, alerts: viewAlerts, children: viewChildren, child: viewChild, analyze: viewAnalyze, network: viewNetwork, map: viewMap, time: viewTime, devices: viewDevices, integrations: viewIntegrations, reports: viewReports, settings: viewSettings };
       const v = views[page] || viewDashboard;
       shell(views[page] ? (page === 'child' ? 'children' : page) : 'dashboard', el('div', { class: 'loading' }, t('loading')));
       const content = await v(arg);
@@ -579,6 +579,93 @@
       m.result.matches.length ? el('div', { class: 'reasons-inline' }, m.result.matches.map((x) => el('span', { class: 'chip' }, ic(AmanIcon.CATEGORY[x.cat] || 'shield', 13), ` ${catLabel(x.cat)}: ${S.lang === 'ar' ? x.d_ar : x.d_en}`))) : null,
       m.result.context.gaming && m.result.matches.some((x) => x.cat === 'threat') ? el('small', { class: 'muted' }, S.lang === 'ar' ? 'سياق ألعاب — خُفّضت الخطورة' : 'Gaming context — risk reduced') : null))));
     return wrap;
+  }
+
+
+  // ─── home map: internet → router → AMAN, then every device by room (or by child) ───
+  const KIND_RULES = [
+    [/iphone|ios/i, 'phone'], [/ipad|tablet|tab-|galaxy-?tab|kindle|fire-?hd/i, 'tablet'],
+    [/android|galaxy|sm-[a-z]\d|redmi|xiaomi|huawei|honor|oppo|vivo|pixel|oneplus|realme|nokia/i, 'android'],
+    [/ps[345]|playstation|xbox|nintendo|switch|steam-?deck/i, 'gamepad'],
+    [/tv|bravia|roku|fire-?stick|chromecast|shield|apple-?tv|webos|tizen|lg-|samsung-?tv/i, 'monitor'],
+    [/print|canon|epson|brother|laserjet|officejet|deskjet/i, 'printer'],
+    [/cam|ring|ezviz|hikvision|dahua|imou|yi-|wyze|doorbell/i, 'eye'],
+    [/echo|alexa|google-?home|nest|homepod|sonos/i, 'mic'],
+    [/macbook|laptop|desktop|pc|windows|win-|imac|thinkpad|probook|elitebook|dell|lenovo|asus|surface/i, 'monitor'],
+    [/watch/i, 'clock'],
+  ];
+  function deviceKind(c) {
+    const txt = `${c.name || ''} ${c.hostname || ''}`;
+    for (const [re, k] of KIND_RULES) if (re.test(txt)) return k;
+    return c.private_mac ? 'phone' : 'devices';
+  }
+  async function viewMap() {
+    const n = await api('GET', '/api/network');
+    const p = n.protect;
+    const list = p.clients.filter((c) => !c.router);
+    let groupBy = localStorage.getItem('aman_map_group') || 'room';
+    const box = el('div');
+    const detail = el('div', { class: 'map-detail', hidden: true });
+    const rooms = () => Array.from(new Set([...t('map_rooms').split('|'), ...list.map((c) => c.room).filter(Boolean)]));
+    const label = (c) => c.name || c.hostname || (c.private_mac ? t('maybe_phone') : t('unknown_device'));
+
+    const openDevice = (c) => {
+      const nm = el('input', { value: c.name || '', placeholder: c.hostname || t('unknown_device'), maxlength: 60 });
+      const kid = el('select', {}, el('option', { value: '' }, '—'), S.children.map((k) => el('option', { value: k.id, selected: c.child_id === k.id }, k.name)));
+      const dl = el('datalist', { id: 'map-rooms' }, rooms().map((r) => el('option', { value: r })));
+      const room = el('input', { value: c.room || '', list: 'map-rooms', maxlength: 40, placeholder: t('map_room_ph') });
+      const save = async () => {
+        try {
+          await api('PATCH', '/api/lan/' + encodeURIComponent(c.ip), { name: nm.value.trim() || null, child_id: kid.value ? Number(kid.value) : null, room: room.value.trim() || null });
+          toast(t('saved'), 'ok'); render();
+        } catch (e) { toast(errMsg(e), 'warn'); }
+      };
+      detail.hidden = false;
+      detail.replaceChildren(
+        el('div', { class: 'row gap center' }, el('span', { class: 'map-big-ic ' + (c.protected ? 'ok' : 'warn') }, ic(deviceKind(c), 28)), el('div', {}, el('h3', {}, label(c)), protBadge(c))),
+        el('div', { class: 'kv-grid' },
+          el('div', { class: 'kv' }, el('span', { class: 'muted' }, 'IP'), el('strong', { dir: 'ltr' }, c.ip)),
+          c.mac ? el('div', { class: 'kv' }, el('span', { class: 'muted' }, 'MAC'), el('strong', { dir: 'ltr' }, c.mac)) : null,
+          c.hostname ? el('div', { class: 'kv' }, el('span', { class: 'muted' }, t('map_router_name')), el('strong', { dir: 'ltr' }, c.hostname)) : null,
+          el('div', { class: 'kv' }, el('span', { class: 'muted' }, t('last_seen')), el('strong', {}, c.last_seen ? ago(c.last_seen) : '—'))),
+        el('div', { class: 'row gap wrap' }, field(t('device'), nm), field(t('child'), kid), field(t('map_room'), room), dl),
+        el('div', { class: 'row gap' }, btn(t('save'), save, 'btn btn-primary', 'check'), btn(t('close'), () => { detail.hidden = true; }, 'btn btn-ghost')));
+      detail.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    };
+
+    const chip = (c) => el('button', { type: 'button', class: 'map-dev ' + (c.protected ? 'ok' : 'warn'), title: `${label(c)} · ${c.ip}`, onclick: () => openDevice(c) },
+      el('span', { class: 'map-dev-ic' }, ic(deviceKind(c), 20)), el('span', { class: 'map-dev-name', dir: 'auto' }, label(c)),
+      c.child_name && groupBy === 'room' ? el('span', { class: 'map-dev-sub' }, c.child_name) : (c.room && groupBy === 'child' ? el('span', { class: 'map-dev-sub' }, c.room) : null),
+      el('span', { class: 'map-dot', 'aria-label': c.protected ? t('dev_protected') : t('dev_unprotected') }));
+
+    const draw = () => {
+      const groups = new Map();
+      const keyOf = (c) => groupBy === 'room' ? (c.room || '') : (c.child_name || '');
+      for (const c of list) { const k = keyOf(c); if (!groups.has(k)) groups.set(k, []); groups.get(k).push(c); }
+      const order = [...groups.keys()].sort((a, b) => (a === '') - (b === '') || a.localeCompare(b, 'ar'));
+      box.replaceChildren(order.length ? el('div', { class: 'map-rooms' }, order.map((k) => el('section', { class: 'map-room' + (k ? '' : ' unassigned') },
+        el('h3', {}, ic(groupBy === 'room' ? 'home' : 'users', 16), ' ', k || (groupBy === 'room' ? t('map_no_room') : t('map_no_child')), el('span', { class: 'map-count' }, groups.get(k).length)),
+        el('div', { class: 'map-devs' }, groups.get(k).sort((a, b) => label(a).localeCompare(label(b))).map(chip))))) : el('p', { class: 'muted' }, t('no_home_devices')));
+    };
+    const seg = (v, txt) => el('button', { type: 'button', class: 'seg-btn' + (groupBy === v ? ' on' : ''), onclick: (ev) => { groupBy = v; localStorage.setItem('aman_map_group', v); ev.currentTarget.parentNode.querySelectorAll('.seg-btn').forEach((b) => b.classList.toggle('on', b === ev.currentTarget)); draw(); } }, txt);
+    draw();
+
+    const prot = list.filter((c) => c.protected).length;
+    const hub = el('div', { class: 'map-hub' },
+      el('div', { class: 'hub-node' }, el('span', { class: 'hub-ic' }, ic('globe', 26)), el('strong', {}, t('map_internet'))),
+      el('div', { class: 'hub-link on' }),
+      el('div', { class: 'hub-node' }, el('span', { class: 'hub-ic' }, ic('wifi', 26)), el('strong', {}, t('map_router')), el('span', { class: 'muted small', dir: 'ltr' }, p.clients.find((c) => c.router)?.ip || '')),
+      el('div', { class: 'hub-link' + (p.via_router || p.dns_on_53 ? ' on' : '') }),
+      el('div', { class: 'hub-node aman' }, el('span', { class: 'hub-ic' }, ic('shieldCheck', 26)), el('strong', {}, 'AMAN'), el('span', { class: 'muted small', dir: 'ltr' }, p.server_ip)),
+      el('div', { class: 'hub-stats' },
+        el('div', {}, el('strong', {}, list.length), el('span', { class: 'muted small' }, t('map_devices'))),
+        el('div', { class: 'ok' }, el('strong', {}, prot), el('span', { class: 'muted small' }, t('dev_protected'))),
+        el('div', { class: prot < list.length ? 'warn' : '' }, el('strong', {}, list.length - prot), el('span', { class: 'muted small' }, t('dev_unprotected')))));
+
+    return el('div', { class: 'stack' },
+      icard('home', t('map_title'), el('p', { class: 'muted' }, t('map_help')), hub,
+        el('div', { class: 'row gap center wrap map-tools' }, discoverBtn(), el('div', { class: 'seg' }, seg('room', t('map_by_room')), seg('child', t('map_by_child')))),
+        detail, box));
   }
 
   // ─── network ─────────────────────────────────────────────────

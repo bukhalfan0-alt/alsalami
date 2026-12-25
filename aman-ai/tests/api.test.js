@@ -612,6 +612,12 @@ test('home network: "add every device" saves all neighbours; router-forwarding m
   const d = cl.find((c) => c.ip === '10.77.0.50');
   assert.ok(d.protected && d.via_router, 'device behind the router counts as protected');
   assert.equal(r.data.protect.unprotected, 0);
+  // home map: put a device in a room
+  r = await req('PATCH', '/api/lan/10.77.0.50', { jar: 'p1', body: { room: 'غرفة الأولاد', name: 'آيباد' } });
+  assert.equal(r.status, 200); assert.equal(r.data.room, 'غرفة الأولاد');
+  r = await req('GET', '/api/network', { jar: 'p1' });
+  const m = r.data.protect.clients.find((c) => c.ip === '10.77.0.50');
+  assert.equal(m.room, 'غرفة الأولاد'); assert.equal(m.name, 'آيباد');
 });
 
 test('served under /aman/ (Tailscale Serve / reverse proxy): pages, API and same-origin check work', async () => {

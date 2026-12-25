@@ -86,7 +86,7 @@ function clients(sinceMs = 7 * 86400000) {
   const gw = gateway();
   const routed = viaRouter(gw);
   const near = new Map(neighbours().map((n) => [n.ip, n.mac]));
-  const out = db.all('SELECT ip, first_seen, last_seen, queries, mac AS saved_mac, (queries > 0) AS direct FROM lan_clients WHERE last_seen > ? OR name IS NOT NULL OR child_id IS NOT NULL OR hostname IS NOT NULL ORDER BY last_seen DESC LIMIT 300', Date.now() - sinceMs)
+  const out = db.all('SELECT ip, first_seen, last_seen, queries, mac AS saved_mac, hostname, room, (queries > 0) AS direct FROM lan_clients WHERE last_seen > ? OR name IS NOT NULL OR child_id IS NOT NULL OR hostname IS NOT NULL OR room IS NOT NULL ORDER BY last_seen DESC LIMIT 300', Date.now() - sinceMs)
     .map(({ saved_mac, direct, ...c }) => {
       const own = Boolean(direct) && Date.now() - c.last_seen < 86400000;
       const via = !own && routed && c.ip !== gw;
@@ -95,7 +95,7 @@ function clients(sinceMs = 7 * 86400000) {
   const known = new Set(out.map((c) => c.ip));
   for (const [ip, mac] of near) {
     if (known.has(ip) || ip === gw) continue;
-    out.push({ ip, mac, first_seen: null, last_seen: null, queries: 0, ...nameOf(ip), router: false, protected: routed, via_router: routed });
+    out.push({ ip, mac, first_seen: null, last_seen: null, queries: 0, hostname: null, room: null, ...nameOf(ip), router: false, protected: routed, via_router: routed });
   }
   return out.map((c) => ({ ...c, private_mac: randomMac(c.mac) }))
     .sort((a, b) => (b.protected - a.protected) || ((b.last_seen || 0) - (a.last_seen || 0)) || a.ip.localeCompare(b.ip, undefined, { numeric: true }));
