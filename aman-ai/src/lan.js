@@ -2,6 +2,7 @@
 // Whole-home protection helpers: SafeSearch / filter-bypass rules for the DNS filter,
 // the list of devices using the home network (with readable names) and new-device alerts.
 const db = require('./db');
+const net = require('node:net');
 
 // SafeSearch hosts published by the search engines for network-level enforcement
 const SAFE = new Map([
@@ -86,16 +87,17 @@ function clients(sinceMs = 7 * 86400000) {
   const gw = gateway();
   const routed = viaRouter(gw);
   const near = new Map(neighbours().map((n) => [n.ip, n.mac]));
-  const out = db.all('SELECT ip, first_seen, last_seen, queries, mac AS saved_mac, hostname, vendor, room, (queries > 0) AS direct FROM lan_clients WHERE last_seen > ? OR name IS NOT NULL OR child_id IS NOT NULL OR hostname IS NOT NULL OR room IS NOT NULL ORDER BY last_seen DESC LIMIT 300', Date.now() - sinceMs)
-    .map(({ saved_mac, direct, ...c }) => {
+  const out = db.all('SELECT ip, first_seen, last_seen, queries, mac AS saved_mac, hostname, vendor, room, grp, infra_kind, ports, arp_seen, (queries > 0) AS direct FROM lan_clients WHERE last_seen > ? OR name IS NOT NULL OR child_id IS NOT NULL OR hostname IS NOT NULL OR room IS NOT NULL OR grp IS NOT NULL ORDER BY last_seen DESC LIMIT 300', Date.now() - sinceMs)
+    .map(({ saved_mac, direct, ports, ...c }) => {
+      const pl = ports ? JSON.parse(ports) : [];
       const own = Boolean(direct) && Date.now() - c.last_seen < 86400000;
       const via = !own && routed && c.ip !== gw;
-      return { ...c, ...nameOf(c.ip), mac: near.get(c.ip) || saved_mac || null, router: c.ip === gw, protected: own || via, via_router: via };
+      return { ...c, ...nameOf(c.ip), mac: near.get(c.ip) || saved_mac || null, router: c.ip === gw, protected: own || via, via_router: via, ports: pl, risks: risksOf(c.infra_kind, pl), online: near.has(c.ip) };
     });
   const known = new Set(out.map((c) => c.ip));
   for (const [ip, mac] of near) {
     if (known.has(ip) || ip === gw) continue;
-    out.push({ ip, mac, first_seen: null, last_seen: null, queries: 0, hostname: null, vendor: null, room: null, ...nameOf(ip), router: false, protected: routed, via_router: routed });
+    out.push({ ip, mac, first_seen: null, last_seen: null, queries: 0, hostname: null, vendor: null, room: null, grp: null, infra_kind: null, ports: [], risks: [], online: true, ...nameOf(ip), router: false, protected: routed, via_router: routed });
   }
   return out.map((c) => ({ ...c, private_mac: randomMac(c.mac) }))
     .sort((a, b) => (b.protected - a.protected) || ((b.last_seen || 0) - (a.last_seen || 0)) || a.ip.localeCompare(b.ip, undefined, { numeric: true }));
@@ -134,8 +136,10 @@ async function discover({ wait = 2500 } = {}) {
     const r = db.run('INSERT INTO lan_clients (ip, first_seen, last_seen, queries, mac, hostname) VALUES (?,?,?,0,?,?) ON CONFLICT(ip) DO NOTHING', n.ip, now, now, n.mac, host);
     if (r.changes) added++;
     else db.run('UPDATE lan_clients SET mac = ?, hostname = COALESCE(?, hostname) WHERE ip = ?', n.mac, host, n.ip);
+    db.run('UPDATE lan_clients SET arp_seen = ?, offline_alerted = 0 WHERE ip = ?', now, n.ip);
     if (host) named++;
   }
+  await classify(list, now);
   return { found: list.length, added, named, via_router: viaRouter(gw), gateway: gw };
 }
 
@@ -156,4 +160,62 @@ function importRouterList(list, now = Date.now()) {
   return { total, added, named };
 }
 
-module.exports = { SAFE, BYPASS, protectVerdict, isPrivate, noteClient, nameOf, clients, neighbours, gateway, viaRouter, discover, importRouterList };
+
+// ── network gear (cameras, access points, switches, storage): a separate, protected group ──
+// Found by name / vendor and by a light check of a few well-known service ports on the home network only.
+const INFRA_RULES = [
+  ['camera', /\b(ip-?)?cam(era)?\b|ipc|nvr|dvr|hikvision|dahua|ezviz|imou|reolink|wyze|arlo|\bring\b|eufy|tapo[-_ ]?c|\byi[-_]|amcrest|uniview|axis|doorbell|foscam|annke|lorex|swann|blink/i],
+  ['ap', /\bap\b|access[-_ ]?point|unifi|\buap|u6[-_]|\beap\d|\bdeco\b|aimesh|zenwifi|\bxt[89]\b|\bxd[456]\b|\brp-|repeater|extender|\bmesh|aruba|ruckus|omada|mikrotik|cap ?ac|meraki|eero|orbi|velop|rt-[a-z]{1,3}\d/i],
+  ['switch', /switch|\busw|tl-sg|\bgs\d{3}|\bsg\d{3}|catalyst|procurve|\bcrs\d|\bcss\d|edgeswitch|netgear-?gs/i],
+  ['nas', /\bnas\b|synology|diskstation|qnap|truenas|wd-?mycloud|terramaster/i],
+];
+const PROBE_PORTS = [554, 8000, 37777, 8899, 34567, 23, 22, 80, 443, 8443];
+function infraKindOf(c = {}, ports = []) {
+  const txt = `${c.name || ''} ${c.hostname || ''} ${c.vendor || ''}`;
+  for (const [k, re] of INFRA_RULES) if (re.test(txt)) return k;
+  const p = new Set(ports);
+  if (p.has(554) || p.has(37777) || p.has(8899) || p.has(34567) || (p.has(8000) && !p.has(443))) return 'camera'; // RTSP / camera services
+  return null;
+}
+/** Security weak spots that can be seen from the open ports. */
+function risksOf(kind, ports = []) {
+  const p = new Set(ports); const r = [];
+  if (p.has(23)) r.push('telnet');
+  if (kind && p.has(80) && !p.has(443) && !p.has(8443)) r.push('http_only');
+  if (kind === 'camera' && (p.has(34567) || p.has(37777))) r.push('cloud_p2p');
+  return r;
+}
+function probe(ip, ports = PROBE_PORTS, timeout = 450) {
+  return Promise.all(ports.map((port) => new Promise((resolve) => {
+    const s = net.connect({ host: ip, port, timeout });
+    const done = (ok) => { s.destroy(); resolve(ok ? port : null); };
+    s.once('connect', () => done(true)); s.once('timeout', () => done(false)); s.once('error', () => done(false));
+  }))).then((r) => r.filter(Boolean));
+}
+const probeOn = () => process.env.AMAN_PROBE !== '0';
+/** Classify the home's devices; network gear goes to the 'infra' group unless the parent chose another. */
+async function classify(list, now = Date.now()) {
+  const todo = list.filter((n) => isPrivate(n.ip));
+  for (let i = 0; i < todo.length; i += 16) {
+    await Promise.all(todo.slice(i, i + 16).map(async (n) => {
+      const row = db.get('SELECT name, hostname, vendor, ports, probed_at, grp, infra_kind FROM lan_clients WHERE ip = ?', n.ip);
+      if (!row) return;
+      let ports = row.ports ? JSON.parse(row.ports) : [];
+      if (probeOn() && (!row.probed_at || now - row.probed_at > 86400000)) {
+        ports = await probe(n.ip);
+        db.run('UPDATE lan_clients SET ports = ?, probed_at = ? WHERE ip = ?', JSON.stringify(ports), now, n.ip);
+      }
+      const kind = infraKindOf(row, ports);
+      if (kind !== row.infra_kind) db.run('UPDATE lan_clients SET infra_kind = ? WHERE ip = ?', kind, n.ip);
+      if (kind && !row.grp) db.run("UPDATE lan_clients SET grp = 'infra' WHERE ip = ?", n.ip);
+    }));
+  }
+}
+/** Network gear missing from the network for 2 h+ (camera unplugged, AP down…): returned once per outage. */
+function infraOffline(now = Date.now()) {
+  const gone = db.all("SELECT ip, name, hostname, infra_kind, arp_seen FROM lan_clients WHERE grp = 'infra' AND arp_seen IS NOT NULL AND arp_seen < ? AND (offline_alerted IS NULL OR offline_alerted = 0)", now - 2 * 3600000);
+  for (const g of gone) db.run('UPDATE lan_clients SET offline_alerted = 1 WHERE ip = ?', g.ip);
+  return gone;
+}
+
+module.exports = { infraKindOf, risksOf, probe, classify, infraOffline, PROBE_PORTS, SAFE, BYPASS, protectVerdict, isPrivate, noteClient, nameOf, clients, neighbours, gateway, viaRouter, discover, importRouterList };

@@ -3,6 +3,7 @@
 // and approximate time online per device / app, counted from DNS activity (no content, no history of sites).
 const db = require('./db');
 const apps = require('./apps');
+const ages = require('./agegroups');
 
 const TZ = 'Asia/Dubai';
 const dayOf = (ts = Date.now()) => new Date(ts).toLocaleDateString('en-CA', { timeZone: TZ });
@@ -19,7 +20,7 @@ function all() {
 }
 const HM = /^([01]\d|2[0-3]):[0-5]\d$/;
 function setRule(key, r) {
-  if (!(key === 'default' || /^\d+$/.test(String(key)))) throw Object.assign(new Error('invalid_key'), { status: 400, code: 'invalid_key' });
+  if (!(key === 'default' || /^\d+$/.test(String(key)) || ages.ids.includes(key))) throw Object.assign(new Error('invalid_key'), { status: 400, code: 'invalid_key' });
   const b = r.bedtime || {};
   if (b.from !== undefined && !HM.test(b.from)) throw Object.assign(new Error('invalid_time'), { status: 400, code: 'invalid_time' });
   if (b.to !== undefined && !HM.test(b.to)) throw Object.assign(new Error('invalid_time'), { status: 400, code: 'invalid_time' });
@@ -32,7 +33,20 @@ function setRule(key, r) {
   cache = next;
   return rule;
 }
+const groupRule = (id) => all()[id] || ages.preset(id);
+function clearRule(key) {
+  const next = { ...all() }; delete next[key];
+  db.run("INSERT INTO settings (key, value) VALUES ('controls', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value", JSON.stringify(next));
+  cache = next;
+}
 const ruleFor = (childId) => all()[childId ?? 'default'] || (childId ? all().default : null) || null;
+/** Rule for one device: the group the parent put it in wins, then the child's own rule, then the default. */
+function ruleForIp(ip) {
+  const { child, grp } = whoIs(ip);
+  if (grp === 'infra') return null;           // network gear: never paused or blocked by family rules
+  if (grp && ages.byId(grp)) return groupRule(grp);
+  return ruleFor(child);
+}
 
 function inWindow(hm, from, to) {
   return from <= to ? hm >= from && hm < to : hm >= from || hm < to; // window may cross midnight
@@ -40,16 +54,18 @@ function inWindow(hm, from, to) {
 
 // ── which child uses an address ──
 const ipChildCache = new Map();
-function childOfIp(ip) {
+function whoIs(ip) {
   const c = ipChildCache.get(ip);
-  if (c && Date.now() - c.at < 60000) return c.child;
+  if (c && Date.now() - c.at < 60000) return c;
   const d = db.get('SELECT child_id FROM devices WHERE ip = ? AND child_id IS NOT NULL ORDER BY last_seen DESC LIMIT 1', ip);
-  const l = d ? null : db.get('SELECT child_id FROM lan_clients WHERE ip = ?', ip);
-  const child = d?.child_id ?? l?.child_id ?? null;
-  ipChildCache.set(ip, { child, at: Date.now() });
+  const l = db.get('SELECT child_id, grp FROM lan_clients WHERE ip = ?', ip);
+  const v = { child: d?.child_id ?? l?.child_id ?? null, grp: l?.grp || null, at: Date.now() };
+  ipChildCache.set(ip, v);
   if (ipChildCache.size > 5000) ipChildCache.clear();
-  return child;
+  return v;
 }
+const childOfIp = (ip) => whoIs(ip).child;
+const isInfra = (ip) => whoIs(ip).grp === 'infra';
 const forgetIp = (ip) => ipChildCache.delete(ip);
 function ipsOfChild(childId) {
   return [...new Set([
@@ -84,7 +100,7 @@ const gameCache = new Map();
 function gameMinutesToday(childId) {
   const c = gameCache.get(childId);
   if (c !== undefined) return c;
-  const ips = childId ? ipsOfChild(childId) : [];
+  const ips = typeof childId === 'string' && childId.startsWith('ip:') ? [childId.slice(3)] : childId ? ipsOfChild(childId) : [];
   const games = apps.APPS.filter((a) => a.type === 'game').map((a) => a.id);
   let total = 0;
   if (ips.length) {
@@ -99,13 +115,13 @@ function gameMinutesToday(childId) {
 /** DNS verdict from the family rules, or null. */
 function verdict(domain, ip, now = Date.now()) {
   const child = childOfIp(ip);
-  const r = ruleFor(child);
+  const r = ruleForIp(ip);
   if (!r) return null;
   if (r.bedtime?.on && inWindow(hmOf(now), r.bedtime.from, r.bedtime.to)) return { blocked: true, category: 'bedtime' };
   const a = apps.appOf(domain);
   if (!a) return null;
   if (r.blocked?.includes(a.id)) return { blocked: true, category: 'app_blocked', app: a.id };
-  if (a.type === 'game' && r.game_limit > 0 && child && gameMinutesToday(child) >= r.game_limit) return { blocked: true, category: 'time_limit', app: a.id };
+  if (a.type === 'game' && r.game_limit > 0 && gameMinutesToday(child || 'ip:' + ip) >= r.game_limit) return { blocked: true, category: 'time_limit', app: a.id };
   return null;
 }
 
@@ -126,6 +142,6 @@ function usage(days = 7) {
 
 function prune(keepDays = 90) { db.run('DELETE FROM usage WHERE day < ?', dayOf(Date.now() - keepDays * 86400000)); }
 
-module.exports = { all, setRule, ruleFor, verdict, noteUsage, flush, usage, gameMinutesToday, childOfIp, forgetIp, ipsOfChild, inWindow, dayOf, prune, DEFAULT_RULE };
+module.exports = { all, setRule, clearRule, groupRule, ruleFor, ruleForIp, isInfra, whoIs, verdict, noteUsage, flush, usage, gameMinutesToday, childOfIp, forgetIp, ipsOfChild, inWindow, dayOf, prune, DEFAULT_RULE };
 /** Save the last minute even when no new lookups arrive (called every minute). */
 module.exports.tick = (now = Date.now()) => { if (Math.floor(now / 60000) !== minute) flush(now); };

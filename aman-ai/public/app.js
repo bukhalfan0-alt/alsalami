@@ -603,9 +603,12 @@
     for (const [re, k] of KIND_RULES) if (re.test(txt)) return k;
     return c.private_mac ? 'phone' : 'devices';
   }
+  const INFRA_IC = { camera: 'eye', ap: 'wifi', switch: 'server', nas: 'server' };
   async function viewMap() {
-    const n = await api('GET', '/api/network');
+    const [n, ctl] = await Promise.all([api('GET', '/api/network'), api('GET', '/api/controls')]);
     const p = n.protect;
+    const G = ctl.groups;
+    const gName = (id) => id === 'infra' ? t('grp_infra') : (G.find((g) => g.id === id)?.[S.lang === 'ar' ? 'ar' : 'en'] || t('grp_none'));
     const list = p.clients.filter((c) => !c.router);
     let groupBy = localStorage.getItem('aman_map_group') || 'room';
     const box = el('div');
@@ -618,9 +621,10 @@
       const kid = el('select', {}, el('option', { value: '' }, '—'), S.children.map((k) => el('option', { value: k.id, selected: c.child_id === k.id }, k.name)));
       const dl = el('datalist', { id: 'map-rooms' }, rooms().map((r) => el('option', { value: r })));
       const room = el('input', { value: c.room || '', list: 'map-rooms', maxlength: 40, placeholder: t('map_room_ph') });
+      const grp = el('select', {}, el('option', { value: '' }, t('grp_none')), G.map((g) => el('option', { value: g.id, selected: c.grp === g.id }, gName(g.id))), el('option', { value: 'infra', selected: c.grp === 'infra' }, t('grp_infra')));
       const save = async () => {
         try {
-          await api('PATCH', '/api/lan/' + encodeURIComponent(c.ip), { name: nm.value.trim() || null, child_id: kid.value ? Number(kid.value) : null, room: room.value.trim() || null });
+          await api('PATCH', '/api/lan/' + encodeURIComponent(c.ip), { name: nm.value.trim() || null, child_id: kid.value ? Number(kid.value) : null, room: room.value.trim() || null, grp: grp.value || null });
           toast(t('saved'), 'ok'); render();
         } catch (e) { toast(errMsg(e), 'warn'); }
       };
@@ -632,7 +636,8 @@
           c.mac ? el('div', { class: 'kv' }, el('span', { class: 'muted' }, 'MAC'), el('strong', { dir: 'ltr' }, c.mac)) : null,
           c.hostname ? el('div', { class: 'kv' }, el('span', { class: 'muted' }, t('map_router_name')), el('strong', { dir: 'ltr' }, c.hostname)) : null,
           el('div', { class: 'kv' }, el('span', { class: 'muted' }, t('last_seen')), el('strong', {}, c.last_seen ? ago(c.last_seen) : '—'))),
-        el('div', { class: 'row gap wrap' }, field(t('device'), nm), field(t('child'), kid), field(t('map_room'), room), dl),
+        c.risks?.length ? el('ul', { class: 'check-list' }, c.risks.map((r) => el('li', { class: 'todo' }, ic('alert', 16), ' ', t('risk_' + r)))) : null,
+        el('div', { class: 'row gap wrap' }, field(t('device'), nm), field(t('child'), kid), field(t('map_room'), room), field(t('grp_label'), grp), dl),
         el('div', { class: 'row gap' }, btn(t('save'), save, 'btn btn-primary', 'check'), btn(t('close'), () => { detail.hidden = true; }, 'btn btn-ghost')));
       detail.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
     };
@@ -655,19 +660,52 @@
         el('div', { class: 'row gap' }, btn(t('import_go'), go, 'btn btn-primary', 'download'), btn(t('close'), () => { pass.value = ''; detail.hidden = true; }, 'btn btn-ghost')));
       pass.focus();
     };
-    const chip = (c) => el('button', { type: 'button', class: 'map-dev ' + (c.protected ? 'ok' : 'warn'), title: `${label(c)} · ${c.ip}`, onclick: () => openDevice(c) },
-      el('span', { class: 'map-dev-ic' }, ic(deviceKind(c), 20)), el('span', { class: 'map-dev-name', dir: 'auto' }, label(c)),
-      c.child_name && groupBy === 'room' ? el('span', { class: 'map-dev-sub' }, c.child_name) : (c.room && groupBy === 'child' ? el('span', { class: 'map-dev-sub' }, c.room) : null),
+    const patch = async (c, body) => {
+      try { await api('PATCH', '/api/lan/' + encodeURIComponent(c.ip), body); Object.assign(c, body); if ('child_id' in body) c.child_name = S.children.find((k) => k.id === body.child_id)?.name || null; draw(); toast(t('saved'), 'ok'); }
+      catch (e) { toast(errMsg(e), 'warn'); }
+    };
+    // what dropping a device into a box means, for the current view
+    const dropBody = (key) => groupBy === 'room' ? { room: key || null } : groupBy === 'child' ? { child_id: key ? Number(key) : null } : { grp: key || null };
+    const chip = (c) => el('button', { type: 'button', draggable: 'true', class: 'map-dev ' + (c.protected ? 'ok' : 'warn') + (c.grp === 'infra' ? ' infra' : ''), title: `${label(c)} · ${c.ip}`, onclick: () => openDevice(c),
+      ondragstart: (ev) => { ev.dataTransfer.setData('text/plain', c.ip); ev.dataTransfer.effectAllowed = 'move'; ev.currentTarget.classList.add('dragging'); },
+      ondragend: (ev) => ev.currentTarget.classList.remove('dragging') },
+      el('span', { class: 'map-dev-ic' }, ic(c.infra_kind ? INFRA_IC[c.infra_kind] : deviceKind(c), 20)), el('span', { class: 'map-dev-name', dir: 'auto' }, label(c)),
+      c.risks?.length ? el('span', { class: 'map-risk', title: c.risks.map((r) => t('risk_' + r)).join(' · ') }, ic('alert', 14)) : null,
+      c.child_name && groupBy !== 'child' ? el('span', { class: 'map-dev-sub' }, c.child_name) : (c.room && groupBy === 'child' ? el('span', { class: 'map-dev-sub' }, c.room) : null),
       el('span', { class: 'map-dot', 'aria-label': c.protected ? t('dev_protected') : t('dev_unprotected') }));
 
+    const mins = (m) => m >= 60 ? `${Math.floor(m / 60)}${t('h_short')}${m % 60 ? ' ' + (m % 60) + t('m_short') : ''}` : `${m} ${t('m_short')}`;
+    const ruleLine = (r) => el('div', { class: 'grp-rule muted small' },
+      el('span', {}, ic('clock', 13), ' ', r.bedtime.on ? `${t('bedtime')} ${r.bedtime.from}–${r.bedtime.to}` : t('grp_no_bedtime')),
+      el('span', {}, ic('gamepad', 13), ' ', r.game_limit ? mins(r.game_limit) : t('grp_no_limit')),
+      el('span', {}, ic('ban', 13), ' ', `${r.blocked.length} ${t('grp_blocked_n')}`));
+    const zone = (key, head, items, cls = '', extra = null) => el('section', { class: 'map-room ' + cls,
+      ondragover: (ev) => { ev.preventDefault(); ev.currentTarget.classList.add('drop'); },
+      ondragleave: (ev) => { if (!ev.currentTarget.contains(ev.relatedTarget)) ev.currentTarget.classList.remove('drop'); },
+      ondrop: (ev) => { ev.preventDefault(); ev.currentTarget.classList.remove('drop'); const c = list.find((x) => x.ip === ev.dataTransfer.getData('text/plain')); if (c) patch(c, dropBody(key)); } },
+      head, extra, el('div', { class: 'map-devs' }, items.sort((a, b) => label(a).localeCompare(label(b))).map(chip), items.length ? null : el('span', { class: 'map-empty muted small' }, t('map_drop_here'))));
+    const h3 = (icon, txt, n) => el('h3', {}, ic(icon, 16), ' ', txt, el('span', { class: 'map-count' }, n));
     const draw = () => {
+      if (groupBy === 'age') {
+        const by = (id) => list.filter((c) => (c.grp || '') === id);
+        const kidsIn = (g) => S.children.filter((k) => k.age != null && k.age >= g.min && k.age <= (g.max ?? 200)).map((k) => k.name);
+        box.replaceChildren(el('div', { class: 'map-rooms' },
+          G.map((g) => zone(g.id, h3('users', gName(g.id), by(g.id).length), by(g.id), 'age-zone', el('div', {}, ruleLine(g.rule), kidsIn(g).length ? el('div', { class: 'muted small' }, ic('users', 13), ' ', kidsIn(g).join('، ')) : null))),
+          zone('infra', h3('lock', t('grp_infra'), by('infra').length), by('infra'), 'infra-zone', el('p', { class: 'muted small' }, t('grp_infra_help'))),
+          zone('', h3('devices', t('grp_none'), by('').length), by(''), 'unassigned', el('p', { class: 'muted small' }, t('grp_none_help')))),
+          el('p', { class: 'muted small' }, ic('info', 13), ' ', t('grp_law_note')));
+        return;
+      }
       const groups = new Map();
-      const keyOf = (c) => groupBy === 'room' ? (c.room || '') : (c.child_name || '');
+      const keyOf = (c) => groupBy === 'room' ? (c.room || '') : (c.child_id ? String(c.child_id) : '');
+      if (groupBy === 'child') for (const k of S.children) groups.set(String(k.id), []);
+      else for (const r of rooms()) groups.set(r, []);
       for (const c of list) { const k = keyOf(c); if (!groups.has(k)) groups.set(k, []); groups.get(k).push(c); }
-      const order = [...groups.keys()].sort((a, b) => (a === '') - (b === '') || a.localeCompare(b, 'ar'));
-      box.replaceChildren(order.length ? el('div', { class: 'map-rooms' }, order.map((k) => el('section', { class: 'map-room' + (k ? '' : ' unassigned') },
-        el('h3', {}, ic(groupBy === 'room' ? 'home' : 'users', 16), ' ', k || (groupBy === 'room' ? t('map_no_room') : t('map_no_child')), el('span', { class: 'map-count' }, groups.get(k).length)),
-        el('div', { class: 'map-devs' }, groups.get(k).sort((a, b) => label(a).localeCompare(label(b))).map(chip))))) : el('p', { class: 'muted' }, t('no_home_devices')));
+      if (!groups.has('')) groups.set('', []);
+      const nameOfKey = (k) => groupBy === 'room' ? (k || t('map_no_room')) : (S.children.find((x) => String(x.id) === k)?.name || t('map_no_child'));
+      // rooms with nobody in them are shown small, so a device can still be dropped there
+      const order = [...groups.keys()].sort((a, b) => (a === '') - (b === '') || (groups.get(b).length > 0) - (groups.get(a).length > 0) || nameOfKey(a).localeCompare(nameOfKey(b), 'ar'));
+      box.replaceChildren(list.length ? el('div', { class: 'map-rooms' }, order.map((k) => zone(k, h3(groupBy === 'room' ? 'home' : 'users', nameOfKey(k), groups.get(k).length), groups.get(k), (k ? '' : 'unassigned') + (groups.get(k).length ? '' : ' empty')))) : el('p', { class: 'muted' }, t('no_home_devices')));
     };
     const seg = (v, txt) => el('button', { type: 'button', class: 'seg-btn' + (groupBy === v ? ' on' : ''), onclick: (ev) => { groupBy = v; localStorage.setItem('aman_map_group', v); ev.currentTarget.parentNode.querySelectorAll('.seg-btn').forEach((b) => b.classList.toggle('on', b === ev.currentTarget)); draw(); } }, txt);
     draw();
@@ -686,7 +724,16 @@
 
     return el('div', { class: 'stack' },
       icard('home', t('map_title'), el('p', { class: 'muted' }, t('map_help')), hub,
-        el('div', { class: 'row gap center wrap map-tools' }, el('div', { class: 'row gap wrap' }, discoverBtn(), btn(t('import_router'), () => importForm(), 'btn btn-sm', 'download')), el('div', { class: 'seg' }, seg('room', t('map_by_room')), seg('child', t('map_by_child')))),
+        el('div', { class: 'row gap center wrap map-tools' }, el('div', { class: 'row gap wrap' }, discoverBtn(), btn(t('import_router'), () => importForm(), 'btn btn-sm', 'download')), el('div', { class: 'seg' }, seg('age', t('map_by_age')), seg('room', t('map_by_room')), seg('child', t('map_by_child')))),
+        el('div', { class: 'row gap center wrap' }, btn(t('grp_auto'), async () => {
+          // put each child's devices in the age group that matches the child's age
+          let n = 0;
+          for (const c of list) {
+            const k = S.children.find((x) => x.id === c.child_id); const g = k && ctl.children.find((x) => x.id === k.id)?.age_group;
+            if (g && !c.grp) { await api('PATCH', '/api/lan/' + encodeURIComponent(c.ip), { grp: g }); c.grp = g; n++; }
+          }
+          toast(t('grp_auto_done').replace('{n}', n), 'ok'); groupBy = 'age'; localStorage.setItem('aman_map_group', 'age'); render();
+        }, 'btn btn-sm btn-ghost', 'sparkles'), el('span', { class: 'muted small' }, t('map_drag_hint'))),
         detail, box));
   }
 
@@ -767,11 +814,15 @@
     };
 
     // rules editor
-    const target = el('select', {}, el('option', { value: 'default' }, t('rules_default')), c.children.map((k) => el('option', { value: k.id }, k.name)));
+    const target = el('select', {}, el('option', { value: 'default' }, t('rules_default')),
+      el('optgroup', { label: t('children') }, c.children.map((k) => el('option', { value: k.id }, k.name))),
+      el('optgroup', { label: t('grp_age_groups') }, c.groups.map((g) => el('option', { value: g.id }, S.lang === 'ar' ? g.ar : g.en))));
+    const want = sessionStorage.getItem('aman_rules_for'); if (want) { target.value = want; sessionStorage.removeItem('aman_rules_for'); }
     const box = el('div');
     const drawRules = () => {
       const key = target.value;
-      const r = (key === 'default' ? c.default : c.children.find((k) => String(k.id) === key)?.rule) || c.default_rule;
+      const grp = c.groups.find((g) => g.id === key);
+      const r = (grp ? grp.rule : key === 'default' ? c.default : c.children.find((k) => String(k.id) === key)?.rule) || c.default_rule;
       const on = el('input', { type: 'checkbox', checked: r.bedtime.on, class: 'switch' });
       const from = el('input', { type: 'time', value: r.bedtime.from, class: 'input-sm' });
       const to = el('input', { type: 'time', value: r.bedtime.to, class: 'input-sm' });
@@ -782,7 +833,7 @@
         try {
           const blocked = checks.map((l) => l.querySelector('input')).filter((i) => i.checked).map((i) => i.value);
           await api('PUT', '/api/controls/' + key, { bedtime: { on: on.checked, from: from.value, to: to.value }, game_limit: Number(lim.value) || 0, blocked });
-          toast(t('saved'), 'ok'); render();
+          toast(t('saved'), 'ok'); sessionStorage.setItem('aman_rules_for', key); render();
         } catch (e) { toast(errMsg(e), 'warn'); }
       };
       box.replaceChildren(
@@ -790,7 +841,9 @@
           el('div', { class: 'kv' }, el('span', { class: 'muted' }, t('bedtime')), el('div', { class: 'row gap center wrap' }, el('label', { class: 'toggle' }, on, el('span', { class: 'toggle-ui', 'aria-hidden': 'true' })), t('from'), from, t('to'), to)),
           el('div', { class: 'kv' }, el('span', { class: 'muted' }, t('game_limit')), el('div', { class: 'row gap center' }, lim, t('m_short'), el('span', { class: 'muted small' }, t('zero_no_limit'))))),
         el('h4', {}, ic('ban', 15), ' ', t('blocked_apps')), ...groups,
-        el('div', { class: 'row gap' }, btn(t('save'), save, 'btn btn-primary', 'check')));
+        grp ? el('p', { class: 'muted small' }, ic('info', 13), ' ', grp.custom ? t('grp_custom') : t('grp_preset')) : null,
+        el('div', { class: 'row gap' }, btn(t('save'), save, 'btn btn-primary', 'check'),
+          grp && grp.custom ? btn(t('grp_reset'), async () => { try { await api('DELETE', '/api/controls/' + key); sessionStorage.setItem('aman_rules_for', key); toast(t('saved'), 'ok'); render(); } catch (e) { toast(errMsg(e), 'warn'); } }, 'btn btn-ghost', 'refresh') : null));
     };
     target.addEventListener('change', drawRules); drawRules();
 
@@ -816,6 +869,15 @@
     catch (e) { toast(errMsg(e), 'warn'); b.disabled = false; b.textContent = old; }
   }, 'btn btn-primary btn-sm', 'devices');
 
+  // How a new device joins the home Wi-Fi: at once (default), or after the person on it agrees on a page
+  function admitChoice(portalOn, title = true) {
+    const opt = (v, title, help, icon) => el('label', { class: 'admit-opt' + ((v === 'consent') === Boolean(portalOn) ? ' on' : '') },
+      el('input', { type: 'radio', name: 'admit-mode', value: v, checked: (v === 'consent') === Boolean(portalOn), onchange: async () => {
+        try { await api('PATCH', '/api/portal/settings', { enabled: v === 'consent' }); toast(t('saved'), 'ok'); render(); } catch (e) { toast(errMsg(e), 'warn'); }
+      } }), el('span', { class: 'admit-ic' }, ic(icon, 20)), el('span', {}, el('strong', {}, title), el('span', { class: 'muted small' }, help)));
+    return el('div', { class: 'admit' }, title ? el('h4', {}, ic('userCheck', 16), ' ', t('admit_title')) : null,
+      el('div', { class: 'admit-opts' }, opt('instant', t('admit_instant'), t('admit_instant_help'), 'check'), opt('consent', t('admit_consent'), t('admit_consent_help'), 'userCheck')));
+  }
   // Whole-home protection: every device that uses the home Wi-Fi goes through AMAN's filter (via the router's DNS)
   function protectCard(p) {
     const all = p.safe_search && p.block_bypass && p.new_device_alerts;
@@ -830,9 +892,7 @@
         el('div', { class: 'portal-badge' }, ic('home', 28)),
         el('div', { class: 'portal-title' }, el('h2', { class: 'card-title' }, t('protect_title')), el('p', { class: 'muted' }, t('protect_help'))),
         el('label', { class: 'toggle' }, sw, el('span', { class: 'toggle-ui', 'aria-hidden': 'true' }), el('span', {}, all ? t('layer_on') : t('layer_off')))),
-      el('div', { class: 'row gap center wrap auto-admit' },
-        el('label', { class: 'toggle' }, (() => { const a = el('input', { type: 'checkbox', checked: !p.portal_enabled, class: 'switch' }); a.addEventListener('change', async () => { try { await api('PATCH', '/api/portal/settings', { enabled: !a.checked }); toast(t('saved'), 'ok'); render(); } catch (e) { toast(errMsg(e), 'warn'); } }); return a; })(), el('span', { class: 'toggle-ui', 'aria-hidden': 'true' })),
-        el('strong', {}, t('auto_admit')), el('span', { class: 'muted small' }, p.portal_enabled ? t('auto_admit_off') : t('auto_admit_on'))),
+      admitChoice(p.portal_enabled),
       el('ul', { class: 'check-list' },
         ok(p.safe_search, t('protect_safe_on'), t('protect_safe_off')),
         ok(p.block_bypass, t('protect_bypass_on'), t('protect_bypass_off')),
@@ -1068,7 +1128,9 @@
       field(t('password'), el('input', { name: 'password', type: 'password', required: true, minlength: 10, autocomplete: 'new-password' })), el('button', { class: 'btn', type: 'submit' }, t('add')));
     const del = el('form', { class: 'form', onsubmit: async (e) => { e.preventDefault(); const d = Object.fromEntries(new FormData(e.target)); try { await api('POST', '/api/family/delete', d); S.me = null; go('#/'); } catch (err) { toast(errMsg(err), 'warn'); } } },
       field(t('family_name'), el('input', { name: 'confirm', required: true })), field(t('password'), el('input', { name: 'password', type: 'password', required: true })), el('button', { class: 'btn btn-danger', type: 'submit' }, t('delete_family')));
+    const portalNow = await api('GET', '/api/network').then((x) => x.protect.portal_enabled).catch(() => sys.portal.enabled);
     return el('div', { class: 'stack' },
+      card(t('admit_title'), admitChoice(portalNow, false)),
       card(t('system_status'), el('div', { class: 'kv-grid' },
         kv(t('ollama'), el('span', { class: 'st ' + (sys.ollama.ok ? 'st-on' : 'st-off') }, `${sys.ollama.model} (${sys.ollama.mode})${sys.ollama.error ? ' — ' + sys.ollama.error : ''}`)),
         kv('DNS', el('span', { class: 'st ' + (sys.dns.running ? 'st-on' : 'st-off') }, sys.dns.running ? `UDP ${sys.dns.port}` : (sys.dns.error || ''))), kv(t('layer_portal'), ok(sys.portal.enabled)),

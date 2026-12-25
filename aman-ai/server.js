@@ -17,7 +17,7 @@ const { startDnsServer } = require('./src/dns');
 const portal = require('./src/portal');
 const crypto = require('node:crypto');
 
-const VERSION = '1.8.3';
+const VERSION = '1.9.0';
 const MAX_JSON = 1024 * 1024;
 const MAX_AUDIO = 25 * 1024 * 1024;
 
@@ -129,6 +129,7 @@ const validEmail = (e) => /^[^\s@]{1,64}@[^\s@]{1,190}\.[^\s@]{2,}$/.test(e);
 const lan = require('./src/lan');
 const apps = require('./src/apps');
 const controls = require('./src/controls');
+const ages = require('./src/agegroups');
 const PLATFORMS = ['roblox', 'minecraft', 'fortnite', 'discord', 'pubg', 'browser', 'other', 'manual', 'audio', 'child_report'];
 
 function childOfFamily(familyId, childId) {
@@ -523,17 +524,29 @@ route('GET', '/api/network', { auth: 'parent' }, (req, res, ctx) => {
 // ─── Family rules per child: bedtime, blocked apps/games, daily game limit; time online ───
 route('GET', '/api/apps', { auth: 'parent' }, () => apps.view());
 route('GET', '/api/controls', { auth: 'parent' }, (req, res, ctx) => {
-  const kids = db.all("SELECT id, name FROM users WHERE family_id = ? AND role = 'child' ORDER BY id", ctx.user.family_id);
+  const kids = db.all("SELECT id, name, age FROM users WHERE family_id = ? AND role = 'child' ORDER BY id", ctx.user.family_id);
   const rules = controls.all();
   const pick = (k) => rules[k] || null;
-  return { default_rule: controls.DEFAULT_RULE, default: pick('default'), children: kids.map((k) => ({ id: k.id, name: k.name, rule: pick(String(k.id)), game_minutes_today: controls.gameMinutesToday(k.id) })) };
+  return {
+    default_rule: controls.DEFAULT_RULE, default: pick('default'),
+    children: kids.map((k) => ({ id: k.id, name: k.name, age: k.age, age_group: ages.forAge(k.age)?.id || null, rule: pick(String(k.id)), game_minutes_today: controls.gameMinutesToday(k.id) })),
+    groups: ages.view().map((g) => ({ ...g, rule: controls.groupRule(g.id), custom: Boolean(rules[g.id]) })),
+  };
 });
 route('PUT', '/api/controls/:key', { auth: 'parent' }, async (req, res, ctx) => {
   const key = ctx.params.key;
-  if (key !== 'default') childOfFamily(ctx.user.family_id, Number(key));
+  if (key !== 'default' && !ages.byId(key)) childOfFamily(ctx.user.family_id, Number(key));
   const rule = controls.setRule(key, await readJson(req));
   S.audit(ctx.user.family_id, ctx.user.id, 'internet_rules', `${key} ${JSON.stringify(rule)}`, ctx.ip);
   return rule;
+});
+// Back to the UAE-based starting rules for an age group
+route('DELETE', '/api/controls/:key', { auth: 'parent' }, (req, res, ctx) => {
+  const key = ctx.params.key;
+  if (!ages.byId(key)) throw bad('invalid_key');
+  controls.clearRule(key);
+  S.audit(ctx.user.family_id, ctx.user.id, 'internet_rules', `${key} reset`, ctx.ip);
+  return controls.groupRule(key);
 });
 route('PATCH', '/api/lan/:ip', { auth: 'parent' }, async (req, res, ctx) => {
   const ip = String(ctx.params.ip);
@@ -542,13 +555,17 @@ route('PATCH', '/api/lan/:ip', { auth: 'parent' }, async (req, res, ctx) => {
   const name = b.name === undefined ? undefined : (b.name ? String(b.name).slice(0, 60) : null);
   const child = b.child_id === undefined ? undefined : (b.child_id ? childOfFamily(ctx.user.family_id, Number(b.child_id)).id : null);
   const room = b.room === undefined ? undefined : (b.room ? String(b.room).replace(/[\u0000-\u001f]/g, '').trim().slice(0, 40) || null : null);
+  if (b.grp !== undefined && b.grp !== null && b.grp !== 'infra' && !ages.byId(b.grp)) throw bad('invalid_group');
+  const grp = b.grp === undefined ? undefined : (b.grp || null);
   db.run('INSERT INTO lan_clients (ip, first_seen, last_seen, queries) VALUES (?,?,?,0) ON CONFLICT(ip) DO NOTHING', ip, Date.now(), Date.now());
   if (name !== undefined) db.run('UPDATE lan_clients SET name = ? WHERE ip = ?', name, ip);
   if (child !== undefined) db.run('UPDATE lan_clients SET child_id = ? WHERE ip = ?', child, ip);
   if (room !== undefined) db.run('UPDATE lan_clients SET room = ? WHERE ip = ?', room, ip);
+  if (grp !== undefined) db.run('UPDATE lan_clients SET grp = ? WHERE ip = ?', grp, ip);
   controls.forgetIp(ip);
-  S.audit(ctx.user.family_id, ctx.user.id, 'home_device', `${ip} ${name ?? ''} ${child ?? ''}`, ctx.ip);
-  return { ip, ...lan.nameOf(ip), room: db.get('SELECT room FROM lan_clients WHERE ip = ?', ip)?.room ?? null };
+  S.audit(ctx.user.family_id, ctx.user.id, 'home_device', `${ip} ${name ?? ''} ${child ?? ''} ${grp ?? ''}`, ctx.ip);
+  const row = db.get('SELECT room, grp FROM lan_clients WHERE ip = ?', ip);
+  return { ip, ...lan.nameOf(ip), room: row?.room ?? null, grp: row?.grp ?? null };
 });
 let gwCache = { at: 0, ip: null };
 function gatewayIp(now = Date.now()) {
@@ -1170,13 +1187,14 @@ async function start(opts = {}) {
           // The router forwarding the whole home's lookups is never sent to the consent page or
           // given per-device rules (that would cut off every device behind it at once).
           const isRouter = ip === gatewayIp();
-          if (!isRouter && !portal.isAllowed(ip)) { portal.notePending(ip); return { portal: portal.SERVER_IP }; }
+          const exempt = isRouter || controls.isInfra(ip); // router and network gear (cameras, APs, switches)
+          if (!exempt && !portal.isAllowed(ip)) { portal.notePending(ip); return { portal: portal.SERVER_IP }; }
           const dev = S.deviceByIp(ip);
           if (dev) S.touchDevice(dev);
           const fid = dev?.family_id || db.get('SELECT id FROM families ORDER BY id LIMIT 1')?.id;
           const v = decide(blocklist, familyRules(fid), domain);
           if (v.reason === 'allow') { controls.noteUsage(ip, domain); return v; } // parent's allow rule wins
-          const cv = isRouter ? null : controls.verdict(domain, ip); // bedtime, blocked apps, daily game limit
+          const cv = exempt ? null : controls.verdict(domain, ip); // bedtime, blocked apps, daily game limit
           if (cv) return cv;
           if (v.blocked) return v;
           controls.noteUsage(ip, domain);
@@ -1209,8 +1227,20 @@ async function start(opts = {}) {
     if (delta > 0 && fid) S.bumpStats(fid, 0, 'dns_queries', delta);
   }, 60000);
   const hb = setInterval(notify.heartbeat, 25000);
-  const discoverTick = setInterval(() => lan.discover().catch(() => {}), 30 * 60000); discoverTick.unref();
-  setTimeout(() => lan.discover().catch(() => {}), 15000).unref();
+  const infraWatch = async () => {
+    await lan.discover();
+    const fid = db.get('SELECT id FROM families ORDER BY id LIMIT 1')?.id;
+    if (!fid) return;
+    const K = { camera: ['كاميرا', 'Camera'], ap: ['نقطة وصول', 'Access point'], switch: ['سويتش', 'Switch'], nas: ['جهاز تخزين', 'Storage'] };
+    for (const g of lan.infraOffline()) {
+      const nm = g.name || g.hostname || g.ip; const k = K[g.infra_kind] || ['جهاز شبكة', 'Network device'];
+      await S.createAlert({ familyId: fid, childId: null, source: 'device', platform: 'network', category: 'security', severity: 'medium', score: 0.55,
+        reasons: [{ id: 'infra_offline', ar: `${k[0]} "${nm}" (${g.ip}) انقطعت عن الشبكة منذ أكثر من ساعتين. تأكد من الكهرباء والكابل، وأن أحداً لم يفصلها.`, en: `${k[1]} "${nm}" (${g.ip}) has been off the network for over 2 hours. Check its power and cable, and that nobody unplugged it.` }],
+        excerpt: { device: nm, kind: 'infra_offline', ip: g.ip, last_seen: g.arp_seen } });
+    }
+  };
+  const discoverTick = setInterval(() => infraWatch().catch((e) => console.error('[aman] discover', e)), 30 * 60000); discoverTick.unref();
+  setTimeout(() => infraWatch().catch(() => {}), 15000).unref();
   const usageTick = setInterval(() => { try { controls.tick(); } catch (e) { console.error('[aman] usage', e); } }, 20000);
   const jobs = setInterval(() => S.scheduledJobs().catch((e) => console.error('[aman] jobs', e)), 3600000);
   // The offline/tamper watch needs the home network to use AMAN's DNS (port 53 + router setting);

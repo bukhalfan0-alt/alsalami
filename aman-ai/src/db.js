@@ -193,6 +193,9 @@ function getDb() {
   if (!lcols.has('mac')) db.exec('ALTER TABLE lan_clients ADD COLUMN mac TEXT');
   if (!lcols.has('room')) db.exec('ALTER TABLE lan_clients ADD COLUMN room TEXT');
   if (!lcols.has('vendor')) db.exec('ALTER TABLE lan_clients ADD COLUMN vendor TEXT');
+  for (const [col, ty] of [['grp', 'TEXT'], ['infra_kind', 'TEXT'], ['ports', 'TEXT'], ['probed_at', 'INTEGER'], ['arp_seen', 'INTEGER'], ['offline_alerted', 'INTEGER']]) {
+    if (!lcols.has(col)) db.exec(`ALTER TABLE lan_clients ADD COLUMN ${col} ${ty}`);
+  }
   if (!cols.has('offline_alerted')) db.exec('ALTER TABLE devices ADD COLUMN offline_alerted INTEGER NOT NULL DEFAULT 0');
   // v1.2: consents.kind gained 'parent' — SQLite cannot alter a CHECK, so rebuild the table once
   const csql = db.prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'consents'").get()?.sql || '';

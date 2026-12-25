@@ -69,7 +69,7 @@ before(async () => {
     AMAN_DATA_DIR: path.join(TMP, 'data'), OLLAMA_URL: `http://127.0.0.1:${op}`, OLLAMA_MODE: 'flagged',
     AMAN_DNS_HOST: '127.0.0.1', AMAN_DNS_PORT: String(dnsPort), AMAN_DNS_UPSTREAM: '127.0.0.1', AMAN_DNS_UPSTREAM_PORT: String(upstreamDns.address().port),
     AMAN_WHISPER_CMD: `${whisper} {wav}`, AMAN_LOGIN_RATE: '40', AMAN_SERVER_IP: '10.77.0.1',
-    AMAN_ARP_FILE: path.join(TMP, 'arp'), AMAN_ROUTE_FILE: path.join(TMP, 'route'),
+    AMAN_ARP_FILE: path.join(TMP, 'arp'), AMAN_ROUTE_FILE: path.join(TMP, 'route'), AMAN_PROBE: '0',
   });
   app = await require('../server.js').start({ port: 0, host: '127.0.0.1', portalPort: 0 });
   base = `http://127.0.0.1:${app.port}`;
@@ -618,6 +618,54 @@ test('home network: "add every device" saves all neighbours; router-forwarding m
   r = await req('GET', '/api/network', { jar: 'p1' });
   const m = r.data.protect.clients.find((c) => c.ip === '10.77.0.50');
   assert.equal(m.room, 'غرفة الأولاد'); assert.equal(m.name, 'آيباد');
+});
+
+test('age groups (UAE-based) and network gear: drag a device into a group, rules follow it', async () => {
+  const ages = require('../src/agegroups'); const controls = require('../src/controls'); const lan = require('../src/lan'); const db = require('../src/db');
+  const c7 = ages.preset('age_c7');
+  for (const id of ['tiktok', 'snapchat', 'instagram', 'gta', 'cod', 'pubg', 'vpn', 'kick']) assert.ok(c7.blocked.includes(id), 'blocked for 7-12: ' + id);
+  for (const id of ['roblox', 'minecraft', 'youtube']) assert.ok(!c7.blocked.includes(id), 'allowed for 7-12: ' + id);
+  assert.ok(!ages.preset('age_t15').blocked.includes('tiktok'), 'social media allowed from 15 (UAE minimum age)');
+  assert.deepEqual(ages.preset('age_adult').blocked, []);
+  assert.equal(ages.forAge(11).id, 'age_c7'); assert.equal(ages.forAge(16).id, 'age_t15');
+
+  let r = await req('GET', '/api/controls', { jar: 'p1' });
+  assert.equal(r.data.groups.length, 5);
+  r = await req('PATCH', '/api/lan/10.77.0.50', { jar: 'p1', body: { grp: 'nope' } });
+  assert.equal(r.status, 400);
+  r = await req('PATCH', '/api/lan/10.77.0.50', { jar: 'p1', body: { grp: 'age_c7' } });
+  assert.equal(r.status, 200); assert.equal(r.data.grp, 'age_c7');
+  assert.equal(controls.verdict('www.tiktok.com', '10.77.0.50', new Date('2026-01-05T08:00:00Z').getTime())?.category, 'app_blocked');
+  assert.equal(controls.verdict('www.roblox.com', '10.77.0.50', new Date('2026-01-05T08:00:00Z').getTime()), null);
+  assert.equal(controls.verdict('www.roblox.com', '10.77.0.50', new Date('2026-01-05T17:00:00Z').getTime())?.category, 'bedtime', '21:00 Dubai is after 20:30');
+  // parent changes the group, then goes back to the UAE starting rules
+  r = await req('PUT', '/api/controls/age_c7', { jar: 'p1', body: { bedtime: { on: false }, blocked: [], game_limit: 0 } });
+  assert.equal(r.status, 200);
+  assert.equal(controls.verdict('www.tiktok.com', '10.77.0.50'), null);
+  r = await req('DELETE', '/api/controls/age_c7', { jar: 'p1' });
+  assert.ok(r.data.blocked.includes('tiktok'));
+  assert.equal((await req('DELETE', '/api/controls/default', { jar: 'p1' })).status, 400);
+
+  // network gear: found by name / open ports, separate group, never blocked by family rules
+  assert.equal(lan.infraKindOf({ hostname: 'Hikvision-DS-2CD2143' }), 'camera');
+  assert.equal(lan.infraKindOf({ name: 'UniFi U6 Lite' }), 'ap');
+  assert.equal(lan.infraKindOf({ vendor: 'TP-Link TL-SG108E' }), 'switch');
+  assert.equal(lan.infraKindOf({}, [80, 554]), 'camera');
+  assert.equal(lan.infraKindOf({ hostname: 'iPhone' }, [62078]), null);
+  assert.deepEqual(lan.risksOf('camera', [23, 80, 554]), ['telnet', 'http_only']);
+  const srv = require('node:net').createServer().listen(0, '127.0.0.1'); await new Promise((ok) => srv.once('listening', ok));
+  const open = srv.address().port;
+  assert.deepEqual(await lan.probe('127.0.0.1', [open, 1], 400), [open]); srv.close();
+  r = await req('PATCH', '/api/lan/10.77.0.50', { jar: 'p1', body: { grp: 'infra' } });
+  controls.forgetIp('10.77.0.50');
+  assert.equal(controls.isInfra('10.77.0.50'), true);
+  assert.equal(controls.ruleForIp('10.77.0.50'), null);
+  db.run('UPDATE lan_clients SET arp_seen = ?, offline_alerted = 0, infra_kind = ? WHERE ip = ?', Date.now() - 3 * 3600000, 'camera', '10.77.0.50');
+  assert.equal(lan.infraOffline().length, 1, 'camera off the network for 3 h');
+  assert.equal(lan.infraOffline().length, 0, 'alerted once per outage');
+  r = await req('GET', '/api/network', { jar: 'p1' });
+  assert.equal(r.data.protect.clients.find((c) => c.ip === '10.77.0.50').grp, 'infra');
+  await req('PATCH', '/api/lan/10.77.0.50', { jar: 'p1', body: { grp: null } }); controls.forgetIp('10.77.0.50');
 });
 
 test('served under /aman/ (Tailscale Serve / reverse proxy): pages, API and same-origin check work', async () => {
