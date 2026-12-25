@@ -93,12 +93,16 @@
     render();
   }
 
+  const PHONE_NAV = ['dashboard', 'alerts', 'map', 'time'];
   function shell(active, content) {
     const app = $('#app'); app.replaceChildren();
     if (!S.me || S.me.role !== 'parent') { app.append(content); return; }
     const nav = el('nav', { class: 'sidenav', 'aria-label': 'main' },
-      el('div', { class: 'brand' }, el('img', { src: '/icon.svg', alt: '', width: 38, height: 38 }), el('div', {}, el('strong', {}, t('app')), el('small', {}, 'AMAN AI · ' + t('protection_center')))),
-      el('div', { class: 'nav-list' }, PARENT_NAV.map(([k, icon]) => el('a', { href: '#/' + k, class: 'nav-item' + (active === k ? ' active' : ''), 'aria-current': active === k ? 'page' : null }, el('span', { class: 'nav-ic' }, ic(icon, 20)), el('span', { class: 'nav-tx' }, t('nav_' + k))))),
+      el('div', { class: 'brand' }, el('img', { src: BASE + '/icon.svg', alt: '', width: 38, height: 38 }), el('div', {}, el('strong', {}, t('app')), el('small', {}, 'AMAN AI · ' + t('protection_center')))),
+      el('div', { class: 'nav-list' }, PARENT_NAV.map(([k, icon]) => el('a', { href: '#/' + k, class: 'nav-item' + (active === k ? ' active' : '') + (PHONE_NAV.includes(k) ? '' : ' nav-extra'), 'aria-current': active === k ? 'page' : null }, el('span', { class: 'nav-ic' }, ic(icon, 20)), el('span', { class: 'nav-tx' }, t('nav_' + k)))),
+        // phone: 4 main pages + "More" (opens the rest) so the bottom bar always fits the screen
+        el('button', { type: 'button', class: 'nav-item nav-more' + (PHONE_NAV.includes(active) ? '' : ' active'), 'aria-expanded': 'false', onclick: (ev) => { const n = ev.currentTarget.closest('.sidenav'); const open = n.classList.toggle('nav-open'); const b = ev.currentTarget; b.setAttribute('aria-expanded', String(open)); b.querySelector('.nav-tx').textContent = t(open ? 'close' : 'nav_more'); b.querySelector('.nav-ic').replaceChildren(ic(open ? 'x' : 'sliders', 20)); } },
+          el('span', { class: 'nav-ic' }, ic('sliders', 20)), el('span', { class: 'nav-tx' }, t('nav_more')))),
       el('div', { class: 'nav-foot' }, ic('lock', 14), t('local_only')));
     const top = el('header', { class: 'topbar' },
       el('div', { class: 'topbar-title' }, el('span', { class: 'topbar-ic' }, ic((PARENT_NAV.find((x) => x[0] === active) || [0, 'shield'])[1], 20)), el('h1', {}, t('nav_' + active))),
@@ -892,7 +896,7 @@
 
   // ─── download / install ──────────────────────────────────────
   function publicTop() {
-    return el('header', { class: 'public-top' }, el('a', { class: 'brand', href: '#/' }, el('img', { src: '/icon.svg', alt: '', width: 36, height: 36 }), el('div', {}, el('strong', {}, t('app')), el('small', {}, 'AMAN AI'))),
+    return el('header', { class: 'public-top' }, el('a', { class: 'brand', href: '#/' }, el('img', { src: BASE + '/icon.svg', alt: '', width: 36, height: 36 }), el('div', {}, el('strong', {}, t('app')), el('small', {}, 'AMAN AI'))),
       el('div', { class: 'row gap' }, btn(t('lang_switch'), switchLang, 'btn btn-ghost btn-sm', 'languages'), el('a', { class: 'btn btn-primary btn-sm', href: '#/login' }, ic('userCheck', 16), t('login'))));
   }
   let installEvt = null;
