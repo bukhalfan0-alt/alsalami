@@ -148,12 +148,13 @@
       el('div', { class: 'topbar-title' }, el('span', { class: 'topbar-ic' }, ic((PARENT_NAV.find((x) => x[0] === active) || [0, 'shield'])[1], 20)), el('h1', {}, t('nav_' + active))),
       el('div', { class: 'topbar-actions' },
         el('span', { class: 'live ' + (S.live ? 'on' : 'off'), title: S.live ? t('live') : t('offline') }, el('span', { class: 'dot' }), S.live ? t('live') : t('offline')),
-        'Notification' in window && Notification.permission !== 'granted' ? btn(t('enable_notif'), async () => { await Notification.requestPermission(); render(); }, 'btn btn-ghost btn-sm', 'bell') : null,
-        el('button', { type: 'button', class: 'btn btn-ghost btn-sm btn-icon', title: Sound.on() ? t('sound_on') : t('sound_off'), 'aria-label': t('sound_title'), 'aria-pressed': String(Sound.on()),
-          onclick: () => { localStorage.setItem('aman_sound', Sound.on() ? 'off' : 'on'); if (Sound.on()) Sound.play('ok', true); render(); } }, ic(Sound.on() ? 'volume' : 'volumeOff', 16)),
-        el('button', { type: 'button', class: 'btn btn-ghost btn-sm btn-icon', title: t('theme_' + theme()), 'aria-label': t('theme_title'), onclick: cycleTheme }, ic(theme() === 'dark' ? 'moon' : theme() === 'light' ? 'sun' : 'gauge', 16)),
-        btn(t('lang_switch'), switchLang, 'btn btn-ghost btn-sm', 'languages'),
-        btn(t('logout'), logout, 'btn btn-ghost btn-sm', 'logout')));
+        el('div', { class: 'tb-group' },
+        'Notification' in window && Notification.permission !== 'granted' ? el('button', { type: 'button', class: 'tb-btn tb-attn', title: t('enable_notif'), 'aria-label': t('enable_notif'), onclick: async () => { await Notification.requestPermission(); render(); } }, ic('bell', 17)) : null,
+        el('button', { type: 'button', class: 'tb-btn', title: Sound.on() ? t('sound_on') : t('sound_off'), 'aria-label': t('sound_title'), 'aria-pressed': String(Sound.on()),
+          onclick: () => { localStorage.setItem('aman_sound', Sound.on() ? 'off' : 'on'); if (Sound.on()) Sound.play('ok', true); render(); } }, ic(Sound.on() ? 'volume' : 'volumeOff', 17)),
+        el('button', { type: 'button', class: 'tb-btn', title: t('theme_' + theme()), 'aria-label': t('theme_title'), onclick: cycleTheme }, ic(theme() === 'dark' ? 'moon' : theme() === 'light' ? 'sun' : 'gauge', 17)),
+        el('button', { type: 'button', class: 'tb-btn tb-lang', title: t('lang_switch'), 'aria-label': t('lang_switch'), onclick: switchLang }, ic('languages', 17), el('span', {}, S.lang === 'ar' ? 'EN' : 'ع'))),
+        el('button', { type: 'button', class: 'tb-user', title: t('logout'), onclick: logout }, el('span', { class: 'tb-av' }, (S.me?.name || '?').trim().slice(0, 1)), el('span', { class: 'tb-name' }, S.me?.name || ''), ic('logout', 15))));
     app.append(el('div', { class: 'layout' }, nav, el('div', { class: 'main' }, top, el('main', { id: 'page', class: 'page' }, content))));
   }
 
@@ -226,7 +227,7 @@
         el('h1', {}, t('app_full')), el('p', {}, t('tagline')),
         el('ul', { class: 'hero-points' }, [['cpu', 'hp_local'], ['eye', 'hp_detect'], ['wifi', 'hp_network'], ['lock', 'hp_privacy']].map(([i, k]) => el('li', {}, el('span', { class: 'hp-ic' }, ic(i, 18)), t(k)))),
         el('div', { class: 'row gap wrap' }, btn(t('lang_switch'), switchLang, 'btn btn-ghost btn-sm', 'languages'), el('a', { class: 'btn btn-ghost btn-sm', href: '#/download' }, ic('download', 16), t('nav_download')))),
-      el('div', { class: 'auth-card card' }, ...content));
+      el('div', { class: 'auth-side' }, el('div', { class: 'auth-card card' }, el('div', { class: 'auth-brand' }, el('img', { src: BASE + '/icon.svg', alt: '', width: 44, height: 44 }), el('div', {}, el('h2', {}, t('auth_welcome')), el('p', { class: 'muted' }, t('auth_sub')))), ...content), el('p', { class: 'auth-foot muted' }, ic('lock', 13), ' ', t('local_only'))));
   }
 
   function viewSetup() {
@@ -407,13 +408,23 @@
   }
 
   // ─── alerts ──────────────────────────────────────────────────
+  const PLATFORM_NAMES = { roblox: 'Roblox', minecraft: 'Minecraft', discord: 'Discord', audio: '🎙', fortnite: 'Fortnite', whatsapp: 'WhatsApp', browser: 'المتصفح' };
   function alertRow(a, compact = false) {
+    const srcL = t('src_' + a.source) !== 'src_' + a.source ? t('src_' + a.source) : a.source;
+    const plat = a.platform && a.platform !== a.source && a.source !== 'dns' ? PLATFORM_NAMES[a.platform] || a.platform : '';
+    const ex = a.excerpt || {};
+    const preview = ex.message ? ex.message.text : ex.domain ? ex.domain : ex.device ? ex.device : '';
+    const kid = S.children.find((c) => c.id === a.child_id);
     const head = el('div', { class: 'alert-head' },
-      sevBadge(a.severity),
-      el('strong', { class: 'alert-cat' }, catTag(a.category)),
-      el('span', { class: 'muted' }, `${childName(a.child_id)} · ${t('src_' + a.source)}${a.platform && a.platform !== a.source && a.source !== 'dns' ? ' · ' + a.platform : ''}`),
-      el('span', { class: 'alert-time', title: fmtTime(a.created_at) }, ago(a.created_at)),
-      a.status !== 'new' ? el('span', { class: 'pill' }, t('st_' + a.status)) : el('span', { class: 'pill pill-new' }, t('st_new')));
+      el('span', { class: 'alert-avatar' }, kid?.avatar || '🙂'),
+      el('div', { class: 'alert-main' },
+        el('div', { class: 'alert-line' }, sevBadge(a.severity), el('strong', { class: 'alert-cat' }, catTag(a.category)),
+          el('span', { class: 'muted alert-who' }, [childName(a.child_id), srcL, plat].filter(Boolean).join(' · '))),
+        preview ? el('div', { class: 'alert-preview' }, preview) : null),
+      el('div', { class: 'alert-side' },
+        el('span', { class: 'alert-time', title: fmtTime(a.created_at) }, ago(a.created_at)),
+        a.audio ? el('span', { class: 'pill pill-audio', title: t('ev_title') }, ic('mic', 12)) : null,
+        a.status !== 'new' ? el('span', { class: 'pill' }, t('st_' + a.status)) : el('span', { class: 'pill pill-new' }, t('st_new'))));
     if (compact) return el('a', { class: `alert-row sev-border-${a.severity}`, href: '#/alerts/' + a.id }, head);
     const body = el('div', { class: 'alert-body' });
     const details = el('details', { class: `alert-row sev-border-${a.severity}`, open: String(location.hash).endsWith('/' + a.id) }, el('summary', {}, head), body);
@@ -459,9 +470,16 @@
   async function viewAlerts(focusId) {
     const params = new URLSearchParams(sessionStorage.getItem('aman_alert_filter') || '');
     const list = el('div', { class: 'alert-list' });
+    const summary = el('div', { class: 'sev-sum' }); let sevSel;
     const load = async () => {
       sessionStorage.setItem('aman_alert_filter', params.toString());
       const rows = await api('GET', '/api/alerts?' + params.toString());
+      const cnt = { critical: 0, high: 0, medium: 0, low: 0 }; let fresh = 0;
+      for (const a of rows) { if (cnt[a.severity] !== undefined) cnt[a.severity]++; if (a.status === 'new') fresh++; }
+      summary.replaceChildren(
+        el('div', { class: 'sev-sum-item total' }, el('b', {}, String(rows.length)), el('span', {}, t('alerts_shown')), fresh ? el('em', {}, `${fresh} ${t('st_new')}`) : null),
+        ...['critical', 'high', 'medium', 'low'].map((k) => el('button', { type: 'button', class: `sev-sum-item sev-${k}` + (params.get('severity') === k ? ' on' : ''), onclick: () => { if (params.get('severity') === k) params.delete('severity'); else params.set('severity', k); sevSel.value = params.get('severity') || ''; load(); } },
+          el('b', {}, String(cnt[k])), el('span', {}, t('sev_' + k)))));
       list.replaceChildren(...(rows.length ? rows.map((a) => alertRow(a)) : [el('p', { class: 'muted' }, t('no_alerts'))]));
       if (focusId) list.querySelector('details[open]')?.scrollIntoView({ block: 'center' });
     };
@@ -473,11 +491,11 @@
     };
     const filters = el('div', { class: 'filters' },
       field(t('children'), sel('child', S.children.map((c) => [c.id, c.name]))),
-      field(t('severity'), sel('severity', ['critical', 'high', 'medium', 'low'].map((s) => [s, t('sev_' + s)]))),
+      field(t('severity'), (sevSel = sel('severity', ['critical', 'high', 'medium', 'low'].map((s) => [s, t('sev_' + s)])))),
       field(t('status'), sel('status', ['new', 'ack', 'resolved'].map((s) => [s, t('st_' + s)]))),
       field(t('category'), sel('category', Object.keys(S.meta.categories).map((c) => [c, catLabel(c)]))));
     await load();
-    return el('div', { class: 'stack' }, card(null, filters), list);
+    return el('div', { class: 'stack' }, summary, card(null, filters), list);
   }
 
   // ─── children ────────────────────────────────────────────────

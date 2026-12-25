@@ -1,8 +1,8 @@
 'use strict';
 // Caches only the static app shell. API responses (family data) are never cached.
-const CACHE = 'aman-shell-v6';
+const CACHE = 'aman-shell-v7';
 // relative to this worker's own folder, so it works at / and under a prefix such as /aman/
-const SHELL = ['./', 'index.html', 'styles.css', 'app.js', 'i18n.js', 'icons.js', 'icon.svg', 'icon-192.png', 'manifest.webmanifest'];
+const SHELL = ['./', 'index.html', 'styles.css', 'app.js', 'i18n.js', 'icons.js', 'icon.svg', 'icon-192.png', 'manifest.webmanifest', 'fonts/plex-arabic-arabic-400.woff2', 'fonts/plex-arabic-arabic-600.woff2', 'fonts/plex-arabic-arabic-700.woff2'];
 
 self.addEventListener('install', (e) => {
   e.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting()));
