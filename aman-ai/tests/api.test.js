@@ -307,6 +307,24 @@ test('3.2: exam mode blocks entertainment; family charter sign; child coach', as
   assert.equal((await req('GET', '/api/charter', { jar: 'c1' })).data.me_signed, true);
 });
 
+test('discord router: only involved/mentioned children receive a channel message', () => {
+  const { createRouter } = require('../scripts/connectors/discord-bot');
+  let now = 1000;
+  const route = createRouter(['obaid_d', 'hamdan_d'], () => now);
+  // a stranger posts in #general; no mapped child has spoken there and none is mentioned → nobody gets it
+  assert.equal(route({ channel: 'g', sender: 'stranger', text: 'hi', mentions: [] }).length, 0);
+  // obaid posts → obaid becomes active in that channel and receives his own message
+  let r = route({ channel: 'g', sender: 'obaid_d', text: 'hello', mentions: [] });
+  assert.deepEqual(r.map((x) => x.child), ['obaid_d']);
+  // stranger replies in the same channel → routed to obaid (active), not hamdan
+  r = route({ channel: 'g', sender: 'stranger', text: 'send me a photo', mentions: [] });
+  assert.deepEqual(r.map((x) => x.child), ['obaid_d']);
+  assert.equal(r[0].messages.at(-1).direction, 'in');
+  // hamdan only gets a message in a channel he is @mentioned in
+  r = route({ channel: 'other', sender: 'stranger', text: 'hey @hamdan_d', mentions: ['hamdan_d'] });
+  assert.deepEqual(r.map((x) => x.child), ['hamdan_d']);
+});
+
 test('3.4: optional models — image check endpoint and deepfake flag (fake local models)', async () => {
   // image classifier: a large buffer trips the fake "unsafe" branch, a tiny one is safe
   const big = Buffer.alloc(4096, 1);
