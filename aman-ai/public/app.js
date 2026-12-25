@@ -588,14 +588,14 @@
     [/android|galaxy|sm-[a-z]\d|redmi|xiaomi|huawei|honor|oppo|vivo|pixel|oneplus|realme|nokia/i, 'android'],
     [/ps[345]|playstation|xbox|nintendo|switch|steam-?deck/i, 'gamepad'],
     [/tv|bravia|roku|fire-?stick|chromecast|shield|apple-?tv|webos|tizen|lg-|samsung-?tv/i, 'monitor'],
-    [/print|canon|epson|brother|laserjet|officejet|deskjet/i, 'printer'],
+    [/print|canon|epson|brother|laserjet|officejet|deskjet/i, 'printer'], [/^\s*apple\s*$/i, 'phone'],
     [/cam|ring|ezviz|hikvision|dahua|imou|yi-|wyze|doorbell/i, 'eye'],
     [/echo|alexa|google-?home|nest|homepod|sonos/i, 'mic'],
     [/macbook|laptop|desktop|pc|windows|win-|imac|thinkpad|probook|elitebook|dell|lenovo|asus|surface/i, 'monitor'],
     [/watch/i, 'clock'],
   ];
   function deviceKind(c) {
-    const txt = `${c.name || ''} ${c.hostname || ''}`;
+    const txt = `${c.name || ''} ${c.hostname || ''} ${c.vendor || ''}`;
     for (const [re, k] of KIND_RULES) if (re.test(txt)) return k;
     return c.private_mac ? 'phone' : 'devices';
   }
@@ -633,6 +633,24 @@
       detail.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
     };
 
+    const importForm = () => {
+      const user = el('input', { value: 'admin', autocomplete: 'off', dir: 'ltr', maxlength: 64 });
+      const pass = el('input', { type: 'password', autocomplete: 'new-password', dir: 'ltr', maxlength: 128 });
+      const go = async (ev) => {
+        if (!pass.value) return pass.focus();
+        const b = ev.currentTarget; b.disabled = true;
+        try {
+          const r = await api('POST', '/api/lan/import-router', { user: user.value.trim(), pass: pass.value });
+          pass.value = '';
+          toast(t('import_done').replace('{n}', r.total).replace('{h}', r.named).replace('{a}', r.added), 'ok'); render();
+        } catch (e) { b.disabled = false; toast(errMsg(e), 'warn'); }
+      };
+      detail.hidden = false;
+      detail.replaceChildren(el('h3', {}, ic('download', 18), ' ', t('import_router')), el('p', { class: 'muted small' }, t('import_help')),
+        el('div', { class: 'row gap wrap' }, field(t('router_user'), user), field(t('router_pass'), pass)),
+        el('div', { class: 'row gap' }, btn(t('import_go'), go, 'btn btn-primary', 'download'), btn(t('close'), () => { pass.value = ''; detail.hidden = true; }, 'btn btn-ghost')));
+      pass.focus();
+    };
     const chip = (c) => el('button', { type: 'button', class: 'map-dev ' + (c.protected ? 'ok' : 'warn'), title: `${label(c)} · ${c.ip}`, onclick: () => openDevice(c) },
       el('span', { class: 'map-dev-ic' }, ic(deviceKind(c), 20)), el('span', { class: 'map-dev-name', dir: 'auto' }, label(c)),
       c.child_name && groupBy === 'room' ? el('span', { class: 'map-dev-sub' }, c.child_name) : (c.room && groupBy === 'child' ? el('span', { class: 'map-dev-sub' }, c.room) : null),
@@ -664,7 +682,7 @@
 
     return el('div', { class: 'stack' },
       icard('home', t('map_title'), el('p', { class: 'muted' }, t('map_help')), hub,
-        el('div', { class: 'row gap center wrap map-tools' }, discoverBtn(), el('div', { class: 'seg' }, seg('room', t('map_by_room')), seg('child', t('map_by_child')))),
+        el('div', { class: 'row gap center wrap map-tools' }, el('div', { class: 'row gap wrap' }, discoverBtn(), btn(t('import_router'), () => importForm(), 'btn btn-sm', 'download')), el('div', { class: 'seg' }, seg('room', t('map_by_room')), seg('child', t('map_by_child')))),
         detail, box));
   }
 

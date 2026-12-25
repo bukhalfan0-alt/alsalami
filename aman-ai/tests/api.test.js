@@ -638,6 +638,45 @@ test('served under /aman/ (Tailscale Serve / reverse proxy): pages, API and same
   assert.equal(r.status, 403);
 });
 
+test('import device names from the (synthetic) ASUS router; password is not stored', async () => {
+  let seenAuth = null; let loggedOut = false;
+  const fake = http.createServer((rq, rs) => {
+    let b = ''; rq.on('data', (c) => { b += c; }); rq.on('end', () => {
+      rs.setHeader('content-type', 'application/json');
+      if (rq.url === '/login.cgi') {
+        seenAuth = Buffer.from(decodeURIComponent(b.split('=')[1]), 'base64').toString();
+        return rs.end(seenAuth === 'admin:Router-Pass-1' ? '{"asus_token":"tok123"}' : '{"error_status":"3"}');
+      }
+      if (rq.url === '/appGet.cgi') {
+        if (rq.headers.cookie !== 'asus_token=tok123') { rs.statusCode = 403; return rs.end('{}'); }
+        return rs.end(JSON.stringify({ get_clientlist: { maclist: ['DA:5A:56:31:00:E3', 'AA:BB:CC:00:00:61', 'AA:BB:CC:00:00:99'],
+          'DA:5A:56:31:00:E3': { mac: 'DA:5A:56:31:00:E3', ip: '10.77.0.50', name: 'iPhone', nickName: 'iPhone Obaid', vendor: 'Apple', isOnline: '1', isWL: '1' },
+          'AA:BB:CC:00:00:61': { mac: 'AA:BB:CC:00:00:61', ip: '10.77.0.61', name: 'PS5', nickName: '', vendor: 'Sony', isOnline: '0', isWL: '0' },
+          'AA:BB:CC:00:00:99': { mac: 'AA:BB:CC:00:00:99', ip: '8.8.8.8', name: 'outside', isOnline: '1' } } }));
+      }
+      if (rq.url === '/Logout.asp') { loggedOut = true; return rs.end('{}'); }
+      rs.statusCode = 404; rs.end('{}');
+    });
+  });
+  const port = await listen(fake);
+  process.env.AMAN_ROUTER_URL = `http://127.0.0.1:${port}`;
+  try {
+    let r = await req('POST', '/api/lan/import-router', { jar: 'p1', body: { user: 'admin', pass: 'wrong' } });
+    assert.equal(r.status, 400); assert.equal(r.data.error, 'router_login_failed');
+    r = await req('POST', '/api/lan/import-router', { jar: 'p1', body: { user: 'admin', pass: 'Router-Pass-1' } });
+    assert.equal(r.status, 200, JSON.stringify(r.data));
+    assert.deepEqual([r.data.total, r.data.named], [2, 2], 'outside address ignored');
+    await new Promise((res) => setTimeout(res, 100));
+    assert.ok(loggedOut, 'logs out of the router afterwards');
+    r = await req('GET', '/api/network', { jar: 'p1' });
+    const ps5 = r.data.protect.clients.find((c) => c.ip === '10.77.0.61');
+    assert.ok(ps5 && ps5.name === 'PS5' && ps5.vendor === 'Sony', 'offline router device listed with its name');
+    assert.equal(r.data.protect.clients.find((c) => c.ip === '10.77.0.50').name, 'آيباد', "parent's own name wins over the router's");
+    const dump = JSON.stringify(db().all('SELECT * FROM audit')) + JSON.stringify(db().all('SELECT * FROM settings'));
+    assert.ok(!dump.includes('Router-Pass-1'), 'router password never stored');
+  } finally { delete process.env.AMAN_ROUTER_URL; fake.close(); }
+});
+
 test('live listen: browser 16 kHz WAV chunk is transcribed without ffmpeg; silence hallucinations dropped', async () => {
   const n = 16000; const b = Buffer.alloc(44 + n * 2);
   b.write('RIFF', 0); b.writeUInt32LE(36 + n * 2, 4); b.write('WAVE', 8); b.write('fmt ', 12); b.writeUInt32LE(16, 16);

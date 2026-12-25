@@ -86,7 +86,7 @@ function clients(sinceMs = 7 * 86400000) {
   const gw = gateway();
   const routed = viaRouter(gw);
   const near = new Map(neighbours().map((n) => [n.ip, n.mac]));
-  const out = db.all('SELECT ip, first_seen, last_seen, queries, mac AS saved_mac, hostname, room, (queries > 0) AS direct FROM lan_clients WHERE last_seen > ? OR name IS NOT NULL OR child_id IS NOT NULL OR hostname IS NOT NULL OR room IS NOT NULL ORDER BY last_seen DESC LIMIT 300', Date.now() - sinceMs)
+  const out = db.all('SELECT ip, first_seen, last_seen, queries, mac AS saved_mac, hostname, vendor, room, (queries > 0) AS direct FROM lan_clients WHERE last_seen > ? OR name IS NOT NULL OR child_id IS NOT NULL OR hostname IS NOT NULL OR room IS NOT NULL ORDER BY last_seen DESC LIMIT 300', Date.now() - sinceMs)
     .map(({ saved_mac, direct, ...c }) => {
       const own = Boolean(direct) && Date.now() - c.last_seen < 86400000;
       const via = !own && routed && c.ip !== gw;
@@ -95,7 +95,7 @@ function clients(sinceMs = 7 * 86400000) {
   const known = new Set(out.map((c) => c.ip));
   for (const [ip, mac] of near) {
     if (known.has(ip) || ip === gw) continue;
-    out.push({ ip, mac, first_seen: null, last_seen: null, queries: 0, hostname: null, room: null, ...nameOf(ip), router: false, protected: routed, via_router: routed });
+    out.push({ ip, mac, first_seen: null, last_seen: null, queries: 0, hostname: null, vendor: null, room: null, ...nameOf(ip), router: false, protected: routed, via_router: routed });
   }
   return out.map((c) => ({ ...c, private_mac: randomMac(c.mac) }))
     .sort((a, b) => (b.protected - a.protected) || ((b.last_seen || 0) - (a.last_seen || 0)) || a.ip.localeCompare(b.ip, undefined, { numeric: true }));
@@ -139,4 +139,21 @@ async function discover({ wait = 2500 } = {}) {
   return { found: list.length, added, named, via_router: viaRouter(gw), gateway: gw };
 }
 
-module.exports = { SAFE, BYPASS, protectVerdict, isPrivate, noteClient, nameOf, clients, neighbours, gateway, viaRouter, discover };
+// Save the router's own client list (names, nicknames from the ASUS app, vendor) into the home devices.
+function importRouterList(list, now = Date.now()) {
+  const self = process.env.AMAN_SERVER_IP || '';
+  const net = self.split('.').slice(0, 3).join('.') + '.';
+  let added = 0, named = 0, total = 0;
+  for (const d of list) {
+    if (!/^\d+\.\d+\.\d+\.\d+$/.test(d.ip) || !isPrivate(d.ip) || d.ip === self || (self && !d.ip.startsWith(net))) continue;
+    total++;
+    const seen = d.online ? now : null;
+    const r = db.run('INSERT INTO lan_clients (ip, first_seen, last_seen, queries, mac, hostname, vendor) VALUES (?,?,?,0,?,?,?) ON CONFLICT(ip) DO NOTHING', d.ip, now, seen || now - 6 * 86400000, d.mac, d.name, d.vendor);
+    if (r.changes) added++;
+    else db.run('UPDATE lan_clients SET mac = ?, hostname = COALESCE(?, hostname), vendor = COALESCE(?, vendor) WHERE ip = ?', d.mac, d.name, d.vendor, d.ip);
+    if (d.name) named++;
+  }
+  return { total, added, named };
+}
+
+module.exports = { SAFE, BYPASS, protectVerdict, isPrivate, noteClient, nameOf, clients, neighbours, gateway, viaRouter, discover, importRouterList };

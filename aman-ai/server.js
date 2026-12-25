@@ -17,7 +17,7 @@ const { startDnsServer } = require('./src/dns');
 const portal = require('./src/portal');
 const crypto = require('node:crypto');
 
-const VERSION = '1.7.0';
+const VERSION = '1.8.0';
 const MAX_JSON = 1024 * 1024;
 const MAX_AUDIO = 25 * 1024 * 1024;
 
@@ -559,6 +559,22 @@ route('POST', '/api/lan/discover', { auth: 'parent' }, async (req, res, ctx) => 
   rateLimit('discover:' + ctx.user.family_id, 4, 60000);
   const r = await lan.discover();
   S.audit(ctx.user.family_id, ctx.user.id, 'home_devices_added', `${r.found} found, ${r.added} new`, ctx.ip);
+  return r;
+});
+// Import device names from the home router (ASUS). The router login is used once and never stored.
+route('POST', '/api/lan/import-router', { auth: 'parent' }, async (req, res, ctx) => {
+  rateLimit('router-import:' + ctx.user.family_id, 5, 15 * 60000);
+  const b = await readJson(req);
+  const user = str(b.user, 'user', { max: 64 });
+  const pass = str(b.pass, 'pass', { max: 128 });
+  const gw = lan.gateway();
+  const base = process.env.AMAN_ROUTER_URL || (gw ? `http://${gw}` : null);
+  if (!base) throw bad('no_router');
+  let list;
+  try { list = await require('./src/asus').clientList({ base, user, pass }); }
+  catch (e) { throw bad(e.code || 'router_unreachable'); }
+  const r = lan.importRouterList(list);
+  S.audit(ctx.user.family_id, ctx.user.id, 'home_devices_imported', `router: ${r.total} devices, ${r.named} named`, ctx.ip);
   return r;
 });
 route('GET', '/api/usage', { auth: 'parent' }, () => {
