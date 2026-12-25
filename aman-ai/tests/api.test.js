@@ -276,6 +276,32 @@ test('3.1: audit hash-chain detects tampering; repeat-offender fingerprint clust
   assert.ok(p7.children >= 2);
 });
 
+test('3.2: exam mode blocks entertainment; family charter sign; child coach', async () => {
+  // exam mode: a new strict pause mode is accepted and stored
+  const pr = await req('POST', '/api/pause', { jar: 'p1', body: { target: String(ids.hamdan), mode: 'exam', minutes: 60 } });
+  assert.equal(pr.status, 200);
+  assert.equal(pr.data.pause.mode, 'exam');
+  assert.equal((await req('GET', '/api/pause', { jar: 'p1' })).data[String(ids.hamdan)].mode, 'exam');
+  await req('POST', '/api/pause', { jar: 'p1', body: { target: String(ids.hamdan), minutes: 0 } }); // clear
+  // charter: default clauses exist, parent signs, child signs, both recorded
+  let ch = (await req('GET', '/api/charter', { jar: 'p1' })).data;
+  assert.ok(ch.clauses_ar.length >= 3);
+  assert.equal(ch.me_signed, false);
+  await req('POST', '/api/charter/sign', { jar: 'p1' });
+  ch = (await req('GET', '/api/charter', { jar: 'p1' })).data;
+  assert.equal(ch.me_signed, true);
+  // editing clauses invalidates prior signatures
+  await req('PUT', '/api/charter', { jar: 'p1', body: { clauses_ar: ['بند جديد ١', 'بند جديد ٢'] } });
+  ch = (await req('GET', '/api/charter', { jar: 'p1' })).data;
+  assert.equal(ch.clauses_ar.length, 2);
+  assert.equal(ch.me_signed, false, 'editing resets signatures');
+  // child home carries an age-appropriate coach line, and the child can sign the charter
+  const home = (await req('GET', '/api/child/home', { jar: 'c1' })).data;
+  assert.ok(home.coach && typeof home.coach.ar === 'string' && home.coach.ar.length > 0);
+  await req('POST', '/api/charter/sign', { jar: 'c1' });
+  assert.equal((await req('GET', '/api/charter', { jar: 'c1' })).data.me_signed, true);
+});
+
 test('privacy: risky excerpt encrypted at rest; safe messages never stored', async () => {
   require('../src/db').getDb().exec('PRAGMA wal_checkpoint(TRUNCATE)');
   const dir = process.env.AMAN_DATA_DIR;

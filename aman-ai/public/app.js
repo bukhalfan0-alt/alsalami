@@ -115,7 +115,7 @@
 
   // ─── routing ─────────────────────────────────────────────────
   const PARENT_NAV = [
-    ['dashboard', 'radar'], ['alerts', 'bell'], ['sites', 'globe'], ['children', 'users'], ['analyze', 'scan'], ['network', 'wifi'], ['map', 'home'], ['time', 'clock'], ['devices', 'devices'], ['reports', 'chart'], ['pitch', 'file'], ['integrations', 'plug'], ['download', 'download'], ['settings', 'sliders'],
+    ['dashboard', 'radar'], ['alerts', 'bell'], ['sites', 'globe'], ['children', 'users'], ['analyze', 'scan'], ['network', 'wifi'], ['map', 'home'], ['time', 'clock'], ['devices', 'devices'], ['reports', 'chart'], ['charter', 'handshake'], ['pitch', 'file'], ['integrations', 'plug'], ['download', 'download'], ['settings', 'sliders'],
   ];
   function go(hash) { if (location.hash !== hash) location.hash = hash; else render(); }
   window.addEventListener('hashchange', () => { if (liveStop) liveStop(); }); // leaving the page always turns the microphone off
@@ -181,7 +181,7 @@
       }
       if (S.me.role === 'child') return viewKid();
       S.children = await api('GET', '/api/children');
-      const views = { download: viewDownload, dashboard: viewDashboard, alerts: viewAlerts, incident: viewIncident, children: viewChildren, child: viewChild, analyze: viewAnalyze, network: viewNetwork, sites: viewSites, map: viewMap, time: viewTime, devices: viewDevices, integrations: viewIntegrations, reports: viewReports, weekly: viewWeekly, pitch: viewPitch, settings: viewSettings };
+      const views = { download: viewDownload, dashboard: viewDashboard, alerts: viewAlerts, incident: viewIncident, children: viewChildren, child: viewChild, analyze: viewAnalyze, network: viewNetwork, sites: viewSites, map: viewMap, time: viewTime, devices: viewDevices, integrations: viewIntegrations, reports: viewReports, weekly: viewWeekly, charter: viewCharter, pitch: viewPitch, settings: viewSettings };
       const v = views[page] || viewDashboard;
       const navFor = { child: 'children', weekly: 'reports', incident: 'alerts' };
       shell(views[page] ? (navFor[page] || page) : 'dashboard', el('div', { class: 'loading' }, t('loading')));
@@ -356,7 +356,9 @@
     };
     const row = (target, name, icon) => {
       const p = P[target];
-      const status = p ? el('span', { class: 'qc-status ' + p.mode }, ic(p.mode === 'pause' ? 'pause' : 'book', 14), ' ', t(p.mode === 'pause' ? 'qc_paused_until' : 'qc_focus_until').replace('{t}', hm(p.until)))
+      const modeIc = p ? (p.mode === 'pause' ? 'pause' : p.mode === 'exam' ? 'book' : 'book') : null;
+      const modeKey = p ? (p.mode === 'pause' ? 'qc_paused_until' : p.mode === 'exam' ? 'qc_exam_until' : 'qc_focus_until') : null;
+      const status = p ? el('span', { class: 'qc-status ' + p.mode }, ic(modeIc, 14), ' ', t(modeKey).replace('{t}', hm(p.until)))
         : el('span', { class: 'qc-status free' }, ic('check', 14), ' ', t('qc_free'));
       return el('div', { class: 'qc-row' + (p ? ' active ' + p.mode : '') },
         el('div', { class: 'qc-who' }, el('span', { class: 'qc-ic' }, ic(icon, 18)), el('div', {}, el('strong', {}, name), status)),
@@ -364,7 +366,8 @@
           p ? btn(t('qc_resume'), () => set(target, { minutes: 0 }), 'btn btn-sm btn-primary', 'play') : null,
           btn(t('qc_pause_1h'), () => set(target, { mode: 'pause', minutes: 60 }), 'btn btn-sm', 'pause'),
           btn(t('qc_pause_morning'), () => set(target, { mode: 'pause', until: 'morning' }), 'btn btn-sm', 'moon'),
-          btn(t('qc_focus_2h'), () => set(target, { mode: 'focus', minutes: 120 }), 'btn btn-sm', 'book')));
+          btn(t('qc_focus_2h'), () => set(target, { mode: 'focus', minutes: 120 }), 'btn btn-sm', 'book'),
+          btn(t('qc_exam_3h'), () => set(target, { mode: 'exam', minutes: 180 }), 'btn btn-sm', 'book')));
     };
     return icard('pause', t('qc_title'), el('p', { class: 'muted small' }, t('qc_help')),
       el('div', { class: 'qc' }, ctl.children.length > 1 ? row('kids', t('qc_all_kids'), 'users') : null, ctl.children.map((k) => row(String(k.id), k.name, 'users'))),
@@ -589,6 +592,33 @@
   }
 
   // ─── proposal / impact page (ideas 6-9: metrics, roadmap, legal, study) ───
+  // ─── Family digital charter: a shared agreement parent + child both sign ───
+  async function viewCharter() {
+    const c = await api('GET', '/api/charter');
+    const clauses = () => (S.lang === 'ar' ? c.clauses_ar : c.clauses_en) || c.clauses_ar || [];
+    const signRow = (s) => el('li', { class: 'sign-row' },
+      el('span', {}, ic(s.role === 'parent' ? 'user' : 'users', 16), ' ', s.name, el('span', { class: 'muted small' }, ' · ' + t(s.role === 'parent' ? 'role_parent' : 'role_child'))),
+      s.signed_at ? el('span', { class: 'ok small' }, '✓ ' + t('signed') + ' · ' + fmtTime(s.signed_at)) : el('span', { class: 'muted small' }, t('not_signed')));
+    const editor = el('textarea', { class: 'charter-edit', rows: 8, style: 'display:none' }, clauses().join('\n'));
+    const body = el('div', { class: 'charter-clauses' }, el('ol', {}, clauses().map((x) => el('li', {}, x))));
+    const save = btn(t('save'), async () => {
+      const arr = editor.value.split('\n').map((x) => x.trim()).filter(Boolean);
+      const payload = S.lang === 'ar' ? { clauses_ar: arr } : { clauses_en: arr };
+      try { await api('PUT', '/api/charter', payload); toast(t('saved'), 'ok'); render(); } catch (e) { toast(errMsg(e), 'warn'); }
+    }, 'btn btn-primary', 'check');
+    save.style.display = 'none';
+    const toggleEdit = () => { const on = editor.style.display === 'none'; editor.style.display = on ? 'block' : 'none'; body.style.display = on ? 'none' : 'block'; save.style.display = on ? 'inline-flex' : 'none'; };
+    return el('div', { class: 'stack' },
+      icard('handshake', t('charter_title'),
+        el('p', { class: 'muted' }, t('charter_help')),
+        body, editor,
+        c.updated_at ? el('p', { class: 'muted small' }, t('charter_updated') + ' · ' + fmtTime(c.updated_at)) : null,
+        el('div', { class: 'row gap wrap' },
+          btn(t('charter_sign_me'), async () => { try { await api('POST', '/api/charter/sign'); toast(t('charter_signed'), 'ok'); render(); } catch (e) { toast(errMsg(e), 'warn'); } }, 'btn btn-primary', 'check'),
+          btn(t('charter_edit'), toggleEdit, 'btn btn-ghost', 'sliders'), save)),
+      card(t('charter_signers'), el('ul', { class: 'sign-list' }, c.signers.map(signRow))));
+  }
+
   async function viewPitch() {
     const P = (ar, en) => (S.lang === 'ar' ? ar : en);
     let m = {};
@@ -1706,6 +1736,7 @@
     const MOOD = { calm: '🟢', check_in: '🟡', talk_now: '🔴' };
     const text = () => [
       `🛡 ${t('wk_title')} — ${w.family || ''}`, `${d(w.from)} – ${d(w.to)}`, '',
+      w.narrative ? (S.lang === 'ar' ? w.narrative.ar : w.narrative.en) : '', w.narrative ? '' : null,
       `${t('wk_alerts')}: ${total} (${t('sev_critical')} ${sev.critical || 0} · ${t('sev_high')} ${sev.high || 0})`, `${t('wk_sites')}: ${w.sites.domains}`, '',
       ...w.kids.map((k) => `${k.avatar || '🙂'} ${k.name}: ${t('wk_games')} ${k.games.reduce((a, b) => a + b, 0)} ${t('m_short')} · ${t('wk_alerts')} ${k.alerts} · ${t('wk_late')} ${k.late_nights} · ${MOOD[k.mood] || ''} ${t('mood_' + k.mood)}`),
       '', t('wk_foot')].join('\n');
@@ -1716,6 +1747,7 @@
       el('section', { class: 'card wk-head' },
         el('div', {}, el('h1', {}, t('wk_title')), el('p', { class: 'muted' }, `${w.family || ''} · ${d(w.from)} – ${d(w.to)}`)),
         el('div', { class: 'row gap no-print' }, btn(t('wk_share'), share, 'btn btn-primary', 'send'), btn(t('print'), () => window.print(), 'btn', 'printer'), el('a', { class: 'btn btn-ghost', href: '#/reports' }, t('wk_details')))),
+      w.narrative ? el('section', { class: 'card wk-narrative' }, el('div', { class: 'coach-ic' }, '📝'), el('p', {}, S.lang === 'ar' ? w.narrative.ar : (w.narrative.en || w.narrative.ar))) : null,
       el('div', { class: 'wk-stats' },
         [[total, t('wk_alerts'), 'bell'], [(sev.critical || 0) + (sev.high || 0), t('wk_serious'), 'alert'], [w.sites.domains, t('wk_sites'), 'globe'], [w.internet.uptime != null ? w.internet.uptime + '%' : '—', t('wk_internet'), 'wifi']].map(([v, l, i]) => el('div', { class: 'card wk-stat' }, el('span', { class: 'sch-ic' }, ic(i, 18)), el('b', {}, String(v)), el('span', { class: 'muted small' }, l)))),
       ...w.kids.map((k) => el('section', { class: 'card wk-kid' },
@@ -1735,7 +1767,7 @@
 
   // ─── child (kid) view ────────────────────────────────────────
   async function viewKid() {
-    const [h, tm] = await Promise.all([api('GET', '/api/child/home'), api('GET', '/api/child/time').catch(() => null)]);
+    const [h, tm, charter] = await Promise.all([api('GET', '/api/child/home'), api('GET', '/api/child/time').catch(() => null), api('GET', '/api/charter').catch(() => null)]);
     const c = h.child;
     const band = h.age_band === 'young' ? 'young' : h.age_band === 'middle' ? 'mid' : 'teen';
     const n = band === 'young' ? 3 : 4;
@@ -1769,6 +1801,7 @@
     const content = el('div', { class: 'kid' },
       el('header', { class: 'kid-top' }, el('div', { class: 'row gap center' }, el('span', { class: 'avatar big' }, c.avatar), el('h1', {}, `${t('hi')} ${c.name}!`)), el('div', { class: 'row gap' }, btn(t('lang_switch'), switchLang, 'btn btn-ghost btn-sm', 'languages'), btn(t('logout'), logout, 'btn btn-ghost btn-sm', 'logout'))),
       el('div', { class: 'kid-shield' }, ic('shieldCheck', 22), t('kid_protected')),
+      h.coach ? el('section', { class: 'card coach-card' }, el('div', { class: 'coach-ic' }, '💡'), el('p', {}, S.lang === 'ar' ? h.coach.ar : (h.coach.en || h.coach.ar))) : null,
       tm ? el('section', { class: 'card kid-time' },
         el('h2', { class: 'card-title' }, el('span', { class: 'title-ic' }, ic('clock', 18)), t('kt_title')),
         tm.limit ? el('div', { class: 'kt-big' + (tm.left === 0 ? ' out' : '') }, el('b', {}, String(tm.left)), el('span', {}, t('kt_left'))) : el('p', { class: 'muted' }, t('kt_no_limit')),
@@ -1796,6 +1829,11 @@
       })(),
       el('section', { class: 'card' }, el('h2', { class: 'card-title' }, el('span', { class: 'title-ic' }, ic('flag', 18)), t('report_title')), el('p', { class: 'muted' }, t('report_help')), repText, el('div', { class: 'row gap' }, field(t('platform'), repPlat), btn(t('report_btn'), report, 'btn btn-primary', 'flag'))),
       el('section', { class: 'card' }, el('h2', { class: 'card-title' }, el('span', { class: 'title-ic' }, ic('shieldCheck', 18)), t('how_protects')), el('ul', { class: 'kid-list' }, Array.from({ length: n }, (_, i) => el('li', {}, t(`kid_${band}_${i + 1}`))))),
+      charter ? el('section', { class: 'card charter-kid' }, el('h2', { class: 'card-title' }, el('span', { class: 'title-ic' }, ic('handshake', 18)), t('charter_title')),
+        el('ol', { class: 'charter-clauses' }, ((S.lang === 'ar' ? charter.clauses_ar : charter.clauses_en) || charter.clauses_ar || []).map((x) => el('li', {}, x))),
+        charter.me_signed
+          ? el('p', { class: 'ok' }, '✓ ' + t('charter_you_signed'))
+          : btn(t('charter_sign_me'), async () => { try { await api('POST', '/api/charter/sign'); toast(t('charter_signed'), 'ok'); render(); } catch (e) { toast(errMsg(e), 'warn'); } }, 'btn btn-primary', 'check')) : null,
       el('section', { class: 'card' }, el('h2', { class: 'card-title' }, el('span', { class: 'title-ic' }, ic('phoneCall', 18)), t('helplines')), el('div', { class: 'helplines' }, h.helplines.map((x) => el('a', { class: 'helpline', href: 'tel:' + x.number }, el('strong', {}, x.number), el('span', {}, S.lang === 'ar' ? x.name_ar : x.name_en))))),
       h.my_alerts ? el('section', { class: 'card' }, el('h2', { class: 'card-title' }, el('span', { class: 'title-ic' }, ic('bell', 18)), t('my_alerts')), h.my_alerts.length ? el('ul', { class: 'kid-alerts' }, h.my_alerts.map((a) => el('li', {}, sevBadge(a.severity), ' ', catLabel(a.category), ' · ', ago(a.created_at), ' · ', t('st_' + a.status)))) : el('p', { class: 'muted' }, t('no_alerts'))) : null);
     shell(null, content);

@@ -820,3 +820,18 @@ hr.soft { border: none; border-top: 1px solid var(--line, #e5e7eb); margin: .8re
 .off-cross { color: #92400e; font-size: .8rem; font-weight: 600; } :root[data-theme="dark"] .off-cross { color: #fde68a; }
 .off-side { display: flex; gap: .4rem; align-items: center; flex: 0 0 auto; }
 .mono.tiny { font-size: .7rem; opacity: .7; } .btn-xs { padding: .15rem .5rem; font-size: .75rem; }
+
+/* 3.2: charter, coach, exam mode */
+.charter-clauses ol, ol.charter-clauses { padding-inline-start: 1.4rem; margin: .5rem 0; }
+.charter-clauses li { margin: .35rem 0; line-height: 1.6; }
+.charter-edit { width: 100%; font: inherit; padding: .6rem; border-radius: .5rem; border: 1px solid var(--line, #d1d5db); background: var(--card, #fff); color: inherit; }
+.sign-list { list-style: none; padding: 0; display: grid; gap: .4rem; }
+.sign-row { display: flex; justify-content: space-between; align-items: center; gap: .6rem; padding: .45rem .7rem; border-radius: .5rem; background: var(--card-2, #f3f4f6); flex-wrap: wrap; }
+:root[data-theme="dark"] .sign-row { background: #1f2937; }
+.coach-card, .wk-narrative { display: flex; gap: .7rem; align-items: flex-start; background: #ecfeff; border: 1px solid #a5f3fc; }
+:root[data-theme="dark"] .coach-card, :root[data-theme="dark"] .wk-narrative { background: #0e3a46; border-color: #155e6b; }
+.coach-ic { font-size: 1.5rem; flex: 0 0 auto; line-height: 1.2; }
+.coach-card p, .wk-narrative p { margin: 0; line-height: 1.7; }
+.qc-status.exam { color: #7c3aed; } .qc-row.active.exam { outline: 2px solid #7c3aed33; }
+.ok { color: #15803d; } :root[data-theme="dark"] .ok { color: #4ade80; }
+.err { color: #b91c1c; } :root[data-theme="dark"] .err { color: #f87171; }

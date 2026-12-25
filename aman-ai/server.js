@@ -15,9 +15,10 @@ const integrations = require('./src/integrations');
 const { Blocklist, decide, CATEGORY_LABELS, ALERT_CATEGORIES } = require('./src/blocklist');
 const { startDnsServer } = require('./src/dns');
 const portal = require('./src/portal');
+const coach = require('./src/coach');
 const crypto = require('node:crypto');
 
-const VERSION = '3.1.0';
+const VERSION = '3.2.0';
 const MAX_JSON = 1024 * 1024;
 const MAX_AUDIO = 25 * 1024 * 1024;
 
@@ -392,7 +393,7 @@ route('GET', '/api/dashboard', { auth: 'parent' }, async (req, res, ctx) => {
     critical_open: db.get("SELECT COUNT(*) n FROM alerts WHERE family_id = ? AND status = 'new' AND severity = 'critical'", fid).n,
     analyzed_7d: days.reduce((a, d) => a + d.analyzed, 0),
     dns_blocked_7d: days.reduce((a, d) => a + d.dns_blocked, 0),
-    suspicious_sites_7d: db.get("SELECT COUNT(DISTINCT domain) n FROM dns_events WHERE family_id = ? AND created_at > ? AND category NOT IN ('bedtime','app_blocked','time_limit','bypass','paused','focus','study','prayer')", fid, Date.now() - 7 * 86400000).n,
+    suspicious_sites_7d: db.get("SELECT COUNT(DISTINCT domain) n FROM dns_events WHERE family_id = ? AND created_at > ? AND category NOT IN ('bedtime','app_blocked','time_limit','bypass','paused','focus','exam','study','prayer')", fid, Date.now() - 7 * 86400000).n,
   };
   const recent = db.all('SELECT * FROM alerts WHERE family_id = ? ORDER BY created_at DESC LIMIT 8', fid).map((r) => S.alertView(r));
   return { children, by_category: byCategory, days, totals, recent };
@@ -759,7 +760,24 @@ route('GET', '/api/weekly', { auth: 'parent' }, (req, res, ctx) => {
     return { id: k.id, name: k.name, avatar: k.avatar, age: k.age, games: days.map((d) => games.find((g) => g.day === d)?.m || 0), top, alerts: al.n || 0, high: al.hi || 0,
       late_nights: a.late_night || 0, new_apps: a.new_app || 0, rewards: a.bonus || 0, mood: fam.moodTrend(fid, k.id).level };
   });
-  return { from: since, to: Date.now(), days, family: db.get('SELECT name FROM families WHERE id = ?', fid)?.name, severity: Object.fromEntries(sev.map((x) => [x.severity, x.n])), categories: cats, sites: { domains: sites.d || 0, attempts: sites.n || 0 }, kids: per, internet: ng.netStatus() };
+  const sevMap = Object.fromEntries(sev.map((x) => [x.severity, x.n]));
+  // plain-language week summary in a parent's everyday words (built locally from the numbers)
+  const totalAlerts = per.reduce((s, k) => s + k.alerts, 0);
+  const serious = (sevMap.critical || 0) + (sevMap.high || 0);
+  const busiest = per.slice().sort((a, b) => b.alerts - a.alerts)[0];
+  const needTalk = per.filter((k) => k.mood === 'talk_now').map((k) => k.name);
+  const nar = { ar: [], en: [] };
+  if (!totalAlerts) { nar.ar.push('هذا الأسبوع كان هادئاً ولله الحمد — ما ظهر أي تنبيه يستدعي انتباهك.'); nar.en.push('This week was calm — nothing needed your attention.'); }
+  else {
+    nar.ar.push(`هذا الأسبوع ظهر ${totalAlerts} تنبيه، منها ${serious} مهم.`);
+    nar.en.push(`This week raised ${totalAlerts} alerts, ${serious} of them serious.`);
+    if (busiest && busiest.alerts) { nar.ar.push(`أكثرها كان عند ${busiest.name}.`); nar.en.push(`Most were about ${busiest.name}.`); }
+    nar.ar.push(serious ? 'افتح صفحة التنبيهات وتكلم مع ابنك بهدوء عن المهم منها.' : 'كلها بسيطة وتكفي متابعة خفيفة.');
+    nar.en.push(serious ? 'Open Alerts and have a calm talk about the serious ones.' : 'All minor — a light touch is enough.');
+  }
+  if (needTalk.length) { nar.ar.push(`يُفضّل تتكلم قريباً مع: ${needTalk.join('، ')}.`); nar.en.push(`Worth checking in soon with: ${needTalk.join(', ')}.`); }
+  if (sites.d) { nar.ar.push(`وحجبت الحماية محاولات دخول لـ ${sites.d} موقع غير مناسب في الخلفية.`); nar.en.push(`Protection also blocked ${sites.d} unsuitable sites in the background.`); }
+  return { from: since, to: Date.now(), days, family: db.get('SELECT name FROM families WHERE id = ?', fid)?.name, severity: sevMap, categories: cats, sites: { domains: sites.d || 0, attempts: sites.n || 0 }, kids: per, internet: ng.netStatus(), narrative: { ar: nar.ar.join(' '), en: nar.en.join(' ') } };
 });
 
 // ─── Network guard: daily lists, smart devices, router watch, firmware reminders, internet ───
@@ -1004,7 +1022,7 @@ route('GET', '/api/offenders', { auth: 'parent' }, (req, res, ctx) => {
   return { offenders: S.offenders(ctx.user.family_id, { days, min: 2 }) };
 });
 // Suspicious sites that devices tried to open (blocked by AMAN), grouped by site, with the full link
-const RULE_CATS = new Set(['bedtime', 'app_blocked', 'time_limit', 'bypass', 'paused', 'focus', 'study', 'prayer']);
+const RULE_CATS = new Set(['bedtime', 'app_blocked', 'time_limit', 'bypass', 'paused', 'focus', 'exam', 'study', 'prayer']);
 function suspiciousSites(fid, q) {
   const days = Math.min(90, Math.max(1, Number(q.get('days')) || 7));
   const since = Date.now() - days * 86400000;
@@ -1068,9 +1086,13 @@ route('GET', '/api/child/home', { auth: 'child' }, (req, res, ctx) => {
   const c = ctx.user;
   const showAlerts = c.age >= 13; // teens see warnings about them (transparency); younger kids get a simpler view
   const parents = db.all("SELECT name FROM users WHERE family_id = ? AND role = 'parent'", c.family_id).map((p) => p.name);
+  const band = c.age <= 8 ? 'young' : c.age <= 12 ? 'middle' : 'teen';
+  // digital coach: gentle, age-appropriate guidance tied to the child's most recent risky event (last 7 days)
+  const recent = db.get("SELECT category FROM alerts WHERE child_id = ? AND created_at > ? AND source NOT IN ('sos','talk','child_report') ORDER BY created_at DESC LIMIT 1", c.id, Date.now() - 7 * 86400000);
   return {
     child: publicUser(c), parents, helplines: config.helplines, help_contact: portal.settings().help_contact || null,
-    age_band: c.age <= 8 ? 'young' : c.age <= 12 ? 'middle' : 'teen',
+    age_band: band,
+    coach: coach.coachFor(recent?.category, band),
     my_alerts: showAlerts ? db.all('SELECT * FROM alerts WHERE child_id = ? ORDER BY created_at DESC LIMIT 20', c.id).map((r) => S.alertView(r, { forChild: true })) : null,
     sos: db.all("SELECT id, status, created_at FROM alerts WHERE child_id = ? AND source = 'sos' ORDER BY created_at DESC LIMIT 5", c.id),
     devices: db.all('SELECT name, kind FROM devices WHERE child_id = ?', c.id),
@@ -1109,6 +1131,59 @@ route('POST', '/api/child/talk', { auth: 'child' }, async (req, res, ctx) => {
   const id = await S.createAlert({ familyId: ctx.user.family_id, childId: ctx.user.id, source: 'talk', platform: null, category: 'talk', severity: 'medium', score: 0.5, reasons, excerpt: note ? { message: { sender: ctx.user.name, direction: 'out', text: note } } : null });
   S.audit(ctx.user.family_id, ctx.user.id, 'child_talk', null, ctx.ip);
   return { ok: true, id };
+});
+
+// ─── Family digital charter: a shared agreement parent and child both sign ───
+const CHARTER_DEFAULT_AR = [
+  'نتفق أن الهدف من أمان هو حمايتنا، لا التجسس علينا.',
+  'أوقات الأجهزة والألعاب متفق عليها، ويُحترم وقت النوم والمذاكرة.',
+  'إذا ضايقني أحد أو طلب مني شيئاً غريباً، أخبر والديّ ولا أخاف.',
+  'لا نشارك معلوماتنا أو صورنا مع الغرباء على الإنترنت.',
+  'يحترم الوالدان خصوصية الطفل، ولا يُقرأ محتوى إلا عند وجود خطر حقيقي.',
+  'نتكلم بهدوء عن أي تنبيه يظهر، ونعتبره فرصة للتعلّم لا للعقاب.',
+];
+const CHARTER_DEFAULT_EN = [
+  'AMAN exists to keep us safe, not to spy on us.',
+  'Screen and game times are agreed together; sleep and study time are respected.',
+  'If anyone bothers me or asks for something strange, I tell my parents without fear.',
+  'We never share our personal details or photos with strangers online.',
+  'Parents respect the child\u2019s privacy; content is read only when there is a real risk.',
+  'We talk calmly about any alert — it is a chance to learn, not to punish.',
+];
+function charterState(fid) {
+  const row = db.get("SELECT value FROM settings WHERE key = ?", 'charter:' + fid);
+  const base = row ? JSON.parse(row.value) : { clauses_ar: CHARTER_DEFAULT_AR, clauses_en: CHARTER_DEFAULT_EN, updated_at: null, signatures: {} };
+  if (!base.signatures) base.signatures = {};
+  return base;
+}
+function saveCharter(fid, c) {
+  db.run("INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value", 'charter:' + fid, JSON.stringify(c));
+}
+route('GET', '/api/charter', { auth: 'any' }, (req, res, ctx) => {
+  const c = charterState(ctx.user.family_id);
+  const signers = db.all("SELECT id, name, role FROM users WHERE family_id = ?", ctx.user.family_id)
+    .map((u) => ({ name: u.name, role: u.role, signed_at: c.signatures[u.id]?.ts || null }));
+  return { clauses_ar: c.clauses_ar, clauses_en: c.clauses_en, updated_at: c.updated_at, signers, me_signed: Boolean(c.signatures[ctx.user.id]) };
+});
+route('PUT', '/api/charter', { auth: 'parent' }, async (req, res, ctx) => {
+  const b = await readJson(req);
+  const clean = (arr, max) => Array.isArray(arr) ? arr.map((x) => String(x || '').slice(0, 240)).filter(Boolean).slice(0, max) : null;
+  const c = charterState(ctx.user.family_id);
+  const ar = clean(b.clauses_ar, 20), en = clean(b.clauses_en, 20);
+  if (ar) c.clauses_ar = ar;
+  if (en) c.clauses_en = en;
+  c.updated_at = Date.now();
+  c.signatures = {}; // editing the text invalidates prior signatures — everyone re-signs the new version
+  saveCharter(ctx.user.family_id, c);
+  S.audit(ctx.user.family_id, ctx.user.id, 'charter_edit', null, ctx.ip);
+  return { ok: true };
+});
+route('POST', '/api/charter/sign', { auth: 'any' }, (req, res, ctx) => {
+  const c = charterState(ctx.user.family_id);
+  c.signatures[ctx.user.id] = { name: ctx.user.name, role: ctx.user.role, ts: Date.now() };
+  saveCharter(ctx.user.family_id, c);
+  S.audit(ctx.user.family_id, ctx.user.id, 'charter_sign', null, ctx.ip);
+  return { ok: true };
 });
 
 

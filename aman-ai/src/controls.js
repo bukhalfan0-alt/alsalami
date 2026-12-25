@@ -133,7 +133,7 @@ function setPause(key, mode, until) {
   const next = pauses();
   if (!until || until <= Date.now()) delete next[key];
   else {
-    if (!['pause', 'focus'].includes(mode)) throw Object.assign(new Error('invalid_mode'), { status: 400, code: 'invalid_mode' });
+    if (!['pause', 'focus', 'exam'].includes(mode)) throw Object.assign(new Error('invalid_mode'), { status: 400, code: 'invalid_mode' });
     next[key] = { mode, until: Math.min(until, Date.now() + 7 * 86400000), since: Date.now() };
   }
   db.run("INSERT INTO settings (key, value) VALUES ('pauses', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value", JSON.stringify(next));
@@ -152,6 +152,7 @@ function activePause(ip, now = Date.now()) {
   return hit.find((p) => p.mode === 'pause') || hit[0];
 }
 const FOCUS_TYPES = new Set(['game', 'social', 'video']);
+const EXAM_TYPES = new Set(['game', 'social', 'video', 'music', 'stream', 'shopping']);
 
 /** DNS verdict from the family rules, or null. */
 function verdict(domain, ip, now = Date.now()) {
@@ -160,6 +161,8 @@ function verdict(domain, ip, now = Date.now()) {
   const pz = activePause(ip, now);
   if (pz?.mode === 'pause') return { blocked: true, category: 'paused' };
   if (pz?.mode === 'focus') { const a = apps.appOf(domain); if (a && FOCUS_TYPES.has(a.type)) return { blocked: true, category: 'focus', app: a.id }; }
+  // exam mode: block every entertainment app (games, social, video, music, shopping); education and plain web stay open
+  if (pz?.mode === 'exam') { const a = apps.appOf(domain); if (a && EXAM_TYPES.has(a.type)) return { blocked: true, category: 'exam', app: a.id }; }
   const r = ruleForIp(ip);
   if (!r) return null;
   const sch = fam.schedule();

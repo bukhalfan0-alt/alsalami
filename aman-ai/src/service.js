@@ -323,7 +323,48 @@ function buildReport(familyId, period, startKey) {
     const al = db.get('SELECT COUNT(*) n FROM alerts WHERE family_id = ? AND created_at >= ? AND created_at < ?', familyId, start + i * DAY, start + (i + 1) * DAY).n;
     daily.push({ day: k, analyzed: s.a, flagged: s.f, dns_blocked: s.b, alerts: al });
   }
-  return { period, start: startKey, end: endKey, generated_at: Date.now(), children: perChild, unassigned_dns_blocks: unassigned, daily };
+  return { period, start: startKey, end: endKey, generated_at: Date.now(), children: perChild, unassigned_dns_blocks: unassigned, daily, narrative: reportNarrative(perChild, unassigned, period) };
+}
+
+// Plain-language summary of the week, in a parent's everyday words — built locally from the numbers,
+// no external AI. Deterministic templates so the message is honest about what the data shows.
+const CAT_WORD = {
+  grooming: ['محاولة استدراج', 'grooming attempts'], sextortion: ['ابتزاز', 'sextortion'], bullying: ['تنمّر', 'bullying'],
+  harassment: ['تحرّش', 'harassment'], scam: ['احتيال', 'scams'], threat: ['تهديد', 'threats'], selfharm: ['ضيق نفسي', 'distress'],
+  adult: ['محتوى للكبار', 'adult content'], extremism: ['محتوى متطرّف', 'extremist content'], drugs: ['محتوى مخدرات', 'drug content'],
+  violence: ['عنف', 'violence'], harmful: ['محتوى ضار', 'harmful content'], talk: ['طلب تحدّث', 'a request to talk'],
+};
+function reportNarrative(perChild, unassigned, period) {
+  const span = period === 'weekly' ? ['هذا الأسبوع', 'this week'] : ['اليوم', 'today'];
+  const totalAlerts = perChild.reduce((s, c) => s + c.alerts, 0);
+  const totalBlocks = perChild.reduce((s, c) => s + c.dns_blocked, 0) + unassigned;
+  const sos = perChild.reduce((s, c) => s + c.sos, 0);
+  const worst = perChild.reduce((w, c) => (SEV_RANK[c.level] > SEV_RANK[w] ? c.level : w), 'none');
+  const busiest = perChild.slice().sort((a, b) => b.alerts - a.alerts)[0];
+  const ar = []; const en = [];
+  if (!totalAlerts && !sos) {
+    ar.push(`${span[0]} كان هادئاً ولله الحمد — ما ظهر أي تنبيه يستدعي انتباهك.`);
+    en.push(`${span[1].replace(/^t/, 'T')} was calm — nothing came up that needed your attention.`);
+  } else {
+    ar.push(`${span[0]} راجع أمان المحادثات والمواقع، وظهر ${totalAlerts} تنبيه${totalAlerts > 2 ? 'اً' : ''}.`);
+    en.push(`${span[1].replace(/^t/, 'T')} AMAN reviewed chats and sites and raised ${totalAlerts} alert${totalAlerts === 1 ? '' : 's'}.`);
+    if (busiest && busiest.alerts) {
+      const topCat = Object.entries(busiest.by_category).sort((a, b) => b[1] - a[1])[0];
+      const w = topCat && CAT_WORD[topCat[0]];
+      ar.push(`أكثرها كان عند ${busiest.child.name}${w ? `، وغالبها عن ${w[0]}` : ''}.`);
+      en.push(`Most were about ${busiest.child.name}${w ? `, mainly ${w[1]}` : ''}.`);
+    }
+    if (worst === 'critical' || worst === 'high') {
+      ar.push('بعضها مهم ويستاهل تتكلم مع ابنك عنه بهدوء — افتح التنبيه وتلقى خطوات تساعدك.');
+      en.push('Some are serious and worth a calm talk with your child — open the alert for steps that help.');
+    } else {
+      ar.push('كلها مستواها منخفض أو متوسط، تكفي متابعة بسيطة.');
+      en.push('All were low or medium — a light touch is enough.');
+    }
+  }
+  if (sos) { ar.push(`⚠ طفلك ضغط زر الاستغاثة ${sos} مرة — تأكد أنك تابعتها.`); en.push(`⚠ Your child pressed SOS ${sos} time(s) — make sure you followed up.`); }
+  if (totalBlocks) { ar.push(`وحجبت الحماية ${totalBlocks} محاولة دخول لمواقع غير مناسبة في الخلفية.`); en.push(`Protection also blocked ${totalBlocks} attempts to reach unsuitable sites in the background.`); }
+  return { ar: ar.join(' '), en: en.join(' ') };
 }
 
 const ADVICE = {

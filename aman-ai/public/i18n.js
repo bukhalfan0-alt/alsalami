@@ -100,6 +100,7 @@ window.I18N = {
     back: 'رجوع', 
     guest_title: 'وضع الضيوف', guest_help: 'لمدة تختارها، أي جهاز زائر يدخل تحت حماية آمنة فوراً (بحث آمن وحظر التجاوز) بدون صفحة موافقة. مناسب لأطفال الضيوف والأقارب.', guest_on: 'وضع الضيوف شغّال — يتبقى {m}', guest_stop: 'إيقاف', minutes_short: 'دقيقة', hours_short: 'ساعة', 
     offenders_title: 'المصادر المتكررة', offenders_help: 'حسابات أو روابط تكررت في التنبيهات — نفس المصدر عبر عدة أطفال أو على مدى أيام يُعتبر إشارة أقوى.', off_hits: '{n} تنبيه', off_cross: 'عبر {n} أطفال', audit_chain_help: 'كل إجراء في النظام مرتبط بالذي قبله بسلسلة تشفير، فأي تعديل أو حذف لاحق ينكشف.', audit_verify: 'تحقق من السلامة', audit_ok: 'السجل سليم ({n} إدخال)', audit_broken: 'تحذير: السجل مُعدّل', view: 'عرض', 
+    qc_exam_until: 'وضع الامتحان حتى {t}', qc_exam_3h: 'امتحان ٣ س', nav_charter: 'ميثاق العائلة', charter_title: 'ميثاق العائلة الرقمي', charter_help: 'اتفاق بسيط بينك وبين أبنائك على استخدام الإنترنت باحترام وأمان. يوقّعه الطرفان، فيصير الحماية شراكة لا مراقبة.', charter_updated: 'آخر تعديل', charter_sign_me: 'أوقّع أنا', charter_signed: 'تم التوقيع', charter_edit: 'تعديل البنود', charter_signers: 'الموقّعون', signed: 'وقّع', not_signed: 'لم يوقّع بعد', charter_you_signed: 'وقّعت على الميثاق، شكراً لك!', role_parent: 'ولي أمر', role_child: 'طفل', 
     sound_title: 'التنبيهات الصوتية', sound_on: 'الصوت شغّال', sound_off: 'الصوت مطفي', sound_volume: 'مستوى الصوت', sound_quiet: 'هدوء الليل (10م – 6ص): بدون صوت إلا للخطر الحرج و SOS',
     sound_help: 'لكل مستوى خطر نغمة مختلفة تعرفها بدون ما تشوف الشاشة. تشتغل وأمان مفتوح؛ للجوال وهو مسكّر فعّل إشعارات ntfy.', sound_try: 'جرّب النغمات',
     sound_critical: 'حرج', sound_high: 'عالي', sound_medium: 'متوسط', sound_low: 'منخفض', sound_sos: 'SOS',
@@ -261,6 +262,7 @@ window.I18N = {
     back: 'Back', 
     guest_title: 'Guest mode', guest_help: 'For a chosen time, any visiting device is instantly placed under safe protection (safe search + bypass blocking) with no consent page. Good for guests’ and relatives’ children.', guest_on: 'Guest mode on — {m} left', guest_stop: 'Stop', minutes_short: 'min', hours_short: 'h', 
     offenders_title: 'Repeat sources', offenders_help: 'Accounts or links that recurred across alerts — the same source across several children or over days is a stronger signal.', off_hits: '{n} alerts', off_cross: 'across {n} children', audit_chain_help: 'Every action is hash-chained to the one before it, so any later edit or deletion is detectable.', audit_verify: 'Verify integrity', audit_ok: 'Log intact ({n} entries)', audit_broken: 'Warning: log altered', view: 'View', 
+    qc_exam_until: 'Exam mode until {t}', qc_exam_3h: 'Exam 3h', nav_charter: 'Family charter', charter_title: 'Family digital charter', charter_help: 'A simple agreement between you and your children on using the internet with respect and safety. Both sides sign it, so protection becomes a partnership, not surveillance.', charter_updated: 'Last edited', charter_sign_me: 'I sign', charter_signed: 'Signed', charter_edit: 'Edit clauses', charter_signers: 'Signatures', signed: 'signed', not_signed: 'not signed yet', charter_you_signed: 'You signed the charter — thank you!', role_parent: 'Parent', role_child: 'Child', 
     sound_title: 'Sound alerts', sound_on: 'Sound on', sound_off: 'Sound off', sound_volume: 'Volume', sound_quiet: 'Quiet night (10pm – 6am): silent except critical and SOS',
     sound_help: 'Each danger level has its own tone, so you know it without looking. Plays while AMAN is open; for a closed phone turn on ntfy notifications.', sound_try: 'Try the tones',
     sound_critical: 'Critical', sound_high: 'High', sound_medium: 'Medium', sound_low: 'Low', sound_sos: 'SOS',
@@ -322,6 +324,7 @@ window.I18N = {
     no_location: 'No location shared', guidance: 'Guidance', table_view: 'Table view', day: 'Day', count: 'Count', child_view_note: 'This is how the child sees the protection explained for their age.',
   },
   ur: {
+    nav_charter: 'خاندانی منشور', charter_title: 'خاندانی ڈیجیٹل منشور', charter_sign_me: 'میں دستخط کرتا ہوں', signed: 'دستخط شدہ', 
     offenders_title: 'بار بار آنے والے ذرائع', audit_verify: 'سالمیت جانچیں', view: 'دیکھیں', 
     guest_title: 'مہمان موڈ', guest_stop: 'بند کریں', hours_short: 'گھنٹے', minutes_short: 'منٹ', 
     app: 'امان',
@@ -367,6 +370,7 @@ window.I18N = {
     talk_btn: 'والدین کو بھیجیں',
   },
   hi: {
+    nav_charter: 'परिवार चार्टर', charter_title: 'पारिवारिक डिजिटल चार्टर', charter_sign_me: 'मैं हस्ताक्षर करता हूँ', signed: 'हस्ताक्षरित', 
     offenders_title: 'बार-बार आने वाले स्रोत', audit_verify: 'अखंडता जाँचें', view: 'देखें', 
     guest_title: 'अतिथि मोड', guest_stop: 'रोकें', hours_short: 'घंटे', minutes_short: 'मिनट', 
     app: 'अमान',
