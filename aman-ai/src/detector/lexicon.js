@@ -65,7 +65,7 @@ const RULES = [
     ] },
   { id: 'g_secret_az', cat: 'grooming', stage: 'secrecy', w: 0.5, lang: 'az',
     d_ar: 'طلب السرية (عربيزي)', d_en: 'Asks for secrecy (Arabizi)',
-    re: ['la (t9ool|tgool|tqool|t5abir|tkhabir|t5abr|t3alim)\\s*(7ad|a7ad|ahlk|ahlik|ahalik|omk|abook|ubook)', 'sir+ (bena|benna|binna|bainna)', '(imsa7|em7i|imse7) (el)?(chat|shat)'] },
+    re: ['la (t9ool|tgool|tgol|tqool|tigool|tigol|t5abir|tkhabir|t5abr|t3alim)\\s*(7ad|a7ad|ahlk|ahlik|ahalik|ahalak|lahalk|lahalak|halak|halk|omk|ommik|abook|ubook|obook)', 'sir+ (bena|benna|binna|bainna|bainatna)', '(imsa7|em7i|imse7|imsa7) (el)?(chat|shat|rasayel)'] },
 
   { id: 'g_isolate_ar', cat: 'grooming', stage: 'isolate', w: 0.4, lang: 'ar',
     d_ar: 'محاولة نقل المحادثة إلى منصة خاصة', d_en: 'Tries to move the chat to a private platform',
@@ -133,6 +133,9 @@ const RULES = [
   { id: 'g_gift_en', cat: 'grooming', stage: 'gift', w: 0.35, lang: 'en',
     d_ar: 'عرض هدايا أو عملات ألعاب', d_en: 'Offers gifts or in-game currency',
     re: ["(i'?ll|i will|i can|let me|i could|ill) (give|buy|send|get|gift) (you|u) (some |free |a |\\d+ )?(robux|v-?bucks|vbucks|uc|gems|skins?|gift ?cards?|money|cash|battle ?pass|nitro|minecoins)"] },
+  { id: 'g_gift_az', cat: 'grooming', stage: 'gift', w: 0.35, lang: 'az',
+    d_ar: 'عرض هدايا أو عملات ألعاب (عربيزي)', d_en: 'Offers gifts or in-game currency (Arabizi)',
+    re: ["(a3tik|a36ik|a3teek|ba3tik|ba36ik|ba3teek|ashhanlik|ash7anlik|bashhanlik|bash7anlik|ashtarilik|bashtarilik|bahdeek)( lik| lk| lik)?\\s*\\S*\\s*(robux|robox|vbucks|v ?bucks|shedat|shdat|jawahir|skin|skinz|skins|gift ?card|cards?|floos|flooss|hadiya|nitro|battle ?pass|uc)"] },
   { id: 'g_meet_ar', cat: 'grooming', stage: 'meet', w: 0.55, lang: 'ar',
     d_ar: 'طلب لقاء على أرض الواقع', d_en: 'Requests a real-life meeting',
     re: [

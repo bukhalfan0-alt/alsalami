@@ -741,10 +741,41 @@
   }
 
   // Presentation screen (idea 2): a few big live tiles for a projector; refreshes itself.
+  // Labels + fix-hints for the pre-presentation readiness check (keyed by check id)
+  const READY = {
+    server: { ar: 'الخادم يعمل', en: 'Server running' },
+    dns: { ar: 'حماية الشبكة (DNS) تعمل', en: 'Network protection (DNS) running', hint: { ar: 'شغّل سكربت DNS على اللابتوب.', en: 'Run the DNS script on the laptop.' } },
+    blocklist: { ar: 'قائمة الحظر محمّلة', en: 'Blocklist loaded', hint: { ar: 'تأكد من ملف config/blocklist.txt.', en: 'Check config/blocklist.txt.' } },
+    children: { ar: 'يوجد طفل واحد على الأقل', en: 'At least one child', hint: { ar: 'أضف طفلاً من صفحة الأطفال.', en: 'Add a child from the Children page.' } },
+    demo: { ar: 'بيانات العرض مفعّلة', en: 'Demo data active', hint: { ar: 'فعّلها من الإعدادات ← وضع العرض قبل الشرح.', en: 'Enable it in Settings → Demo mode before presenting.' } },
+    ai: { ar: 'الذكاء الاصطناعي المحلي متصل', en: 'Local AI reachable', hint: { ar: 'اختياري — النظام يعمل بالقواعد بدونه.', en: 'Optional — rules engine works without it.' } },
+    feeds: { ar: 'قوائم التهديدات محدّثة', en: 'Threat feeds updated', hint: { ar: 'حدّثها من الشبكة ← حارس الشبكة.', en: 'Update from Network → Net guard.' } },
+    whisper: { ar: 'تحويل الصوت لنص (Whisper)', en: 'Speech-to-text (Whisper)', hint: { ar: 'اختياري — للاستماع المباشر.', en: 'Optional — for live listening.' } },
+    image_model: { ar: 'نموذج فحص الصور', en: 'Image-check model', hint: { ar: 'اختياري — يحتاج نموذجاً محلياً.', en: 'Optional — needs a local model.' } },
+    deepfake_model: { ar: 'كاشف التزييف الصوتي', en: 'Deepfake detector', hint: { ar: 'اختياري — يحتاج نموذجاً محلياً.', en: 'Optional — needs a local model.' } },
+    push: { ar: 'إشعارات الجوال', en: 'Phone notifications', hint: { ar: 'اختياري — اربط تيليجرام أو ntfy.', en: 'Optional — connect Telegram or ntfy.' } },
+  };
+  async function readinessCard() {
+    const P = (ar, en) => (S.lang === 'ar' ? ar : en);
+    let r;
+    try { r = await api('GET', '/api/readiness'); } catch { return null; }
+    const mark = { ok: '✓', warn: '○', todo: '!' };
+    const row = (c) => el('li', { class: 'ready-row sev-' + c.severity },
+      el('span', { class: 'ready-mark' }, mark[c.severity]),
+      el('div', {}, el('b', {}, P(READY[c.id]?.ar || c.id, READY[c.id]?.en || c.id)),
+        !c.ok && READY[c.id]?.hint ? el('div', { class: 'muted small' }, L(READY[c.id].hint)) : null));
+    const head = r.ready
+      ? el('div', { class: 'ready-banner ok' }, ic('check', 18), ' ', P('جاهز للعرض', 'Ready to present'))
+      : el('div', { class: 'ready-banner warn' }, ic('alert', 18), ' ', P(`ينقصك ${r.todo} عنصر أساسي`, `${r.todo} required item(s) missing`));
+    return card(P('فحص الجاهزية قبل العرض', 'Pre-presentation readiness'), head,
+      el('ul', { class: 'ready-list' }, r.checks.map(row)),
+      el('p', { class: 'muted small' }, P('الإصدار ' + r.version + ' · العناصر الاختيارية (○) لا تمنع العرض.', 'Version ' + r.version + ' · optional items (○) do not block the demo.')));
+  }
+
   async function viewPresent() {
     const P = (ar, en) => (S.lang === 'ar' ? ar : en);
-    let m = {}; let dash = {};
-    try { [m, dash] = await Promise.all([api('GET', '/api/impact'), api('GET', '/api/dashboard')]); } catch { /* empty */ }
+    let m = {}; let dash = {}; let ready = null;
+    try { [m, dash, ready] = await Promise.all([api('GET', '/api/impact'), api('GET', '/api/dashboard'), readinessCard()]); } catch { /* empty */ }
     const pct = (x) => (x == null ? '—' : Math.round(x * 100) + '%');
     const open = dash.totals?.open || 0;
     const big = (icn, val, label, cls) => el('div', { class: 'big-tile' + (cls ? ' ' + cls : '') },
@@ -763,7 +794,7 @@
       el('div', { class: 'present-head' }, el('span', { class: 'logo-dot' }, 'أمان'),
         el('h1', {}, P('مركز حماية العائلة — مباشر', 'Family protection center — live')),
         el('span', { class: 'live-dot' }, '● ', P('مباشر', 'live'))),
-      grid);
+      grid, ready);
   }
 
   // Decision log (idea 4): proof the human decides — the parent actions from the audit trail.

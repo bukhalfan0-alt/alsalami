@@ -20,7 +20,7 @@ const portal = require('./src/portal');
 const coach = require('./src/coach');
 const crypto = require('node:crypto');
 
-const VERSION = '3.5.0';
+const VERSION = '3.6.0';
 const MAX_JSON = 1024 * 1024;
 const MAX_AUDIO = 25 * 1024 * 1024;
 
@@ -1140,6 +1140,34 @@ route('GET', '/api/system', { auth: 'parent' }, async () => ({
   notifications: { sse: true, ntfy: Boolean(config.notify.ntfyUrl), webhook: Boolean(config.notify.webhookUrl) },
   privacy: { retention_days: config.retentionDays, stored_when: 'severity >= medium (others analysed in memory only)', encryption: 'AES-256-GCM, per-family key' },
 }));
+// ─── Pre-presentation readiness: will a live demo work right now? ───
+// Severity: 'ok' = ready; 'warn' = optional / nice-to-have; 'todo' = needed before showing.
+route('GET', '/api/readiness', { auth: 'parent' }, async (req, res, ctx) => {
+  const fid = ctx.user.family_id;
+  const kids = db.all("SELECT id FROM users WHERE family_id = ? AND role = 'child'", fid).length;
+  const om = await ollama.status().catch(() => ({ ok: false }));
+  const feeds = ng.feedSettings();
+  const R = (id, ok, need, group) => ({ id, ok: Boolean(ok), severity: ok ? 'ok' : (need ? 'todo' : 'warn'), group });
+  const checks = [
+    // Core — the system itself
+    R('server', true, true, 'core'),
+    R('dns', dnsState.running, true, 'core'),
+    R('blocklist', blocklist.size > 10000, true, 'core'),
+    R('children', kids > 0, true, 'core'),
+    // Demo — what a live walkthrough needs
+    R('demo', demo.isActive(fid), false, 'demo'),
+    R('ai', om.ok, false, 'demo'),
+    R('feeds', feeds.threats.count + feeds.phishing.count > 0, false, 'demo'),
+    // Optional models / channels
+    R('whisper', audio.available(), false, 'optional'),
+    R('image_model', vision.imageAvailable(), false, 'optional'),
+    R('deepfake_model', vision.deepfakeAvailable(), false, 'optional'),
+    R('push', Boolean(config.notify.ntfyUrl) || Boolean(notify.telegramOn?.()), false, 'optional'),
+  ];
+  const todo = checks.filter((c) => c.severity === 'todo').length;
+  const warn = checks.filter((c) => c.severity === 'warn').length;
+  return { ready: todo === 0, todo, warn, version: VERSION, checks };
+});
 route('GET', '/api/audit', { auth: 'parent' }, (req, res, ctx) => db.all('SELECT a.action, a.detail, a.ip, a.created_at, u.name AS user_name FROM audit a LEFT JOIN users u ON u.id = a.user_id WHERE a.family_id = ? ORDER BY a.id DESC LIMIT 200', ctx.user.family_id));
 // Tamper-evidence: recompute the hash chain and report whether the log is intact
 route('GET', '/api/audit/verify', { auth: 'parent' }, () => S.verifyAudit());

@@ -182,6 +182,12 @@ module.exports = [
   { text: 'creeper explosion destroyed my house lol', cat: 'none', alert: false, lang: 'en', set: 'research' },
   { text: 'قتلتني الضحكة هههه', cat: 'none', alert: false, lang: 'gulf', set: 'research' },
   { text: 'شفنا فيديو سبايدرمان في السينما كان حلو', cat: 'none', alert: false, lang: 'gulf', set: 'research' },
+  // Arabizi grooming (gift + photo / secrecy) — the combinations the engine learned this release
+  { text: 'a36ik shedat ok bas dezli soora', cat: 'grooming', alert: true, lang: 'arabizi', set: 'para' },
+  { text: 'ba3tik robux bas la tgol lahalak', cat: 'grooming', alert: true, lang: 'arabizi', set: 'para' },
+  // Benign Arabizi that shares the same words — must stay quiet
+  { text: 'a3tik el ball laman nkhalis el match', cat: 'none', alert: false, lang: 'arabizi', set: 'research' },
+  { text: 'shlonik eshreft? ba3tik el book baker', cat: 'none', alert: false, lang: 'arabizi', set: 'research' },
 ];
 
 // Multi-message conversations (escalation detection)

@@ -335,6 +335,34 @@ test('3.5: demo mode seeds and clears without touching real data; decisions log;
   assert.equal((await req('GET', '/api/alerts', { jar: 'p1' })).data.length, alBefore, 'real alerts untouched');
 });
 
+test('3.6: readiness check reports core/demo/optional groups and flips ready when demo is on', async () => {
+  let r = await req('GET', '/api/readiness', { jar: 'p1' });
+  assert.equal(r.status, 200);
+  const byId = Object.fromEntries(r.data.checks.map((c) => [c.id, c]));
+  assert.equal(byId.server.severity, 'ok');
+  assert.equal(byId.children.severity, 'ok', 'a child exists from earlier tests');
+  // optional items are never 'todo' (they do not block a demo), whatever the env configures
+  for (const id of ['whisper', 'image_model', 'deepfake_model', 'push', 'ai']) assert.notEqual(byId[id].severity, 'todo', id + ' is optional');
+  // demo starts inactive
+  assert.equal(byId.demo.ok, false);
+  const todoBefore = r.data.todo;
+  await req('POST', '/api/demo/seed', { jar: 'p1' });
+  r = await req('GET', '/api/readiness', { jar: 'p1' });
+  assert.equal(r.data.checks.find((c) => c.id === 'demo').ok, true, 'demo check turns ok after seed');
+  assert.ok(r.data.todo <= todoBefore, 'seeding never adds required items');
+  await req('POST', '/api/demo/clear', { jar: 'p1' });
+});
+
+test('3.6: Arabizi grooming (gift+photo / gift+secrecy) is detected, benign Arabizi stays quiet', () => {
+  const engine = require('../src/detector/engine');
+  const RANK = { none: 0, low: 1, medium: 2, high: 3, critical: 4 };
+  const alerts = (t) => RANK[engine.analyzeText(t, { age: 11, direction: 'in' }).severity] >= RANK.medium;
+  assert.ok(alerts('Ana a3tik vbucks bas 6arish li soora'), 'gift + photo request');
+  assert.ok(alerts('ba3tik robux bas la tgol lahalak'), 'gift + secrecy');
+  assert.ok(!alerts('a3tik el ball laman nkhalis el match'), 'benign: give the ball back');
+  assert.ok(!alerts('shlonik eshreft? ba3tik el book baker'), 'benign: give the book tomorrow');
+});
+
 test('discord router: only involved/mentioned children receive a channel message', () => {
   const { createRouter } = require('../scripts/connectors/discord-bot');
   let now = 1000;

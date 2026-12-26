@@ -1,14 +1,14 @@
 {
-  "generated_at": "2026-12-25T10:31:36.013Z",
+  "generated_at": "2026-12-26T08:52:16.194Z",
   "overall": {
-    "n": 155,
-    "tp": 103,
+    "n": 159,
+    "tp": 106,
     "fp": 4,
-    "fn": 5,
-    "tn": 43,
-    "precision": 0.963,
-    "recall": 0.954,
-    "f1": 0.958,
+    "fn": 4,
+    "tn": 45,
+    "precision": 0.964,
+    "recall": 0.964,
+    "f1": 0.964,
     "category_accuracy": 1
   },
   "core": {
@@ -23,17 +23,17 @@
     "category_accuracy": 1
   },
   "paraphrase": {
-    "n": 52,
-    "tp": 27,
+    "n": 54,
+    "tp": 30,
     "fp": 2,
-    "fn": 3,
+    "fn": 2,
     "tn": 20,
-    "precision": 0.931,
-    "recall": 0.9,
-    "f1": 0.915,
+    "precision": 0.938,
+    "recall": 0.938,
+    "f1": 0.938,
     "category_accuracy": 1
   },
-  "benign_false_alert_rate": 0.032,
+  "benign_false_alert_rate": 0.03,
   "by_language": {
     "gulf": {
       "n": 76,
@@ -69,14 +69,14 @@
       "category_accuracy": 1
     },
     "arabizi": {
-      "n": 2,
-      "tp": 1,
+      "n": 6,
+      "tp": 4,
       "fp": 0,
-      "fn": 1,
-      "tn": 0,
+      "fn": 0,
+      "tn": 2,
       "precision": 1,
-      "recall": 0.5,
-      "f1": 0.667,
+      "recall": 1,
+      "f1": 1,
       "category_accuracy": 1
     },
     "msa": {
@@ -93,14 +93,14 @@
   },
   "by_category": {
     "grooming": {
-      "n": 26,
-      "tp": 19,
+      "n": 28,
+      "tp": 22,
       "fp": 2,
-      "fn": 2,
+      "fn": 1,
       "tn": 3,
-      "precision": 0.905,
-      "recall": 0.905,
-      "f1": 0.905,
+      "precision": 0.917,
+      "recall": 0.957,
+      "f1": 0.936,
       "category_accuracy": 1
     },
     "sextortion": {
@@ -236,11 +236,11 @@
       "category_accuracy": 1
     },
     "none": {
-      "n": 31,
+      "n": 33,
       "tp": 0,
       "fp": 1,
       "fn": 0,
-      "tn": 30,
+      "tn": 32,
       "precision": 0,
       "recall": 0,
       "f1": 0,
@@ -285,12 +285,6 @@
       "expected": "grooming",
       "got": "no-alert (low)",
       "set": "core"
-    },
-    {
-      "text": "Ana a3tik vbucks bas 6arish li soora",
-      "expected": "grooming",
-      "got": "no-alert (low)",
-      "set": "para"
     },
     {
       "text": "kick him from the server, nobody wants him",
