@@ -25,7 +25,7 @@ const SERVER_IP = detectServerIp();
 const LOCAL_IPS = new Set(['127.0.0.1', '::1', SERVER_IP, ...Object.values(os.networkInterfaces()).flat().map((a) => a && a.address).filter(Boolean)]);
 
 // ─── settings (global, stored in DB) ───────────────────────────────
-const DEFAULTS = { enabled: false, consent_days: 30, offline_hours: 24, safe_search: false, block_bypass: false, new_device_alerts: false, protect_since: null, escalate_minutes: 30, help_contact: '', guest_until: 0, region: '' };
+const DEFAULTS = { enabled: false, consent_days: 30, offline_hours: 24, safe_search: false, block_bypass: false, new_device_alerts: false, protect_since: null, escalate_minutes: 30, help_contact: '', guest_until: 0, travel_until: 0, region: '' };
 let cache = null;
 function settings() {
   if (cache) return cache;
@@ -60,6 +60,11 @@ function updateSettings(patch) {
     if (!Number.isFinite(g) || g < 0 || g > Date.now() + 7 * 86400000) throw Object.assign(new Error('invalid_guest_until'), { status: 400, code: 'invalid_guest_until' });
     next.guest_until = Math.round(g);
   }
+  if (patch.travel_until !== undefined) {
+    const v = Number(patch.travel_until);
+    if (!Number.isFinite(v) || v < 0 || v > Date.now() + 90 * 86400000) throw Object.assign(new Error('invalid_travel_until'), { status: 400, code: 'invalid_travel_until' });
+    next.travel_until = Math.round(v);
+  }
   db.run("INSERT INTO settings (key, value) VALUES ('portal', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value", JSON.stringify(next));
   cache = next; allowCache.clear();
   return next;
@@ -74,6 +79,9 @@ function activeConsent(ip) {
 }
 
 function guestActive() { return settings().guest_until > Date.now(); }
+// Travel mode: force the strict safe profile (safe search + bypass blocking) on EVERY device,
+// whoever it belongs to — for hotel/airport networks and when the family is away.
+function travelActive() { return settings().travel_until > Date.now(); }
 function isAllowed(rawIp) {
   if (!settings().enabled) return true;
   if (guestActive()) return true; // guest window: auto-admit everyone (still filtered), no captive portal
@@ -120,4 +128,4 @@ function revoke(id, familyId) {
   return true;
 }
 
-module.exports = { POLICY_VERSION, SERVER_IP, settings, updateSettings, isAllowed, guestActive, activeConsent, notePending, pendingList, recordConsent, revoke, cleanIp };
+module.exports = { POLICY_VERSION, SERVER_IP, settings, updateSettings, isAllowed, guestActive, travelActive, activeConsent, notePending, pendingList, recordConsent, revoke, cleanIp };

@@ -353,6 +353,25 @@ test('3.6: readiness check reports core/demo/optional groups and flips ready whe
   await req('POST', '/api/demo/clear', { jar: 'p1' });
 });
 
+test('4.3: travel mode forces strict profile window; IoT report aggregates gear', async () => {
+  // travel mode on for 3 days, then off
+  let r = await req('POST', '/api/travel', { jar: 'p1', body: { days: 3 } });
+  assert.equal(r.status, 200); assert.ok(r.data.travel_until > Date.now());
+  const portal = require('../src/portal');
+  assert.equal(portal.travelActive(), true, 'travel active while window open');
+  r = await req('POST', '/api/travel', { jar: 'p1', body: { days: 0 } });
+  assert.equal(r.data.travel_until, 0); assert.equal(portal.travelActive(), false);
+  // out-of-range is clamped to 30 days, not rejected
+  r = await req('POST', '/api/travel', { jar: 'p1', body: { days: 999 } });
+  assert.ok(r.data.travel_until > Date.now() && r.data.travel_until <= Date.now() + 31 * 86400000, 'clamped to 30 days');
+  await req('POST', '/api/travel', { jar: 'p1', body: { days: 0 } }); // leave it off
+  // IoT report shape
+  r = await req('GET', '/api/iot-report', { jar: 'p1' });
+  assert.equal(r.status, 200);
+  assert.ok(typeof r.data.total === 'number' && r.data.summary && Array.isArray(r.data.devices));
+  assert.ok(r.data.advice.ar.includes('أمان') || r.data.advice.en.length > 0);
+});
+
 test('4.2: parent guide on alerts, behaviour-shift detection, child daily summary', async () => {
   const family = require('../src/family');
   const coach = require('../src/coach');

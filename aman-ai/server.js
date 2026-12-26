@@ -22,7 +22,7 @@ const portal = require('./src/portal');
 const coach = require('./src/coach');
 const crypto = require('node:crypto');
 
-const VERSION = '4.2.0';
+const VERSION = '4.3.0';
 const MAX_JSON = 1024 * 1024;
 const MAX_AUDIO = 25 * 1024 * 1024;
 
@@ -976,6 +976,29 @@ route('GET', '/api/security', { auth: 'parent' }, async (req, res, ctx) => {
   const score = Math.round(100 * checks.filter((c) => c.ok).reduce((a, c) => a + c.weight, 0) / max);
   return { score, checks, counts: { devices: list.length, gear: gear.length, risky: risky.length, unnamed: unnamed.length, kid_devices: kidDevices } };
 });
+// ─── Smart-device security report (idea 8): consolidated view of cameras/APs/switches/IoT ───
+// Alerts only — AMAN never tries passwords or logs into a device. Firmware age, open ports, risks.
+route('GET', '/api/iot-report', { auth: 'parent' }, () => {
+  const gear = lan.clients().filter((c) => c.grp === 'infra');
+  const now = Date.now();
+  const devices = gear.map((g) => {
+    const fw = db.get('SELECT fw_checked FROM lan_clients WHERE ip = ?', g.ip)?.fw_checked || null;
+    const fwDays = fw ? Math.floor((now - fw) / 86400000) : null;
+    return { ip: g.ip, name: g.name || g.hostname || g.ip, vendor: g.vendor || null, kind: g.infra_kind || 'iot',
+      online: g.online, ports: g.ports, risks: g.risks || [],
+      needs_fw: ng.needsFw(g.infra_kind), fw_days: fwDays, fw_stale: ng.needsFw(g.infra_kind) && (!fw || now - fw > ng.FW_DAYS * 86400000) };
+  });
+  const risky = devices.filter((d) => d.risks.length || d.fw_stale);
+  return {
+    generated_at: now, total: devices.length,
+    summary: { risky: risky.length, cameras: devices.filter((d) => d.kind === 'camera').length, fw_stale: devices.filter((d) => d.fw_stale).length, open_ports: devices.filter((d) => d.ports.length).length },
+    devices,
+    advice: {
+      ar: 'ضع الكاميرات والأجهزة الذكية على شبكة ضيوف/IoT منفصلة في الراوتر، غيّر كلمات السر الافتراضية، وأطفئ المنافذ غير المستخدمة. أمان ينبّه فقط — لا يجرّب كلمات سر ولا يدخل الأجهزة.',
+      en: 'Put cameras and smart devices on a separate guest/IoT network in the router, change default passwords, and turn off unused ports. AMAN only alerts — it never tries passwords or logs into devices.',
+    },
+  };
+});
 // ─── Family rules per child: bedtime, blocked apps/games, daily game limit; time online ───
 route('GET', '/api/apps', { auth: 'parent' }, () => apps.view());
 route('GET', '/api/controls', { auth: 'parent' }, (req, res, ctx) => {
@@ -1517,6 +1540,15 @@ route('POST', '/api/guest', { auth: 'parent' }, async (req, res, ctx) => {
   S.audit(ctx.user.family_id, ctx.user.id, hours > 0 ? 'guest_on' : 'guest_off', String(hours), ctx.ip);
   return { ok: true, guest_until: until };
 });
+// Travel mode (idea 9): force the strict safe profile on every device for N days (hotel/airport, away).
+route('POST', '/api/travel', { auth: 'parent' }, async (req, res, ctx) => {
+  const b = await readJson(req);
+  const days = Math.max(0, Math.min(30, Number(b.days) || 0));
+  const until = days > 0 ? Date.now() + days * 86400000 : 0;
+  portal.updateSettings({ travel_until: until });
+  S.audit(ctx.user.family_id, ctx.user.id, days > 0 ? 'travel_on' : 'travel_off', String(days), ctx.ip);
+  return { ok: true, travel_until: until };
+});
 route('POST', '/api/consents/exempt', { auth: 'parent' }, async (req, res, ctx) => {
   const b = await readJson(req);
   const ip = str(b.ip, 'ip', { max: 45 });
@@ -1880,9 +1912,10 @@ async function start(opts = {}) {
           if (cv) return cv;
           if (v.blocked) return v;
           controls.noteUsage(ip, domain);
-          // Guest mode: an unassigned (visitor) device gets a strict safe profile — safe search and
-          // bypass-blocking forced on — even if the home's base settings leave them off.
-          const prof = (portal.guestActive() && !dev && !exempt) ? { ...portal.settings(), safe_search: true, block_bypass: true } : portal.settings();
+          // Guest mode: an unassigned (visitor) device gets a strict safe profile. Travel mode:
+          // the strict profile is forced on EVERY non-exempt device (hotel/airport, family away).
+          const strict = !exempt && (portal.travelActive() || (portal.guestActive() && !dev));
+          const prof = strict ? { ...portal.settings(), safe_search: true, block_bypass: true } : portal.settings();
           return lan.protectVerdict(domain, prof) || v;
         },
         resolveName,

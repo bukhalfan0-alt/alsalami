@@ -1305,8 +1305,27 @@
   }
 
   // ─── network ─────────────────────────────────────────────────
+  // Smart-device security report (idea 8): cameras / APs / switches / IoT, risks and firmware age.
+  async function iotCard() {
+    const P = (ar, en) => (S.lang === 'ar' ? ar : en);
+    let r; try { r = await api('GET', '/api/iot-report'); } catch { return null; }
+    if (!r.total) return null;
+    const K = { camera: ['كاميرا', 'Camera'], ap: ['نقطة وصول', 'Access point'], switch: ['سويتش', 'Switch'], nas: ['تخزين', 'Storage'], iot: ['جهاز ذكي', 'Smart device'] };
+    const row = (d) => el('li', { class: 'iot-row' + (d.risks.length || d.fw_stale ? ' risk' : '') },
+      el('span', { class: 'iot-dot ' + (d.risks.length || d.fw_stale ? 'warn' : (d.online ? 'ok' : 'idle')) }),
+      el('div', {}, el('b', {}, d.name), el('span', { class: 'muted small' }, ' · ' + L({ ar: K[d.kind]?.[0] || 'جهاز', en: K[d.kind]?.[1] || 'device' }) + (d.vendor ? ' · ' + d.vendor : '')),
+        d.risks.length ? el('div', { class: 'warn small' }, d.risks.map((x) => L(x) || x.id || x).join(' · ')) : null,
+        d.fw_stale ? el('div', { class: 'warn small' }, P('قد يحتاج تحديث (آخر فحص ' + (d.fw_days == null ? 'غير معروف' : 'قبل ' + d.fw_days + ' يوم') + ')', 'May need an update (last checked ' + (d.fw_days == null ? 'never' : d.fw_days + ' days ago') + ')')) : null));
+    return icard('wifi', P('تقرير أمان الأجهزة الذكية', 'Smart-device security report'),
+      el('p', { class: 'muted small' }, L(r.advice)),
+      el('div', { class: 'row gap wrap iot-sum' },
+        el('span', { class: 'chip' }, P('الأجهزة', 'Devices') + ': ' + r.total),
+        el('span', { class: 'chip' + (r.summary.risky ? ' chip-warn' : '') }, P('تحتاج انتباه', 'Need attention') + ': ' + r.summary.risky),
+        el('span', { class: 'chip' }, P('كاميرات', 'Cameras') + ': ' + r.summary.cameras)),
+      el('ul', { class: 'iot-list' }, r.devices.map(row)));
+  }
   async function viewNetwork() {
-    const [n, cons, ngd] = await Promise.all([api('GET', '/api/network'), api('GET', '/api/consents'), api('GET', '/api/netguard').catch(() => null)]);
+    const [n, cons, ngd, iot] = await Promise.all([api('GET', '/api/network'), api('GET', '/api/consents'), api('GET', '/api/netguard').catch(() => null), iotCard()]);
     const domain = el('input', { placeholder: 'example.com', dir: 'ltr' });
     const checkOut = el('span');
     const ruleDomain = el('input', { placeholder: 'example.com', dir: 'ltr' });
@@ -1316,6 +1335,7 @@
       protectCard(n.protect),
       routerCard(n.protect),
       ngd ? netguardCard(ngd) : null,
+      iot,
       icard('globe', t('away_title'), el('p', { class: 'muted small' }, t('away_help')),
         el('ol', { class: 'steps small' }, el('li', {}, t('away_s1'), ' ', el('code', { class: 'mono', dir: 'ltr' }, 'sudo bash ~/aman-ai/deploy/enable-away.sh')), el('li', {}, t('away_s2')), el('li', {}, t('away_s3')))),
       portalCard(cons),
@@ -1839,6 +1859,16 @@
       el('div', { class: 'row gap wrap' },
         [2, 4, 8].map((h) => btn(h + ' ' + t('hours_short'), () => setGuest(h), 'btn btn-sm' + (gActive ? ' btn-ghost' : ' btn-primary'))),
         gActive ? btn(t('guest_stop'), () => setGuest(0), 'btn btn-sm btn-primary', 'x') : null));
+    const tUntil = sys.portal.travel_until || 0;
+    const tActive = tUntil > Date.now();
+    const tLeftD = tActive ? Math.max(1, Math.round((tUntil - Date.now()) / 86400000)) : 0;
+    const setTravel = async (days) => { try { await api('POST', '/api/travel', { days }); toast(t('saved'), 'ok'); render(); } catch (e) { toast(errMsg(e), 'warn'); } };
+    const travelCard = icard('wifi', t('travel_title'),
+      el('p', { class: 'muted small' }, t('travel_help')),
+      tActive ? el('p', { class: 'ok' }, '🟢 ' + t('travel_on').replace('{d}', tLeftD)) : null,
+      el('div', { class: 'row gap wrap' },
+        [1, 3, 7].map((d) => btn(d + ' ' + t('days'), () => setTravel(d), 'btn btn-sm' + (tActive ? ' btn-ghost' : ' btn-primary'))),
+        tActive ? btn(t('guest_stop'), () => setTravel(0), 'btn btn-sm btn-primary', 'x') : null));
     const demoState = await api('GET', '/api/demo').catch(() => ({ active: false }));
     const demoCard = icard('radar', t('demo_title'),
       el('p', { class: 'muted small' }, t('demo_help')),
@@ -1869,7 +1899,7 @@
     return el('div', { class: 'stack' },
       card(t('admit_title'), admitChoice(portalNow, false)),
       el('div', { class: 'grid-2' }, soundCard(), escCard),
-      guestCard,
+      el('div', { class: 'grid-2' }, guestCard, travelCard),
       el('div', { class: 'grid-2' }, demoCard, reliabilityCard),
       el('div', { class: 'grid-2' }, telegramCard(tg), screenCard(scr)),
       card(t('system_status'), el('div', { class: 'kv-grid' },
