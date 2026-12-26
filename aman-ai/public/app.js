@@ -696,6 +696,27 @@
         law(P('حقوق الطفل (قانون وديمة)', "Child Rights (Wadeema's Law)"), P('الحماية مشروحة للطفل حسب عمره، وله زر استغاثة وزر "أبغى أتكلم".', 'Protection is explained to the child by age; the child has an SOS and an "I want to talk" button.')),
         law(P('تشفير التطبيقات', 'App encryption'), P('لا يُكسر تشفير واتساب/سناب ولا تُتجاوز صلاحيات النظام إطلاقاً.', 'WhatsApp/Snap encryption is never broken and OS permissions are never bypassed.')))));
 
+    // Accreditation / standards readiness (idea 4) — self-assessment, honestly labelled as not yet certified
+    const std = (name, how) => el('tr', {}, el('th', {}, name), el('td', {}, how));
+    const accreditation = el('section', { class: 'card' }, el('h3', {}, ic('shield', 18), ' ', P('الجاهزية للمعايير والاعتماد', 'Standards & accreditation readiness')),
+      el('p', { class: 'muted small' }, P('تقييم ذاتي للجاهزية — ليس شهادة اعتماد. يوضّح انسجام التصميم مع المعايير الرئيسية استعداداً لمراجعة جهة مختصة.', 'A self-assessment of readiness — not a certificate. It shows how the design aligns with key standards, ready for review by a competent body.')),
+      el('table', { class: 'inc-table' }, el('tbody', {},
+        std(P('حماية البيانات (قانون الإمارات PDPL)', 'Data protection (UAE PDPL)'), P('تقليل البيانات، التشفير، الاحتفاظ المحدود، والمعالجة محلياً.', 'Data minimisation, encryption, limited retention, local processing.')),
+        std(P('أمن المعلومات (ISO 27001 / NESA)', 'Information security (ISO 27001 / NESA)'), P('تشفير عند التخزين، سجل تدقيق مختوم، صلاحيات حسب الدور.', 'Encryption at rest, a tamper-evident audit log, role-based access.')),
+        std(P('سلامة الطفل الرقمية', 'Child digital safety'), P('شفافية مع الطفل، موافقة ظاهرة، وقرار بشري دائماً.', 'Transparency with the child, visible consent, always a human decision.')),
+        std(P('إمكانية التدقiق', 'Auditability'), P('سجل قرارات وبلاغات موقّعة زمنياً قابلة للتحقق.', 'A verifiable, time-stamped decision and incident log.')))));
+
+    // Cost & impact model (idea 3) — illustrative, clearly labelled as an estimate
+    const costRow = (k, v) => el('div', { class: 'kv' }, el('span', { class: 'muted' }, k), el('strong', {}, v));
+    const costImpact = card(P('التكلفة والأثر (نموذج تقديري)', 'Cost & impact (illustrative model)'),
+      el('p', { class: 'muted small' }, P('أرقام تقديرية للتوضيح فقط — تعتمد النشر على أجهزة متوفرة في المنزل (جهاز صغير أو راوتر)، بدون اشتراكات سحابية لأن كل المعالجة محلية.', 'Illustrative figures only — deployment reuses hardware already in the home (a small box or the router), with no cloud subscriptions since all processing is local.')),
+      el('div', { class: 'kv-grid' },
+        costRow(P('تكلفة لكل منزل (جهاز + إعداد)', 'Per-home (device + setup)'), P('~ منخفضة؛ تُعيد استخدام جهاز موجود', '~ low; reuses an existing device')),
+        costRow(P('تكلفة تشغيل شهرية', 'Monthly running cost'), P('≈ 0 (لا سحابة، لا اشتراك)', '≈ 0 (no cloud, no subscription)')),
+        costRow(P('البيانات الخارجة', 'Data leaving the home'), P('لا شيء', 'None')),
+        costRow(P('الأثر المتوقع', 'Expected impact'), P('حجب المحتوى الضار + كشف مبكر للاستدراج والتنمر', 'Harmful-content blocking + early grooming/bullying detection'))),
+      el('p', { class: 'muted small' }, P('التوسّع لعدد منازل N يضرب التكلفة الخطية تقريباً بـ N، بدون تكلفة سحابية مركزية.', 'Scaling to N homes multiplies the roughly-linear cost by N, with no central cloud cost.')));
+
     const notDo = card(P('ما لا يفعله النظام عمداً', 'What the system deliberately does not do'),
       el('ul', { class: 'reasons' }, [
         P('لا تسجيل صوت خفيّ على أجهزة الأطفال.', 'No covert audio recording on children\u2019s devices.'),
@@ -709,6 +730,15 @@
         const data = await api('GET', '/api/impact/study');
         const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
         const a = el('a', { href: URL.createObjectURL(blob), download: 'aman-study.json' });
+        document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+        toast(t('saved'), 'ok');
+      } catch (e) { toast(errMsg(e), 'warn'); }
+    };
+    const agencyExport = async () => {
+      try {
+        const data = await api('GET', '/api/export/agency');
+        const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
+        const a = el('a', { href: URL.createObjectURL(blob), download: 'aman-agency-bundle.json' });
         document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 4000);
         toast(t('saved'), 'ok');
       } catch (e) { toast(errMsg(e), 'warn'); }
@@ -733,6 +763,7 @@
     return el('div', { class: 'stack pitch' },
       el('div', { class: 'row gap wrap no-print' },
         btn(P('تصدير دراسة مجهّلة (JSON)', 'Export anonymized study (JSON)'), study, 'btn btn-ghost', 'download'),
+        btn(P('حزمة للجهات (JSON)', 'Agency bundle (JSON)'), agencyExport, 'btn btn-ghost', 'download'),
         btn(t('print') + ' / PDF', () => window.print(), 'btn btn-primary', 'printer')),
       el('section', { class: 'card pitch-head' }, el('h2', {}, ic('shield', 22), ' ', P('أمان — مؤشر الأثر والمقترح', 'AMAN — impact & proposal')),
         el('p', { class: 'muted' }, P('أرقام فعلية من التجربة المنزلية الحالية. البيانات التفصيلية تبقى داخل المنزل؛ هذه الصفحة تعرض مجاميع فقط.', 'Live figures from the current home pilot. Detailed data stays in the home; this page shows aggregates only.'))),
@@ -740,7 +771,7 @@
         btn(P('سجل القرارات', 'Decision log'), () => go('#/decisions'), 'btn btn-ghost', 'list'),
         btn(P('وضع المدرسة', 'School mode'), () => go('#/school'), 'btn btn-ghost', 'home')),
       card(P('مؤشرات الأثر', 'Impact metrics'), kpis),
-      nationalBox, roadmap, compliance, notDo);
+      nationalBox, roadmap, costImpact, compliance, accreditation, notDo);
   }
 
   // Presentation screen (idea 2): a few big live tiles for a projector; refreshes itself.

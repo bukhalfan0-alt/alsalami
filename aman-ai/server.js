@@ -22,7 +22,7 @@ const portal = require('./src/portal');
 const coach = require('./src/coach');
 const crypto = require('node:crypto');
 
-const VERSION = '4.3.0';
+const VERSION = '4.4.0';
 const MAX_JSON = 1024 * 1024;
 const MAX_AUDIO = 25 * 1024 * 1024;
 
@@ -462,6 +462,34 @@ route('GET', '/api/impact/national', { auth: 'parent' }, (req, res, ctx) => {
     note_ar: 'نموذج توضيحي: الأرقام من منزلك فقط كعيّنة واحدة. عند التوسّع تُجمَّع بيانات المنازل المشارِكة (مجهّلة بالكامل) في خريطة حرارية وطنية بدون أي هوية.',
     note_en: 'Concept view: numbers are from your home only, as a single sample. At scale, opted-in homes contribute fully-anonymized counts into a national heat map with no identities.',
     threat_index: cats, total_alerts: m.alerts_total || 0, serious: (sev.critical || 0) + (sev.high || 0),
+  };
+});
+
+// ─── Agency integration export (idea 2): a standardized, fully-anonymized aggregate bundle ───
+// A stable schema a competent authority could ingest. Counts only — no names, IPs, devices or
+// message content ever. The home stays in control: this is produced on demand, nothing is pushed.
+route('GET', '/api/export/agency', { auth: 'parent' }, (req, res, ctx) => {
+  const fid = ctx.user.family_id;
+  const m = impactMetrics(fid);
+  const cats = {};
+  for (const r of db.all("SELECT category, COUNT(*) n FROM alerts WHERE family_id = ? AND source != 'dns' GROUP BY category", fid)) cats[r.category] = r.n;
+  S.audit(fid, ctx.user.id, 'agency_export', null, ctx.ip);
+  return {
+    schema: 'aman.agency.v1', schema_version: 1, generated_at: new Date().toISOString(), app_version: VERSION,
+    producer: 'AMAN home pilot', region: portal.settings().region || null,
+    contains_personal_data: false,
+    notice_ar: 'حزمة مجاميع مجهّلة أُنشئت محلياً وبطلب يدوي. لا تحتوي أسماء أو عناوين أو محتوى محادثات. لم تُرسل تلقائياً لأي جهة.',
+    notice_en: 'A locally-produced, manually-requested anonymized aggregate bundle. Contains no names, addresses or message content. Not sent to any party automatically.',
+    period: { days_active: m.days_active || 0 },
+    aggregates: {
+      homes: 1, children_protected: m.children || 0,
+      devices: { seen: m.devices_seen || 0, protected: m.devices_protected || 0, coverage: m.coverage ?? null },
+      alerts: { total: m.alerts_total || 0, resolved: m.resolved || 0, escalated: m.escalations || 0, by_severity: m.alerts_by_severity || {}, by_category: cats },
+      detection: { precision: m.precision ?? null, true_positive: m.true_positive || 0, false_positive: m.false_positive || 0 },
+      response: { median_ms: m.median_response_ms ?? null },
+      network: { messages_analysed: m.analyzed || 0, sites_blocked: m.dns_blocked || 0 },
+    },
+    integrity: S.verifyAudit(),
   };
 });
 

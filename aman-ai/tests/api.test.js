@@ -353,6 +353,18 @@ test('3.6: readiness check reports core/demo/optional groups and flips ready whe
   await req('POST', '/api/demo/clear', { jar: 'p1' });
 });
 
+test('4.4: agency export is a stable anonymized bundle with no personal data', async () => {
+  const r = await req('GET', '/api/export/agency', { jar: 'p1' });
+  assert.equal(r.status, 200);
+  assert.equal(r.data.schema, 'aman.agency.v1');
+  assert.equal(r.data.contains_personal_data, false);
+  assert.ok(r.data.aggregates && r.data.aggregates.alerts && r.data.aggregates.detection, 'aggregates present');
+  // no PII-shaped keys anywhere in the serialized bundle (counts like messages_analysed are fine)
+  const blob = JSON.stringify(r.data);
+  assert.ok(!/"(name|email|ip|username|child_name|excerpt|note)"\s*:/i.test(blob), 'no personal keys in bundle');
+  assert.ok(r.data.integrity && typeof r.data.integrity.ok === 'boolean', 'includes audit integrity');
+});
+
 test('4.3: travel mode forces strict profile window; IoT report aggregates gear', async () => {
   // travel mode on for 3 days, then off
   let r = await req('POST', '/api/travel', { jar: 'p1', body: { days: 3 } });
