@@ -418,6 +418,9 @@ async function scheduledJobs(now = Date.now()) {
       }
     }
   }
+  // Daily local DB snapshot (Batch 4.1), pruned to a rolling window. Best-effort: a backup
+  // failure must never stop reports or retention from running.
+  try { if (require('./ops').backupStale()) require('./ops').backupNow('daily'); } catch (e) { console.error('[aman] backup', e.message); }
   purgeOld(now);
 }
 

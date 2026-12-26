@@ -353,6 +353,22 @@ test('3.6: readiness check reports core/demo/optional groups and flips ready whe
   await req('POST', '/api/demo/clear', { jar: 'p1' });
 });
 
+test('4.1: backup creates a snapshot; selftest passes core paths; health reports ok', async () => {
+  let r = await req('POST', '/api/backups', { jar: 'p1' });
+  assert.equal(r.status, 200); assert.ok(r.data.backup.bytes > 0, 'snapshot has bytes');
+  r = await req('GET', '/api/backups', { jar: 'p1' });
+  assert.ok(r.data.last && r.data.backups.length >= 1, 'backup listed');
+  assert.equal(r.data.stale, false, 'fresh backup not stale');
+  r = await req('GET', '/api/selftest', { jar: 'p1' });
+  assert.equal(r.status, 200);
+  const byId = Object.fromEntries(r.data.checks.map((c) => [c.id, c]));
+  assert.ok(byId.db_rw.ok, 'db read/write'); assert.ok(byId.encryption.ok, 'encryption round-trip');
+  assert.ok(byId.detector.ok, 'detector flags known phrase'); assert.ok(byId.detector_benign.ok, 'benign quiet');
+  assert.ok(byId.backup.ok, 'backup present');
+  r = await req('GET', '/api/health/full', { jar: 'p1' });
+  assert.equal(r.status, 200); assert.ok(Array.isArray(r.data.components));
+});
+
 test('3.6: Arabizi grooming (gift+photo / gift+secrecy) is detected, benign Arabizi stays quiet', () => {
   const engine = require('../src/detector/engine');
   const RANK = { none: 0, low: 1, medium: 2, high: 3, critical: 4 };

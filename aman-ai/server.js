@@ -13,6 +13,8 @@ const notify = require('./src/notify');
 const audio = require('./src/audio');
 const vision = require('./src/vision');
 const demo = require('./src/demo');
+const ops = require('./src/ops');
+let lastOllamaOk = null; // cached by the health watchdog / selftest route
 const integrations = require('./src/integrations');
 const { Blocklist, decide, CATEGORY_LABELS, ALERT_CATEGORIES } = require('./src/blocklist');
 const { startDnsServer } = require('./src/dns');
@@ -20,7 +22,7 @@ const portal = require('./src/portal');
 const coach = require('./src/coach');
 const crypto = require('node:crypto');
 
-const VERSION = '3.6.0';
+const VERSION = '4.1.0';
 const MAX_JSON = 1024 * 1024;
 const MAX_AUDIO = 25 * 1024 * 1024;
 
@@ -1168,6 +1170,16 @@ route('GET', '/api/readiness', { auth: 'parent' }, async (req, res, ctx) => {
   const warn = checks.filter((c) => c.severity === 'warn').length;
   return { ready: todo === 0, todo, warn, version: VERSION, checks };
 });
+// ─── Reliability (Batch 4.1): backups, one-tap self-test, health ───
+const selftestDeps = () => ({ blocklist, dnsState, ollamaOk: lastOllamaOk, whisper: audio.available() });
+route('GET', '/api/backups', { auth: 'parent' }, () => ({ backups: ops.listBackups(), last: ops.lastBackup(), stale: ops.backupStale(), keep: ops.KEEP }));
+route('POST', '/api/backups', { auth: 'parent' }, (req, res, ctx) => {
+  const b = ops.backupNow('manual');
+  S.audit(ctx.user.family_id, ctx.user.id, 'backup', b.name, ctx.ip);
+  return { ok: true, backup: { name: b.name, bytes: b.bytes, at: b.at } };
+});
+route('GET', '/api/selftest', { auth: 'parent' }, async () => { lastOllamaOk = (await ollama.status().catch(() => ({ ok: false }))).ok; return ops.selftest(selftestDeps()); });
+route('GET', '/api/health/full', { auth: 'parent' }, async () => { lastOllamaOk = (await ollama.status().catch(() => ({ ok: false }))).ok; return ops.health(selftestDeps()); });
 route('GET', '/api/audit', { auth: 'parent' }, (req, res, ctx) => db.all('SELECT a.action, a.detail, a.ip, a.created_at, u.name AS user_name FROM audit a LEFT JOIN users u ON u.id = a.user_id WHERE a.family_id = ? ORDER BY a.id DESC LIMIT 200', ctx.user.family_id));
 // Tamper-evidence: recompute the hash chain and report whether the log is intact
 route('GET', '/api/audit/verify', { auth: 'parent' }, () => S.verifyAudit());
@@ -1918,6 +1930,21 @@ async function start(opts = {}) {
   escal.unref();
   setTimeout(() => S.scheduledJobs().catch((e) => console.error('[aman] jobs', e)), 5000).unref();
   [flush, hb, jobs, usageTick].forEach((t) => t.unref());
+  // Self-health watchdog (Batch 4.1): every 5 min refresh the AI status cache and, if a CORE
+  // component (the DNS filter) is down, raise one alert per outage — deduped until it recovers.
+  let healthDown = false;
+  const healthTick = async () => {
+    lastOllamaOk = (await ollama.status().catch(() => ({ ok: false }))).ok;
+    const h = ops.health({ dnsState, ollamaOk: lastOllamaOk, whisper: audio.available() });
+    if (!h.ok && !healthDown) {
+      healthDown = true;
+      const fid = db.get('SELECT id FROM families ORDER BY id LIMIT 1')?.id;
+      if (fid) S.createAlert({ familyId: fid, childId: null, source: 'device', platform: 'network', category: 'security', severity: 'high', score: 0.8,
+        reasons: [{ id: 'system_down', ar: `توقف جزء أساسي من الحماية: ${h.down.join('، ')}. أعد تشغيل الخدمة على اللابتوب: systemctl --user restart aman-ai`, en: `A core protection component is down: ${h.down.join(', ')}. Restart the service on the laptop: systemctl --user restart aman-ai` }],
+        excerpt: { kind: 'system_down', down: h.down } }).catch(() => {});
+    } else if (h.ok) { healthDown = false; }
+  };
+  setTimeout(healthTick, 30000).unref(); setInterval(healthTick, 5 * 60000).unref();
   // daily threat / ad lists
   const feedsAuto = process.env.AMAN_FEEDS_AUTO !== '0';
   const feedTick = () => feedsAuto && ng.updateFeeds(blocklist).catch((e) => console.error('[aman] feeds', e.message));

@@ -755,6 +755,16 @@
     deepfake_model: { ar: 'كاشف التزييف الصوتي', en: 'Deepfake detector', hint: { ar: 'اختياري — يحتاج نموذجاً محلياً.', en: 'Optional — needs a local model.' } },
     push: { ar: 'إشعارات الجوال', en: 'Phone notifications', hint: { ar: 'اختياري — اربط تيليجرام أو ntfy.', en: 'Optional — connect Telegram or ntfy.' } },
   };
+  // Self-test check labels (Batch 4.1)
+  const SELFTEST = {
+    db_rw: { ar: 'قاعدة البيانات (قراءة/كتابة)', en: 'Database read/write' },
+    encryption: { ar: 'التشفير (AES-256-GCM)', en: 'Encryption (AES-256-GCM)' },
+    detector: { ar: 'كشف الخطر', en: 'Risk detection' },
+    detector_benign: { ar: 'عدم الإنذار الكاذب', en: 'No false alarm' },
+    blocklist: { ar: 'قائمة الحظر', en: 'Blocklist' },
+    dns: { ar: 'حماية الشبكة (DNS)', en: 'Network protection (DNS)' },
+    backup: { ar: 'النسخ الاحتياطي', en: 'Backup' },
+  };
   async function readinessCard() {
     const P = (ar, en) => (S.lang === 'ar' ? ar : en);
     let r;
@@ -1786,6 +1796,7 @@
 
   // ─── settings ────────────────────────────────────────────────
   async function viewSettings() {
+    const P = (ar, en) => (S.lang === 'ar' ? ar : en);
     const [sys, audit, parents, me] = await Promise.all([api('GET', '/api/system'), api('GET', '/api/audit'), api('GET', '/api/parents'), api('GET', '/api/me')]);
     const ok = (b) => el('span', { class: 'st ' + (b ? 'st-on' : 'st-idle') }, b ? t('configured') : t('not_configured'));
     const kv = (k, v) => el('div', { class: 'kv' }, el('span', { class: 'muted' }, k), el('strong', {}, v));
@@ -1832,11 +1843,31 @@
       el('div', { class: 'row gap wrap' },
         btn(t('demo_seed'), async () => { try { const r = await api('POST', '/api/demo/seed'); toast(t('demo_seeded').replace('{a}', r.alerts).replace('{c}', r.children), 'ok'); render(); } catch (e) { toast(errMsg(e), 'warn'); } }, 'btn' + (demoState.active ? ' btn-ghost' : ' btn-primary'), 'radar'),
         demoState.active ? btn(t('demo_clear'), async () => { if (!confirm(t('demo_clear_confirm'))) return; try { await api('POST', '/api/demo/clear'); toast(t('saved'), 'ok'); render(); } catch (e) { toast(errMsg(e), 'warn'); } }, 'btn btn-danger', 'trash') : null));
+    const bk = await api('GET', '/api/backups').catch(() => null);
+    const reliabilityCard = icard('check', t('ops_title'),
+      el('p', { class: 'muted small' }, t('ops_help')),
+      el('div', { class: 'kv-grid' },
+        kv(t('ops_last_backup'), bk && bk.last
+          ? el('span', { class: 'st ' + (bk.stale ? 'st-off' : 'st-on') }, ago(bk.last.at) + ' · ' + Math.round(bk.last.bytes / 1024) + ' KB')
+          : el('span', { class: 'st st-off' }, t('ops_no_backup'))),
+        kv(t('ops_kept'), bk ? String(bk.backups.length) + ' / ' + bk.keep : '—')),
+      el('div', { class: 'row gap wrap' },
+        btn(t('ops_backup_now'), async () => { try { await api('POST', '/api/backups'); toast(t('saved'), 'ok'); render(); } catch (e) { toast(errMsg(e), 'warn'); } }, 'btn btn-ghost', 'check'),
+        btn(t('ops_selftest'), async (ev) => {
+          const host = ev.target.closest('.card').querySelector('.selftest-out'); host.textContent = '…';
+          try {
+            const r = await api('GET', '/api/selftest');
+            host.textContent = '';
+            host.appendChild(el('div', { class: r.ok ? 'ok' : 'warn' }, (r.ok ? '✓ ' : '! ') + P(`${r.passed} نجح، ${r.failed} فشل`, `${r.passed} passed, ${r.failed} failed`)));
+            host.appendChild(el('ul', { class: 'selftest-list' }, r.checks.map((c) => el('li', { class: c.ok ? 'ok' : 'warn' }, (c.ok ? '✓ ' : '✗ ') + (SELFTEST[c.id] ? L(SELFTEST[c.id]) : c.id) + (c.detail ? el('span', { class: 'muted small' }, ' — ' + c.detail) : '')))));
+          } catch (e) { host.textContent = errMsg(e); }
+        }, 'btn btn-primary', 'scan')),
+      el('div', { class: 'selftest-out small' }));
     return el('div', { class: 'stack' },
       card(t('admit_title'), admitChoice(portalNow, false)),
       el('div', { class: 'grid-2' }, soundCard(), escCard),
       guestCard,
-      demoCard,
+      el('div', { class: 'grid-2' }, demoCard, reliabilityCard),
       el('div', { class: 'grid-2' }, telegramCard(tg), screenCard(scr)),
       card(t('system_status'), el('div', { class: 'kv-grid' },
         kv(t('ollama'), el('span', { class: 'st ' + (sys.ollama.ok ? 'st-on' : 'st-off') }, `${sys.ollama.model} (${sys.ollama.mode})${sys.ollama.error ? ' — ' + sys.ollama.error : ''}`)),
