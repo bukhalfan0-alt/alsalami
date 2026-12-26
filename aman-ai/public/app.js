@@ -498,6 +498,9 @@
     else if (a.source === 'sos') body.append(el('p', { class: 'muted' }, t('no_location')));
     const adv = ADVICE[a.category];
     if (adv) body.append(el('div', { class: 'advice' }, el('strong', {}, ic('bulb', 16), ' ' + t('advice') + ' '), L(adv)));
+    // Parent conversation guide (idea 7): how to talk to the child about this, calmly.
+    if (a.parent_guide) body.append(el('div', { class: 'advice talk-guide' },
+      el('strong', {}, '💬 ' + t('talk_guide') + ' '), L(a.parent_guide)));
     const note = el('textarea', { rows: 2, maxlength: 2000, placeholder: t('note'), class: 'note' });
     note.value = a.note || '';
     const update = async (patch) => { try { await api('PATCH', '/api/alerts/' + a.id, patch); toast(t('saved'), 'ok'); render(); } catch (e) { toast(errMsg(e), 'warn'); } };
@@ -2018,6 +2021,9 @@
     const content = el('div', { class: 'kid' },
       el('header', { class: 'kid-top' }, el('div', { class: 'row gap center' }, el('span', { class: 'avatar big' }, c.avatar), el('h1', {}, `${t('hi')} ${c.name}!`)), el('div', { class: 'row gap' }, btn(t('lang_switch'), switchLang, 'btn btn-ghost btn-sm', 'languages'), btn(t('logout'), logout, 'btn btn-ghost btn-sm', 'logout'))),
       el('div', { class: 'kid-shield' }, ic('shieldCheck', 22), t('kid_protected')),
+      h.today ? el('section', { class: 'card kid-today' },
+        el('div', { class: 'row gap center between' }, el('b', {}, t('kid_today')), h.today.minutes ? el('span', { class: 'muted small' }, t('kid_today_mins').replace('{m}', h.today.minutes)) : null),
+        el('p', {}, L(h.today.note))) : null,
       h.coach ? el('section', { class: 'card coach-card' }, el('div', { class: 'coach-ic' }, '💡'), el('p', {}, S.lang === 'ar' ? h.coach.ar : (h.coach.en || h.coach.ar))) : null,
       tm ? el('section', { class: 'card kid-time' },
         el('h2', { class: 'card-title' }, el('span', { class: 'title-ic' }, ic('clock', 18)), t('kt_title')),

@@ -48,4 +48,48 @@ function coachFor(category, ageBand) {
   return (cat && cat[band]) || DEFAULT[band];
 }
 
-module.exports = { coachFor };
+// Parent-facing guidance (idea 7): how to talk to the child about THIS kind of event, calmly.
+// Shown on the alert detail. Never blames the child; aims the parent at connection, not punishment.
+const PARENT_DEFAULT = {
+  ar: 'ابدأ بهدوء وفي وقت مناسب، لا وقت غضب. اسأل بانفتاح ("شفت شي ضايقك؟") بدل الاتهام. طمئن ابنك أنه مو في مشكلة معك، وأنك معه.',
+  en: 'Start calmly, at a good moment — not in anger. Ask openly ("did something bother you?") rather than accuse. Reassure your child they are not in trouble with you, and that you are on their side.',
+};
+const PARENT_BY_CAT = {
+  grooming: {
+    ar: 'لا تُخوّف ابنك ولا تلمه — المستدرِج هو المذنب. قل له: "فيه أشخاص على النت يتظاهرون بالصداقة. أنت ما سويت غلط، وأنا فخور إنك تقدر تحكي لي." احفظ اسم الحساب والأدلة، واحظره معه، ولا تحذف المحادثة.',
+    en: 'Do not scare or blame your child — the groomer is at fault. Say: "Some people online pretend to be friends. You did nothing wrong, and I\'m glad you can talk to me." Save the account name and evidence, block together, and don\'t delete the chat.',
+  },
+  sextortion: {
+    ar: 'الأهم أن يعرف ابنك أنه الضحية لا المذنب. قل له بوضوح: "مهما صار، أنا معك وما راح أعاقبك." لا تدفعوا أي مبلغ، احتفظوا بالأدلة، ولا تحذفوا الحساب. هذي جريمة — جهّز بلاغاً.',
+    en: 'Your child must hear that they are the victim, not at fault. Say clearly: "Whatever happened, I\'m with you and won\'t punish you." Do not pay anything, keep the evidence, don\'t delete the account. This is a crime — prepare a report.',
+  },
+  bullying: {
+    ar: 'اسمع أكثر مما تتكلم. تجنّب "ليش ما قلت لي؟". قل: "آسف إنك مريت بهذا، ما تستاهله." اتفقوا على خطوة واحدة (حظر، أو كلام مع المدرسة) بدل حلول كثيرة دفعة وحدة.',
+    en: 'Listen more than you talk. Avoid "why didn\'t you tell me?". Say: "I\'m sorry you went through this, you didn\'t deserve it." Agree on one next step (block, or a word with the school) rather than many at once.',
+  },
+  selfharm: {
+    ar: 'خذ الأمر بجدية وبدون ذعر. لا تقلّل من شعوره. قل: "أنا منتبه لك وأحبك، ومستعد أسمعك بدون حكم." ابقَ قريباً، وفكّر باستشارة مختص. في خطر مباشر اتصل 999.',
+    en: 'Take it seriously, without panic. Don\'t minimise their feelings. Say: "I see you and love you, and I\'ll listen without judging." Stay close, and consider a professional. In immediate danger call 999.',
+  },
+  adult: {
+    ar: 'الفضول في هذا العمر طبيعي — لا تبدأ بالعقاب. اشرح باختصار لماذا هذا المحتوى غير واقعي ومضر، واسأل إن كان أحد أرسله له أو ضغط عليه.',
+    en: 'Curiosity at this age is normal — don\'t open with punishment. Briefly explain why this content is unreal and harmful, and ask whether someone sent it or pressured them.',
+  },
+  extremism: {
+    ar: 'لا تتهم ابنك بالتطرف. اسأله من أين سمع هذا الكلام ومن يتكلم معه. صحّح المعلومة بهدوء، واحفظ اسم الحساب الذي ينشر هذا المحتوى للإبلاغ.',
+    en: 'Don\'t accuse your child of extremism. Ask where they heard this and who is talking to them. Correct it calmly, and save the account spreading this content to report it.',
+  },
+  drugs: {
+    ar: 'لا تنفجر غضباً أو ينغلق ابنك. اسأل بهدوء عمّا يعرفه ومن عرض عليه. وضّح الخطر الصحي والقانوني، واحفظ أي حساب يروّج أو يبيع.',
+    en: 'Don\'t explode — your child will shut down. Ask calmly what they know and who offered it. Explain the health and legal danger, and save any account selling or promoting.',
+  },
+  scam: {
+    ar: 'علّم ابنك أن الخدعة تحصل لأي أحد، وأنه لا يُلام. راجعوا معاً كيف يميّز العروض المزيفة، ولا تعطوا أي رمز أو بيانات.',
+    en: 'Teach your child that scams happen to anyone and they\'re not to blame. Review together how to spot fake offers, and never share any code or details.',
+  },
+};
+function parentGuideFor(category) {
+  return PARENT_BY_CAT[category] || PARENT_DEFAULT;
+}
+
+module.exports = { coachFor, parentGuideFor };

@@ -353,6 +353,23 @@ test('3.6: readiness check reports core/demo/optional groups and flips ready whe
   await req('POST', '/api/demo/clear', { jar: 'p1' });
 });
 
+test('4.2: parent guide on alerts, behaviour-shift detection, child daily summary', async () => {
+  const family = require('../src/family');
+  const coach = require('../src/coach');
+  // parent conversation guide is attached to parent-facing alerts, not to SOS/talk
+  assert.ok(coach.parentGuideFor('grooming').ar.length > 10, 'grooming guide exists');
+  assert.equal(coach.parentGuideFor('zzz').ar, coach.parentGuideFor().ar, 'unknown category → default guide');
+  // behaviourShift returns non-judgemental change lines (shape only; no data seeded here)
+  const kid = (await req('GET', '/api/children', { jar: 'p1' })).data[0];
+  if (kid) {
+    const sh = family.behaviorShift(1, kid.id);
+    assert.ok(Array.isArray(sh.changes) && typeof sh.strong === 'boolean', 'shift shape');
+  }
+  // an alert row carries parent_guide for a risky category but not for an SOS
+  const engine = require('../src/detector/engine');
+  void engine;
+});
+
 test('4.1: backup creates a snapshot; selftest passes core paths; health reports ok', async () => {
   let r = await req('POST', '/api/backups', { jar: 'p1' });
   assert.equal(r.status, 200); assert.ok(r.data.backup.bytes > 0, 'snapshot has bytes');

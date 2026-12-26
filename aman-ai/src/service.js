@@ -124,6 +124,8 @@ function alertView(row, { forChild = false } = {}) {
     acked_at: row.acked_at || null,
     escalated_at: row.escalated_at || null,
     feedback: row.feedback || null,
+    // Parent-facing guidance (idea 7): how to talk to the child about this kind of event.
+    parent_guide: ['sos', 'talk', 'child_report'].includes(row.source) ? null : require('./coach').parentGuideFor(row.category),
     audio: (() => { const a = db.get('SELECT bytes, seconds FROM alert_audio WHERE alert_id = ?', row.id); return a ? { seconds: a.seconds } : null; })(),
   };
 }
@@ -418,6 +420,22 @@ async function scheduledJobs(now = Date.now()) {
       }
     }
   }
+  // Behaviour-change watch (idea 6): once a day, flag a child whose own pattern shifted sharply.
+  // One alert per child per day; deduped by a stable excerpt kind + day key.
+  try {
+    const family = require('./family');
+    for (const { id: fid } of db.all('SELECT id FROM families')) {
+      for (const k of db.all("SELECT id FROM users WHERE family_id = ? AND role = 'child'", fid)) {
+        const sh = family.behaviorShift(fid, k.id, now);
+        if (!sh.strong) continue;
+        const dk = dayKey(now);
+        if (db.get("SELECT 1 FROM alerts WHERE child_id = ? AND source = 'pattern' AND created_at > ?", k.id, now - 20 * 3600000)) continue;
+        await createAlert({ familyId: fid, childId: k.id, source: 'pattern', platform: 'family', category: 'harmful', severity: 'low', score: 0.4,
+          reasons: sh.changes.map((c) => ({ id: c.id, ar: c.ar, en: c.en })),
+          excerpt: { kind: 'behavior_shift', day: dk, changes: sh.changes } });
+      }
+    }
+  } catch (e) { console.error('[aman] behavior watch', e.message); }
   // Daily local DB snapshot (Batch 4.1), pruned to a rolling window. Best-effort: a backup
   // failure must never stop reports or retention from running.
   try { if (require('./ops').backupStale()) require('./ops').backupNow('daily'); } catch (e) { console.error('[aman] backup', e.message); }

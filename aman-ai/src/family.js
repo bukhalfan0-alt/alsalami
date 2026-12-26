@@ -181,4 +181,32 @@ function nextPrayer(ts = Date.now()) {
   for (const [k, hm] of Object.entries(pt)) if (toMin(hm) > now) return { prayer: k, at: hm };
   return null;
 }
-module.exports = { nextPrayer, schedule, setSchedule, dayType, isWeekend, prayerTimes, prayerNow, shiftHm, bonusToday, grant, bonusLog, request, requests, decide, note, activity, firstUse, lateOnce, moodTrend, REQ_KINDS, dayOf, hmOf, DEFAULT_SCHEDULE, _reset: () => { schedCache = null; ptCache.clear(); lateSeen.clear(); } };
+// Behaviour-change detection (idea 6): a sudden shift in a child's own pattern over the last few
+// days vs their 2-week baseline — a screen-time jump, new late-night use, or newly-tried apps.
+// Returns plain, non-judgemental change lines; `strong` flags a shift worth a gentle check-in.
+function behaviorShift(familyId, childId, now = Date.now()) {
+  const D = 86400000; const changes = [];
+  let ips = [];
+  try { ips = require('./controls').ipsOfChild(childId); } catch { ips = []; }
+  if (ips.length) {
+    const ph = ips.map(() => '?').join(',');
+    const days = (from, to) => db.all(`SELECT day, SUM(minutes) AS m FROM usage WHERE ip IN (${ph}) AND day >= ? AND day < ? GROUP BY day`, ...ips, dayOf(from), dayOf(to));
+    const recent = days(now - 3 * D, now + D); // last 3 days incl. today
+    const base = days(now - 17 * D, now - 3 * D); // prior 14 days
+    const recAvg = recent.length ? recent.reduce((a, r) => a + r.m, 0) / recent.length : 0;
+    const baseAvg = base.length ? base.reduce((a, r) => a + r.m, 0) / base.length : 0;
+    if (baseAvg >= 15 && recAvg >= baseAvg * 2 && recAvg - baseAvg >= 45) {
+      changes.push({ id: 'screen_jump', strong: true, ar: `وقت الشاشة ارتفع من ~${Math.round(baseAvg)} إلى ~${Math.round(recAvg)} دقيقة باليوم`, en: `Screen time rose from ~${Math.round(baseAvg)} to ~${Math.round(recAvg)} min/day` });
+    } else if (baseAvg >= 60 && recent.length >= 2 && recAvg <= baseAvg * 0.35) {
+      changes.push({ id: 'screen_drop', strong: false, ar: `انخفاض واضح في وقت الشاشة (من ~${Math.round(baseAvg)} إلى ~${Math.round(recAvg)} دقيقة)`, en: `Notable drop in screen time (from ~${Math.round(baseAvg)} to ~${Math.round(recAvg)} min)` });
+    }
+  }
+  const late = db.get("SELECT COUNT(*) AS n FROM activity WHERE family_id = ? AND child_id = ? AND kind = 'late_night' AND created_at > ?", familyId, childId, now - 3 * D).n;
+  const lateBase = db.get("SELECT COUNT(*) AS n FROM activity WHERE family_id = ? AND child_id = ? AND kind = 'late_night' AND created_at >= ? AND created_at < ?", familyId, childId, now - 17 * D, now - 3 * D).n;
+  if (late >= 2 && lateBase === 0) changes.push({ id: 'new_late', strong: true, ar: `سهر جديد على النت (${late} ليالٍ آخر 3 أيام) لم يكن معتاداً`, en: `New late-night use (${late} nights in 3 days), not usual before` });
+  const apps = db.all("SELECT detail FROM activity WHERE family_id = ? AND child_id = ? AND kind = 'new_app' AND created_at > ?", familyId, childId, now - 3 * D).map((r) => r.detail);
+  if (apps.length >= 2) changes.push({ id: 'new_apps', strong: false, ar: `جرّب تطبيقات جديدة: ${apps.slice(0, 4).join('، ')}`, en: `Tried new apps: ${apps.slice(0, 4).join(', ')}` });
+  return { child_id: childId, changes, strong: changes.some((c) => c.strong) };
+}
+
+module.exports = { nextPrayer, schedule, setSchedule, dayType, isWeekend, prayerTimes, prayerNow, shiftHm, bonusToday, grant, bonusLog, request, requests, decide, note, activity, firstUse, lateOnce, moodTrend, behaviorShift, REQ_KINDS, dayOf, hmOf, DEFAULT_SCHEDULE, _reset: () => { schedCache = null; ptCache.clear(); lateSeen.clear(); } };

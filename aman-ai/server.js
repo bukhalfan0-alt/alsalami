@@ -22,7 +22,7 @@ const portal = require('./src/portal');
 const coach = require('./src/coach');
 const crypto = require('node:crypto');
 
-const VERSION = '4.1.0';
+const VERSION = '4.2.0';
 const MAX_JSON = 1024 * 1024;
 const MAX_AUDIO = 25 * 1024 * 1024;
 
@@ -1272,9 +1272,18 @@ route('GET', '/api/child/home', { auth: 'child' }, (req, res, ctx) => {
   const band = c.age <= 8 ? 'young' : c.age <= 12 ? 'middle' : 'teen';
   // digital coach: gentle, age-appropriate guidance tied to the child's most recent risky event (last 7 days)
   const recent = db.get("SELECT category FROM alerts WHERE child_id = ? AND created_at > ? AND source NOT IN ('sos','talk','child_report') ORDER BY created_at DESC LIMIT 1", c.id, Date.now() - 7 * 86400000);
+  // Gentle daily summary for the child (idea 5): awareness, not surveillance — minutes today and
+  // a kind line. If something risky happened today, a soft nudge to talk; otherwise encouragement.
+  const mins = controls.gameMinutesToday(c.id) || 0;
+  const riskyToday = db.get("SELECT 1 FROM alerts WHERE child_id = ? AND created_at > ? AND severity IN ('high','critical') AND source NOT IN ('sos','talk','child_report','pattern')", c.id, Date.now() - 86400000);
+  const todayNote = riskyToday
+    ? { ar: 'لاحظنا شي اليوم ممكن يضايقك. تذكّر: تقدر تحكي لأهلك وانت مرتاح، وما عليك لوم.', en: 'We noticed something today that might have bothered you. Remember: you can talk to your parents, and you are not to blame.' }
+    : { ar: 'يومك آمن 👍 استمتع وقتك على النت، وإذا شفت شي غريب تعرف تسوي إيش.', en: 'Your day looks safe 👍 enjoy your time online, and you know what to do if something feels off.' };
+
   return {
     child: publicUser(c), parents, helplines: config.helplines, help_contact: portal.settings().help_contact || null,
     age_band: band,
+    today: { minutes: mins, note: todayNote },
     coach: coach.coachFor(recent?.category, band),
     my_alerts: showAlerts ? db.all('SELECT * FROM alerts WHERE child_id = ? ORDER BY created_at DESC LIMIT 20', c.id).map((r) => S.alertView(r, { forChild: true })) : null,
     sos: db.all("SELECT id, status, created_at FROM alerts WHERE child_id = ? AND source = 'sos' ORDER BY created_at DESC LIMIT 5", c.id),
