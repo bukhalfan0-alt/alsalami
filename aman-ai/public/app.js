@@ -1483,7 +1483,7 @@
           const r = await api('GET', '/api/network/check?domain=' + encodeURIComponent(domain.value));
           checkOut.replaceChildren(r.blocked ? el('span', { class: 'badge sev-high' }, ic('octagon', 14), `${t('blocked')} — ${L(S.meta.dns_categories[r.category]) || r.category}`) : el('span', { class: 'badge sev-none' }, ic('check', 14), t('allow')));
         }, 'btn')), checkOut),
-        icard('shield', t('family_rules'), el('div', { class: 'row gap' }, ruleDomain, ruleAction, btn(t('add'), async () => {
+        icard('shield', t('family_rules'), el('p', { class: 'muted small' }, t('family_rules_help')), el('div', { class: 'row gap' }, ruleDomain, ruleAction, btn(t('add'), async () => {
           try { await api('POST', '/api/network/rules', { domain: ruleDomain.value, action: ruleAction.value }); render(); } catch (e) { toast(errMsg(e), 'warn'); }
         }, 'btn btn-primary')),
         el('ul', { class: 'rules' }, n.rules.map((r) => el('li', {}, el('span', { class: 'badge ' + (r.action === 'block' ? 'sev-high' : 'sev-none') }, t(r.action)), ' ', el('code', {}, r.domain), ' ', btn('', async () => { await api('DELETE', '/api/network/rules/' + r.id); render(); }, 'btn btn-sm btn-ghost btn-icon', 'x')))))),
@@ -1621,7 +1621,7 @@
           el('div', { class: 'kv' }, el('span', { class: 'muted' }, t('game_limit')), el('div', { class: 'row gap center' }, lim, t('m_short'), el('span', { class: 'muted small' }, t('zero_no_limit')))),
           el('div', { class: 'kv' }, el('span', { class: 'muted' }, t('game_limit_weekend')), el('div', { class: 'row gap center' }, limW, t('m_short'), el('span', { class: 'muted small' }, t('weekend_hint')))),
           el('div', { class: 'kv' }, el('span', { class: 'muted' }, t('study_window')), el('div', { class: 'row gap center wrap' }, el('label', { class: 'toggle' }, stOn, el('span', { class: 'toggle-ui', 'aria-hidden': 'true' })), t('from'), stFrom, t('to'), stTo, el('span', { class: 'muted small' }, t('study_hint'))))),
-        el('h4', {}, ic('ban', 15), ' ', t('blocked_apps')), ...groups,
+        el('h4', {}, ic('ban', 15), ' ', t('blocked_apps')), el('p', { class: 'muted small' }, t('blocked_apps_help')), ...groups,
         grp ? el('p', { class: 'muted small' }, ic('info', 13), ' ', grp.custom ? t('grp_custom') : t('grp_preset')) : null,
         el('div', { class: 'row gap' }, btn(t('save'), save, 'btn btn-primary', 'check'),
           grp && grp.custom ? btn(t('grp_reset'), async () => { try { await api('DELETE', '/api/controls/' + key); sessionStorage.setItem('aman_rules_for', key); toast(t('saved'), 'ok'); render(); } catch (e) { toast(errMsg(e), 'warn'); } }, 'btn btn-ghost', 'refresh') : null));
