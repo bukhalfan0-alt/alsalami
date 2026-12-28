@@ -1018,6 +1018,7 @@ test('age groups (UAE-based) and network gear: drag a device into a group, rules
   const c7 = ages.preset('age_c7');
   for (const id of ['tiktok', 'snapchat', 'instagram', 'gta', 'cod', 'pubg', 'vpn', 'kick']) assert.ok(c7.blocked.includes(id), 'blocked for 7-12: ' + id);
   for (const id of ['roblox', 'minecraft', 'youtube']) assert.ok(!c7.blocked.includes(id), 'allowed for 7-12: ' + id);
+  assert.ok(ages.preset('age_u7').blocked.includes('youtube'), 'YouTube blocked by default under 7');
   assert.ok(!ages.preset('age_t15').blocked.includes('tiktok'), 'social media allowed from 15 (UAE minimum age)');
   assert.deepEqual(ages.preset('age_adult').blocked, []);
   assert.equal(ages.forAge(11).id, 'age_c7'); assert.equal(ages.forAge(16).id, 'age_t15');

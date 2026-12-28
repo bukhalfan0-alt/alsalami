@@ -14,7 +14,7 @@ const MIN_AGE = {
   roblox: 7, minecraft: 7, fortnite: 12, pubg: 16, freefire: 12, cod: 18, supercell: 7, riot: 16, genshin: 12,
   gta: 18, amongus: 7, steam: 12, playstation: 3, xbox: 3, nintendo: 3,
   tiktok: 15, snapchat: 15, instagram: 15, facebook: 15, x: 15, reddit: 15, // UAE social-media minimum age 15
-  youtube: 0, twitch: 15, kick: 18, netflix: 0,                            // YouTube is forced to Restricted Mode at home
+  youtube: 7, twitch: 15, kick: 18, netflix: 0,                            // YouTube blocked under 7 (use YouTube Kids); 7+ allowed in Restricted Mode at home
   discord: 13, whatsapp: 13, telegram: 13,                                 // platforms' own minimum (no data of under-13s)
   vpn: 18,                                                                 // VPNs bypass the home protection
 };
