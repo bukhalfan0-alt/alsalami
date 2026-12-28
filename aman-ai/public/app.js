@@ -188,6 +188,7 @@
       const navFor = { child: 'children', weekly: 'reports', incident: 'alerts', emergency: 'alerts', decisions: 'reports', school: 'pitch' };
       shell(views[page] ? (navFor[page] || page) : 'dashboard', el('div', { class: 'loading' }, t('loading')));
       const content = await v(arg);
+      if (content && content.classList) content.classList.add('view-enter');
       const p = $('#page'); if (p) p.replaceChildren(content);
     } catch (e) {
       console.error(e);
