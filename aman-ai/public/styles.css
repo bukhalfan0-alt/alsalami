@@ -529,8 +529,19 @@ body { background: radial-gradient(900px 500px at 100% -10%, rgba(20, 184, 166, 
 .seg-btn { white-space: nowrap; }
 .map-room.wide { grid-column: 1 / -1; }
 .infra-zone .map-devs { display: grid; grid-template-columns: repeat(auto-fill, minmax(118px, 1fr)); }
-.site-link { display: flex; align-items: center; gap: .3rem; }
-.site-link code { word-break: break-all; font-size: .85rem; }
+.site-link { display: flex; align-items: center; gap: .3rem; min-width: 0; }
+.site-link code { overflow-wrap: anywhere; word-break: break-word; font-size: .85rem; min-width: 0; }
+/* On phones a 6-column table squeezes the URL column to one character per line.
+   Stack each row into a readable card instead. */
+@media (max-width: 640px) {
+  .sites-table, .sites-table tbody, .sites-table tr, .sites-table td { display: block; width: auto; }
+  .sites-table thead { display: none; }
+  .sites-table tr { border: 1px solid var(--border); border-radius: .6rem; padding: .5rem .6rem; margin-bottom: .6rem; }
+  .sites-table td { border: none; padding: .2rem 0; }
+  .sites-table .site-link code { font-size: .9rem; }
+  .sites-table .cell-l { display: inline; color: var(--text-2); font-size: .8rem; }
+}
+.cell-l { display: none; }
 .chip.on { background: var(--brand, #0f9d8a); color: #fff; }
 .sites-table td { vertical-align: top; }
 .kpi-link { display: flex; flex-direction: column; text-decoration: none; color: inherit; border-radius: 16px; }

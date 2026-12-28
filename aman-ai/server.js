@@ -22,7 +22,7 @@ const portal = require('./src/portal');
 const coach = require('./src/coach');
 const crypto = require('node:crypto');
 
-const VERSION = '4.5.0';
+const VERSION = '4.5.1';
 const MAX_JSON = 1024 * 1024;
 const MAX_AUDIO = 25 * 1024 * 1024;
 

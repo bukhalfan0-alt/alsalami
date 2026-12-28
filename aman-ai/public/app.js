@@ -1320,9 +1320,9 @@
       el('td', {}, el('span', { class: 'badge ' + sev(x.category) }, L(S.meta.dns_categories[x.category]) || x.category)),
       el('td', {}, el('div', { class: 'site-link' }, el('code', { class: 'mono', dir: 'ltr' }, x.url),
         btn('', () => { navigator.clipboard?.writeText(x.url); toast(t('copied'), 'ok'); }, 'btn btn-sm btn-ghost btn-icon', 'copy'))),
-      el('td', {}, String(x.count)),
-      el('td', {}, x.devices.map((d) => el('div', { class: 'small' }, d.child_name ? el('strong', {}, d.child_name + ' · ') : null, d.name || t('unknown_device'), ' ', el('span', { class: 'muted', dir: 'ltr' }, d.ip)))),
-      el('td', {}, el('div', {}, ago(x.last)), x.count > 1 ? el('div', { class: 'muted small' }, t('sites_first') + ' ' + ago(x.first)) : null),
+      el('td', {}, el('span', { class: 'cell-l' }, t('sites_times') + ': '), String(x.count)),
+      el('td', {}, el('span', { class: 'cell-l' }, t('sites_who') + ': '), x.devices.map((d) => el('div', { class: 'small' }, d.child_name ? el('strong', {}, d.child_name + ' · ') : null, d.name || t('unknown_device'), ' ', el('span', { class: 'muted', dir: 'ltr' }, d.ip)))),
+      el('td', {}, el('div', {}, el('span', { class: 'cell-l' }, t('when') + ': '), ago(x.last)), x.count > 1 ? el('div', { class: 'muted small' }, t('sites_first') + ' ' + ago(x.first)) : null),
       el('td', {}, btn(t('sites_allow'), () => allow(x.domain), 'btn btn-sm btn-ghost', 'unlock')));
     return el('div', { class: 'stack' },
       icard('globe', t('sites_title'), el('p', { class: 'muted' }, t('sites_help')),
