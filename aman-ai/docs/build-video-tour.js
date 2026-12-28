@@ -61,7 +61,7 @@ Object.assign(process.env, { AMAN_DATA_DIR: path.join(T, 'data4'), OLLAMA_URL: '
   fs.rmSync(vdir, { recursive: true, force: true }); fs.mkdirSync(vdir, { recursive: true });
   const ctx = await b.newContext({ locale: 'ar', viewport: { width: VW, height: VH }, deviceScaleFactor: 1, recordVideo: { dir: vdir, size: { width: VW, height: VH } } });
   await ctx.addCookies(cookies);
-  await ctx.addInitScript(() => localStorage.setItem('aman_map_group', 'child'));
+  await ctx.addInitScript(() => { localStorage.setItem('aman_map_group', 'child'); localStorage.setItem('aman_skin', 'flag'); });
   const pg = await ctx.newPage();
   const cap = async (t, s) => { await pg.evaluate(([t, s]) => {
       window.__capHTML = '<div style="font-size:30px!important;font-weight:700!important;line-height:1.3!important;color:#fff!important">' + t + '</div>' + (s ? '<div style="font-size:18px!important;color:#A7F3D0!important;margin-top:6px!important">' + s + '</div>' : '');

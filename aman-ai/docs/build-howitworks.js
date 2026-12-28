@@ -7,7 +7,7 @@ p.author = 'AMAN';
 p.title = 'أمان — كيف يعمل البرنامج';
 
 // palette
-const TEAL = '0F766E', TEAL_D = '134E4A', MINT = 'CCFBF1', INK = '0F172A', SLATE = '475569', LIGHT = 'F0FDFA', LINE = 'CBD5E1', WHITE = 'FFFFFF', GOLD = 'F59E0B', RED = 'DC2626';
+const TEAL = '00843D', TEAL_D = '064D2A', MINT = 'D7F2E1', INK = '0F172A', SLATE = '475569', LIGHT = 'F1FAF4', LINE = 'CBD5E1', WHITE = 'FFFFFF', GOLD = 'C8961E', RED = 'DC2626';
 const FONT = 'Arial';
 const W = 13.33, H = 7.5;
 const COPY = '\u00A9 2025 \u0645\u062d\u0645\u062f \u062e\u0644\u0641\u0627\u0646 \u0627\u0644\u0633\u0644\u0627\u0645\u064a \u00b7 \u062c\u0645\u064a\u0639 \u0627\u0644\u062d\u0642\u0648\u0642 \u0645\u062d\u0641\u0648\u0638\u0629';
