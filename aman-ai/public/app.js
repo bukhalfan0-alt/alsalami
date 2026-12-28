@@ -250,7 +250,7 @@
   function authFrame(...content) {
     return el('div', { class: 'auth' },
       el('div', { class: 'auth-hero' },
-        el('div', { class: 'radar radar-lg', 'aria-hidden': 'true' }, el('span', { class: 'radar-sweep' }), el('span', { class: 'radar-ring r1' }), el('span', { class: 'radar-ring r2' }), el('span', { class: 'radar-blip b1' }), el('span', { class: 'radar-blip b2' }), ic('shieldCheck', 54, 'radar-core')),
+        el('div', { class: 'hero-photo' }, el('img', { src: BASE + '/brand-hero.jpg', alt: '', loading: 'eager' })),
         el('h1', {}, t('app_full')), el('p', {}, t('tagline')),
         el('ul', { class: 'hero-points' }, [['cpu', 'hp_local'], ['eye', 'hp_detect'], ['wifi', 'hp_network'], ['lock', 'hp_privacy']].map(([i, k]) => el('li', {}, el('span', { class: 'hp-ic' }, ic(i, 18)), t(k)))),
         el('div', { class: 'row gap wrap' }, btn(t('lang_switch'), switchLang, 'btn btn-ghost btn-sm', 'languages'), el('a', { class: 'btn btn-ghost btn-sm', href: '#/download' }, ic('download', 16), t('nav_download')))),
@@ -796,7 +796,7 @@
       el('div', { class: 'row gap wrap no-print' },
         btn(P('تصدير دراسة مجهّلة (JSON)', 'Export anonymized study (JSON)'), study, 'btn btn-ghost', 'download'),
         btn(P('حزمة للجهات (JSON)', 'Agency bundle (JSON)'), agencyExport, 'btn btn-ghost', 'download'),
-        btn(t('print') + ' / PDF', () => window.print(), 'btn btn-primary', 'printer')),
+        el('a', { class: 'btn btn-primary', href: BASE + '/api/impact/report.html', target: '_blank', rel: 'noopener' }, ic('printer', 16), ' ', t('print') + ' / PDF')),
       el('section', { class: 'card pitch-head' }, el('h2', {}, ic('shield', 22), ' ', P('أمان — مؤشر الأثر والمقترح', 'AMAN — impact & proposal')),
         el('p', { class: 'muted' }, P('أرقام فعلية من التجربة المنزلية الحالية. البيانات التفصيلية تبقى داخل المنزل؛ هذه الصفحة تعرض مجاميع فقط.', 'Live figures from the current home pilot. Detailed data stays in the home; this page shows aggregates only.'))),
       el('div', { class: 'row gap wrap no-print' },

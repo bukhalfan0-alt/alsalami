@@ -926,3 +926,11 @@ hr.soft { border: none; border-top: 1px solid var(--line, #e5e7eb); margin: .8re
 /* ownership / copyright */
 .nav-copy { font-size: .68rem; color: #7fc9bf; opacity: .7; padding: 0 .6rem 1rem; line-height: 1.5; }
 @media (max-width: 880px) { .nav-copy { display: none; } }
+
+/* brand logo photo on login + blue identity derived from the brand image */
+.auth-hero { background: radial-gradient(760px 420px at 28% 18%, rgba(91,200,255,.30), transparent 60%), linear-gradient(160deg, #081225, #0b2545 55%, #103a66) !important; color: #eaf4ff; }
+.auth-hero .btn { color: #eaf4ff; border-color: rgba(255,255,255,.35); }
+.hero-photo { width: 100%; max-width: 30rem; border-radius: 18px; overflow: hidden; box-shadow: 0 18px 48px rgba(0,0,0,.45); border: 1px solid rgba(123,211,255,.35); margin-bottom: .4rem; }
+.hero-photo img { display: block; width: 100%; height: auto; }
+@media (max-width: 860px) { .hero-photo { max-width: 22rem; } }
+@media (max-width: 560px) { .hero-photo { max-width: 15rem; } }
