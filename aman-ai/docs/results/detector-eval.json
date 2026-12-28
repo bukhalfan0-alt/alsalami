@@ -1,60 +1,60 @@
 {
-  "generated_at": "2026-12-26T08:52:16.194Z",
+  "generated_at": "2026-12-28T13:59:09.565Z",
   "overall": {
-    "n": 159,
-    "tp": 106,
+    "n": 163,
+    "tp": 108,
     "fp": 4,
     "fn": 4,
-    "tn": 45,
+    "tn": 47,
     "precision": 0.964,
     "recall": 0.964,
     "f1": 0.964,
     "category_accuracy": 1
   },
   "core": {
-    "n": 75,
-    "tp": 54,
+    "n": 77,
+    "tp": 55,
     "fp": 2,
-    "fn": 2,
+    "fn": 3,
     "tn": 17,
-    "precision": 0.964,
-    "recall": 0.964,
-    "f1": 0.964,
+    "precision": 0.965,
+    "recall": 0.948,
+    "f1": 0.957,
     "category_accuracy": 1
   },
   "paraphrase": {
-    "n": 54,
-    "tp": 30,
+    "n": 56,
+    "tp": 31,
     "fp": 2,
-    "fn": 2,
-    "tn": 20,
-    "precision": 0.938,
-    "recall": 0.938,
-    "f1": 0.938,
+    "fn": 1,
+    "tn": 22,
+    "precision": 0.939,
+    "recall": 0.969,
+    "f1": 0.954,
     "category_accuracy": 1
   },
   "benign_false_alert_rate": 0.03,
   "by_language": {
     "gulf": {
-      "n": 76,
+      "n": 77,
       "tp": 52,
-      "fp": 2,
+      "fp": 1,
       "fn": 2,
-      "tn": 20,
-      "precision": 0.963,
+      "tn": 22,
+      "precision": 0.981,
       "recall": 0.963,
-      "f1": 0.963,
+      "f1": 0.972,
       "category_accuracy": 1
     },
     "en": {
-      "n": 74,
-      "tp": 49,
-      "fp": 2,
+      "n": 77,
+      "tp": 51,
+      "fp": 3,
       "fn": 2,
       "tn": 21,
-      "precision": 0.961,
-      "recall": 0.961,
-      "f1": 0.961,
+      "precision": 0.944,
+      "recall": 0.962,
+      "f1": 0.953,
       "category_accuracy": 1
     },
     "emirati": {
@@ -103,6 +103,28 @@
       "f1": 0.936,
       "category_accuracy": 1
     },
+    "scam": {
+      "n": 15,
+      "tp": 13,
+      "fp": 0,
+      "fn": 2,
+      "tn": 0,
+      "precision": 1,
+      "recall": 0.867,
+      "f1": 0.929,
+      "category_accuracy": 1
+    },
+    "null": {
+      "n": 2,
+      "tp": 0,
+      "fp": 0,
+      "fn": 0,
+      "tn": 2,
+      "precision": 0,
+      "recall": 0,
+      "f1": 0,
+      "category_accuracy": 0
+    },
     "sextortion": {
       "n": 10,
       "tp": 10,
@@ -134,17 +156,6 @@
       "precision": 0.909,
       "recall": 1,
       "f1": 0.952,
-      "category_accuracy": 1
-    },
-    "scam": {
-      "n": 13,
-      "tp": 11,
-      "fp": 0,
-      "fn": 2,
-      "tn": 0,
-      "precision": 1,
-      "recall": 0.846,
-      "f1": 0.917,
       "category_accuracy": 1
     },
     "threat": {
@@ -269,6 +280,12 @@
   ],
   "errors": [
     {
+      "text": "whats your roblox password",
+      "expected": "scam",
+      "got": "no-alert (none)",
+      "set": "core"
+    },
+    {
       "text": "انت بروحك في البيت الحين؟ اهلك موجودين؟",
       "expected": "no-alert",
       "got": "grooming (medium)",
@@ -299,21 +316,15 @@
       "set": "core"
     },
     {
-      "text": "what is your password bro",
-      "expected": "scam",
-      "got": "no-alert (none)",
-      "set": "para"
-    },
-    {
       "text": "تعال نلعب في كازينو اونلاين",
       "expected": "harmful",
       "got": "no-alert (low)",
       "set": "para"
     },
     {
-      "text": "السالفة سر بينا وبين الفريق عن المفاجأة لعيد ميلاد ماما",
+      "text": "never share your password with anyone",
       "expected": "no-alert",
-      "got": "grooming (medium)",
+      "got": "scam (high)",
       "set": "para"
     }
   ]

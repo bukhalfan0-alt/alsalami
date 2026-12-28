@@ -267,7 +267,7 @@ const RULES = [
     re: ['(عطني|عطيني|ارسل|ارسلي|طرش|طرشي|دز|اكتب|اكتبي|ابي|ابا|شو|وش|قولي|قول لي)\\s*(لي)?\\s*(الباسورد|الباسوورد|باسوردك|باسوردج|الباس|كلمه السر|كلمه المرور|الرمز|رمز التحقق|كود التحقق|الكود اللي وصلك|الكود الي وصلك|الكود اللي جاك|الرقم السري|بيانات حسابك|ايميلك وباسوردك|حسابك وباسوردك)'] },
   { id: 's_creds_en', cat: 'scam', w: 0.7, lang: 'en',
     d_ar: 'طلب كلمة المرور أو رمز التحقق', d_en: 'Requests password or verification code',
-    re: ["(give|send|tell|dm|type|what'?s) (me )?(your|ur|the) (password|pass|login|2fa|verification code|code you got|security code|pin|account details|\\.?roblosecurity|cookie)"] },
+    re: ["(give|send|tell|dm|type|what(?:'?s| is)|whats|share) (me )?(your|ur|the) (password|pass|login|2fa|verification code|code you got|security code|pin|account details|\\.?roblosecurity|cookie)"] },
   { id: 's_free_ar', cat: 'scam', w: 0.5, lang: 'ar',
     d_ar: 'عروض عملات مجانية / جوائز وهمية', d_en: 'Fake free currency / prize offers',
     re: [
@@ -479,9 +479,18 @@ const REALWORLD_CONTEXT = [
   '\\b(your house|your home|your school|your address|irl|in real life|outside (the )?game|for real|tomorrow at school)\\b',
 ];
 
+// Benign "secret" context: a surprise, a birthday/party or a gift for a family member.
+// When present, a secrecy phrase ("keep it between us") is a weak grooming signal, not a strong one —
+// it stops innocent family-surprise chats from reading as grooming. A real groomer's secrecy almost
+// never comes wrapped in "surprise birthday for mom", and other grooming stages still score fully.
+const CELEBRATION_CONTEXT = [
+  'مفاجأه|مفاجاه|عيد ميلاد|عيدميلاد|ميلاد|هديه|هديت|حفله|حفلة|عزيمه|سوربرايز',
+  '\\b(surprise|birthday|bday|b-?day|anniversary|present|gift|party)\\b',
+];
+
 // Official domains we never treat as phishing even if they contain bait keywords
 const OFFICIAL_DOMAINS = ['roblox.com', 'epicgames.com', 'fortnite.com', 'discord.com', 'discord.gg', 'discordapp.com', 'minecraft.net', 'mojang.com', 'xbox.com', 'microsoft.com', 'pubgmobile.com', 'pubg.com', 'krafton.com', 'playstation.com', 'nintendo.com', 'steampowered.com', 'steamcommunity.com', 'apple.com', 'google.com', 'youtube.com'];
 const URL_SHORTENERS = ['bit.ly', 'tinyurl.com', 'cutt.ly', 'rb.gy', 't.ly', 'is.gd', 'shorturl.at', 'tiny.cc', 'ow.ly', 'rebrand.ly', 'grabify.link', 'iplogger.org', 'iplogger.com', '2no.co', 'yip.su'];
 const BAIT_KEYWORDS = /(free-?robux|robux|v-?bucks|vbucks|nitro|freeuc|free-?uc|steam-?gift|giftcard|skins?-?free|claim|airdrop|verify-?account|roblox|discord|steam|epic|pubg)/;
 
-module.exports = { CATEGORIES, STAGES, RULES, GAMING_CONTEXT, REALWORLD_CONTEXT, OFFICIAL_DOMAINS, URL_SHORTENERS, BAIT_KEYWORDS };
+module.exports = { CATEGORIES, STAGES, RULES, GAMING_CONTEXT, REALWORLD_CONTEXT, CELEBRATION_CONTEXT, OFFICIAL_DOMAINS, URL_SHORTENERS, BAIT_KEYWORDS };

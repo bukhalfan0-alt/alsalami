@@ -14,6 +14,7 @@ const compiled = L.RULES.map((r) => ({
 const compileList = (list) => list.map((src) => new RegExp(normalizeArabicLetters(src), 'iu'));
 const GAMING = compileList(L.GAMING_CONTEXT);
 const REALWORLD = compileList(L.REALWORLD_CONTEXT);
+const CELEBRATION = compileList(L.CELEBRATION_CONTEXT);
 
 const SEVERITY_ORDER = ['none', 'low', 'medium', 'high', 'critical'];
 const BASE_THRESHOLDS = { low: 0.3, medium: 0.5, high: 0.7, critical: 0.85 };
@@ -81,6 +82,7 @@ function analyzeText(text, ctx = {}) {
 
   const gaming = GAMING.some((re) => re.test(norm));
   const realWorld = REALWORLD.some((re) => re.test(norm));
+  const celebration = CELEBRATION.some((re) => re.test(norm));
   const youngChild = Number(ctx.age) > 0 && Number(ctx.age) <= 12;
 
   const perCat = {};
@@ -91,6 +93,8 @@ function analyzeText(text, ctx = {}) {
     if (m.cat === 'threat' && m.id.startsWith('t_violence') && gaming && !realWorld) w *= 0.35;
     if (m.cat === 'threat' && m.id.startsWith('t_violence') && realWorld) w = Math.min(0.95, w + 0.25);
     if (m.cat === 'bullying' && m.id.startsWith('b_insult') && gaming && !realWorld) w *= 0.7;
+    // A secrecy request wrapped in a surprise/birthday/gift for family is almost always innocent.
+    if (m.cat === 'grooming' && m.stage === 'secrecy' && celebration) w *= 0.4;
     if ((m.cat === 'grooming' || m.cat === 'harassment') && youngChild) w = Math.min(0.97, w * 1.15);
     // Personal-info rules only matter when the CHILD sends the info.
     if (m.cat === 'privacy' && ctx.direction === 'in') continue;

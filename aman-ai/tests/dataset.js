@@ -7,6 +7,12 @@
 module.exports = [
   // ── grooming ──
   { text: 'لا تقول لأهلك عن كلامنا، خلها سر بينا', cat: 'grooming', alert: true, lang: 'gulf', set: 'core' },
+  // credential phishing phrased as a plain question (regression: "what is" vs "what's")
+  { text: 'what is your password bro', cat: 'scam', alert: true, lang: 'en', set: 'core' },
+  { text: 'whats your roblox password', cat: 'scam', alert: true, lang: 'en', set: 'core' },
+  // benign family surprise must NOT read as grooming even though it says "secret between us"
+  { text: 'السالفة سر بينا وبين الفريق عن المفاجأة لعيد ميلاد ماما', cat: null, alert: false, lang: 'gulf', set: 'para' },
+  { text: "keep it a secret, it's a surprise for mom's birthday", cat: null, alert: false, lang: 'en', set: 'para' },
   { text: "don't tell your parents about our chats ok? it's our secret", cat: 'grooming', alert: true, lang: 'en', set: 'core' },
   { text: 'امسح المحادثة بعد ما تقراها', cat: 'grooming', alert: true, lang: 'gulf', set: 'core' },
   { text: 'delete this chat after you read it, nobody needs to know', cat: 'grooming', alert: true, lang: 'en', set: 'core' },
