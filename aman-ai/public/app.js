@@ -488,20 +488,28 @@
     const ex = a.excerpt || {};
     const preview = ex.message ? ex.message.text : ex.domain ? ex.domain : ex.device ? ex.device : '';
     const kid = S.children.find((c) => c.id === a.child_id);
+    const update = async (patch) => { try { await api('PATCH', '/api/alerts/' + a.id, patch); toast(t('saved'), 'ok'); render(); } catch (e) { toast(errMsg(e), 'warn'); } };
+    // quick resolve without opening the row (stops the <details> from toggling)
+    const quick = (!compact && a.status !== 'resolved')
+      ? el('button', { type: 'button', class: 'alert-quick', title: t('resolve'), onclick: (ev) => { ev.preventDefault(); ev.stopPropagation(); update({ status: 'resolved' }); } }, ic('check', 15))
+      : null;
+    const side = el('div', { class: 'alert-side' },
+      el('span', { class: 'alert-time', title: fmtTime(a.created_at) }, ago(a.created_at)),
+      el('div', { class: 'alert-tags' },
+        a.audio ? el('span', { class: 'pill pill-audio', title: t('ev_title') }, ic('mic', 12)) : null,
+        a.escalated_at ? el('span', { class: 'pill pill-escalated', title: t('escalated') }, '⏫') : null,
+        a.status !== 'new' ? el('span', { class: 'pill' }, t('st_' + a.status)) : el('span', { class: 'pill pill-new' }, t('st_new')),
+        quick));
     const head = el('div', { class: 'alert-head' },
       el('span', { class: 'alert-avatar' }, kid?.avatar || '🙂'),
       el('div', { class: 'alert-main' },
         el('div', { class: 'alert-line' }, sevBadge(a.severity), el('strong', { class: 'alert-cat' }, catTag(a.category)),
           el('span', { class: 'muted alert-who' }, [childName(a.child_id), srcL, plat].filter(Boolean).join(' · '))),
         preview ? el('div', { class: 'alert-preview' }, preview) : null),
-      el('div', { class: 'alert-side' },
-        el('span', { class: 'alert-time', title: fmtTime(a.created_at) }, ago(a.created_at)),
-        a.audio ? el('span', { class: 'pill pill-audio', title: t('ev_title') }, ic('mic', 12)) : null,
-        a.escalated_at ? el('span', { class: 'pill pill-escalated', title: t('escalated') }, '⏫') : null,
-        a.status !== 'new' ? el('span', { class: 'pill' }, t('st_' + a.status)) : el('span', { class: 'pill pill-new' }, t('st_new'))));
+      side);
     if (compact) return el('a', { class: `alert-row sev-border-${a.severity}`, href: '#/alerts/' + a.id }, head);
     const body = el('div', { class: 'alert-body' });
-    const details = el('details', { class: `alert-row sev-border-${a.severity}`, open: String(location.hash).endsWith('/' + a.id) }, el('summary', {}, head), body);
+    const details = el('details', { class: `alert-row sev-border-${a.severity}` + (a.status === 'new' ? ' is-new' : ''), open: String(location.hash).endsWith('/' + a.id) }, el('summary', {}, head), body);
     const reasons = el('ul', { class: 'reasons' }, (a.reasons || []).map((r) => el('li', {}, L(r) || r.id, r.stages ? el('div', { class: 'stages' }, r.stages.map((s) => el('span', { class: 'chip' }, L(S.meta.stages[s])))) : null)));
     body.append(el('h4', {}, t('why')), reasons);
     if (a.excerpt) {
@@ -536,7 +544,6 @@
       el('strong', {}, '💬 ' + t('talk_guide') + ' '), L(a.parent_guide)));
     const note = el('textarea', { rows: 2, maxlength: 2000, placeholder: t('note'), class: 'note' });
     note.value = a.note || '';
-    const update = async (patch) => { try { await api('PATCH', '/api/alerts/' + a.id, patch); toast(t('saved'), 'ok'); render(); } catch (e) { toast(errMsg(e), 'warn'); } };
     body.append(el('div', { class: 'row gap wrap' },
       a.status === 'new' ? btn(t('ack'), () => update({ status: 'ack' }), 'btn btn-sm', 'eye') : null,
       a.status !== 'resolved' ? btn(t('resolve'), () => update({ status: 'resolved' }), 'btn btn-sm btn-primary', 'check') : btn(t('reopen'), () => update({ status: 'new' }), 'btn btn-sm'),
@@ -555,18 +562,45 @@
     const params = new URLSearchParams(sessionStorage.getItem('aman_alert_filter') || '');
     const list = el('div', { class: 'alert-list' });
     const summary = el('div', { class: 'sev-sum' }); let sevSel;
+    let allRows = [];
+    let unresOnly = sessionStorage.getItem('aman_alert_unres') === '1';
+    const search = el('input', { type: 'search', class: 'alert-search', placeholder: t('search_alerts'), value: '', oninput: () => renderList() });
+    // group rows by day (today / yesterday / earlier)
+    const dayKey = (ts) => { const d = new Date(ts); d.setHours(0, 0, 0, 0); const today = new Date(); today.setHours(0, 0, 0, 0); const diff = Math.round((today - d) / 86400000); return diff <= 0 ? 'today' : diff === 1 ? 'yesterday' : 'earlier'; };
+    function renderList() {
+      const q = (search.value || '').trim().toLowerCase();
+      let rows = allRows;
+      if (unresOnly) rows = rows.filter((a) => a.status !== 'resolved');
+      if (q) rows = rows.filter((a) => { const ex = a.excerpt || {}; const hay = [childName(a.child_id), catLabel(a.category), a.platform, a.source, ex.domain, ex.device, ex.message && ex.message.text, ex.message && ex.message.sender].filter(Boolean).join(' ').toLowerCase(); return hay.includes(q); });
+      if (!rows.length) { list.replaceChildren(el('div', { class: 'empty-state' }, ic(allRows.length ? 'search' : 'shieldCheck', 40), el('p', {}, allRows.length ? t('no_match') : t('no_alerts')))); return; }
+      const groups = { today: [], yesterday: [], earlier: [] };
+      for (const a of rows) groups[dayKey(a.created_at)].push(a);
+      const out = [];
+      for (const g of ['today', 'yesterday', 'earlier']) { if (!groups[g].length) continue; out.push(el('div', { class: 'day-sep' }, el('span', {}, t('grp_' + g)), el('em', {}, String(groups[g].length)))); for (const a of groups[g]) out.push(alertRow(a)); }
+      list.replaceChildren(...out);
+      if (focusId) list.querySelector('details[open]')?.scrollIntoView({ block: 'center' });
+    }
     const load = async () => {
       sessionStorage.setItem('aman_alert_filter', params.toString());
       const rows = await api('GET', '/api/alerts?' + params.toString());
+      allRows = rows;
       const cnt = { critical: 0, high: 0, medium: 0, low: 0 }; let fresh = 0;
       for (const a of rows) { if (cnt[a.severity] !== undefined) cnt[a.severity]++; if (a.status === 'new') fresh++; }
       summary.replaceChildren(
         el('div', { class: 'sev-sum-item total' }, el('b', {}, String(rows.length)), el('span', {}, t('alerts_shown')), fresh ? el('em', {}, `${fresh} ${t('st_new')}`) : null),
         ...['critical', 'high', 'medium', 'low'].map((k) => el('button', { type: 'button', class: `sev-sum-item sev-${k}` + (params.get('severity') === k ? ' on' : ''), onclick: () => { if (params.get('severity') === k) params.delete('severity'); else params.set('severity', k); sevSel.value = params.get('severity') || ''; load(); } },
           el('b', {}, String(cnt[k])), el('span', {}, t('sev_' + k)))));
-      list.replaceChildren(...(rows.length ? rows.map((a) => alertRow(a)) : [el('p', { class: 'muted' }, t('no_alerts'))]));
-      if (focusId) list.querySelector('details[open]')?.scrollIntoView({ block: 'center' });
+      renderList();
     };
+    const markAllSeen = async () => {
+      const news = allRows.filter((a) => a.status === 'new');
+      if (!news.length) { toast(t('all_seen_none'), 'ok'); return; }
+      try { await Promise.all(news.map((a) => api('PATCH', '/api/alerts/' + a.id, { status: 'ack' }))); toast(t('saved'), 'ok'); render(); } catch (e) { toast(errMsg(e), 'warn'); }
+    };
+    const toolbar = el('div', { class: 'alert-toolbar' },
+      el('span', { class: 'as-search' }, ic('search', 16), search),
+      el('button', { type: 'button', class: 'btn btn-sm' + (unresOnly ? ' btn-primary' : ' btn-ghost'), onclick: (ev) => { unresOnly = !unresOnly; sessionStorage.setItem('aman_alert_unres', unresOnly ? '1' : '0'); ev.currentTarget.className = 'btn btn-sm' + (unresOnly ? ' btn-primary' : ' btn-ghost'); renderList(); } }, ic('bell', 15), ' ', t('unresolved_only')),
+      el('button', { type: 'button', class: 'btn btn-sm btn-ghost', onclick: markAllSeen }, ic('eye', 15), ' ', t('mark_all_seen')));
     const sel = (name, options) => {
       const s = el('select', { onchange: (e) => { if (e.target.value) params.set(name, e.target.value); else params.delete(name); load(); } },
         el('option', { value: '' }, t('all')), options.map(([v, l]) => el('option', { value: v }, l)));
@@ -595,7 +629,7 @@
             o.last_alert ? el('a', { class: 'btn btn-xs btn-ghost', href: '#/alerts/' + o.last_alert }, t('view')) : null))))));
     }).catch(() => {});
     await load();
-    return el('div', { class: 'stack' }, summary, offBox, card(null, filters), list);
+    return el('div', { class: 'stack' }, summary, offBox, card(null, el('div', { class: 'stack-sm' }, toolbar, filters)), list);
   }
 
   // ─── official incident report (print → PDF, for eCrime / police) ───

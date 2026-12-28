@@ -1002,3 +1002,18 @@ a.alert-row:hover { box-shadow: var(--elev-1); }
 @media (prefers-reduced-motion: reduce) {
   .view-enter, .view-enter > *, .card, .kpi, .btn, .nav-item, .alert-row, .present .big-tile, .present .live-dot::first-letter { animation: none !important; transition: none !important; }
 }
+
+/* ---- alerts page polish (v4.9.1) ---- */
+.stack-sm { display: grid; gap: .7rem; }
+.alert-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; }
+.as-search { display: flex; align-items: center; gap: .4rem; flex: 1 1 14rem; min-width: 10rem; background: var(--surface-2); border: 1px solid var(--border); border-radius: 10px; padding: 0 .6rem; color: var(--text-2); }
+.as-search input { border: 0; background: transparent; padding: .5rem 0; width: 100%; color: var(--text); font: inherit; outline: none; }
+.day-sep { display: flex; align-items: center; gap: .6rem; margin: .5rem .15rem .1rem; color: var(--text-2); font-size: .82rem; font-weight: 600; }
+.day-sep::after { content: ""; flex: 1; height: 1px; background: var(--border); }
+.day-sep em { font-style: normal; background: var(--surface-2); border: 1px solid var(--border); border-radius: 99px; padding: 0 .5rem; font-size: .72rem; }
+.alert-tags { display: flex; align-items: center; gap: .3rem; flex-wrap: wrap; justify-content: flex-end; }
+.alert-quick { appearance: none; border: 1px solid var(--border); background: var(--surface); color: var(--good); width: 30px; height: 30px; border-radius: 9px; display: grid; place-items: center; cursor: pointer; transition: transform .12s ease, background .15s, color .15s, border-color .15s; }
+.alert-quick:hover { background: var(--good); color: #fff; border-color: var(--good); transform: translateY(-1px); }
+.alert-row.is-new { box-shadow: var(--elev-1), inset 3px 0 0 color-mix(in srgb, var(--brand-2) 50%, transparent); }
+.empty-state { display: grid; justify-items: center; gap: .6rem; padding: 2.4rem 1rem; color: var(--text-2); text-align: center; }
+.empty-state svg { color: color-mix(in srgb, var(--brand-2) 55%, var(--text-2)); opacity: .8; }
