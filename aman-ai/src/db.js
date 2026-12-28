@@ -39,6 +39,18 @@ CREATE TABLE IF NOT EXISTS sessions (
   created_at INTEGER NOT NULL,
   ip TEXT
 );
+CREATE TABLE IF NOT EXISTS passkeys (
+  id INTEGER PRIMARY KEY,
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  family_id INTEGER NOT NULL,
+  cred_id TEXT NOT NULL UNIQUE,
+  public_key TEXT NOT NULL,
+  sign_count INTEGER NOT NULL DEFAULT 0,
+  rp_id TEXT NOT NULL,
+  label TEXT,
+  created_at INTEGER NOT NULL,
+  last_used INTEGER
+);
 CREATE TABLE IF NOT EXISTS devices (
   id INTEGER PRIMARY KEY,
   family_id INTEGER NOT NULL REFERENCES families(id) ON DELETE CASCADE,

@@ -22,7 +22,7 @@ const portal = require('./src/portal');
 const coach = require('./src/coach');
 const crypto = require('node:crypto');
 
-const VERSION = '4.6.0';
+const VERSION = '4.7.0';
 const MAX_JSON = 1024 * 1024;
 const MAX_AUDIO = 25 * 1024 * 1024;
 
@@ -134,6 +134,7 @@ const validEmail = (e) => /^[^\s@]{1,64}@[^\s@]{1,190}\.[^\s@]{2,}$/.test(e);
 const lan = require('./src/lan');
 const apps = require('./src/apps');
 const games = require('./src/games');
+const webauthn = require('./src/webauthn');
 const controls = require('./src/controls');
 const ages = require('./src/agegroups');
 const fam = require('./src/family');
@@ -822,6 +823,81 @@ route('POST', '/api/ntfy/test', { auth: 'parent' }, async (req, res, ctx) => {
   const r = await notify.sendNtfy('🛡 AMAN — رسالة تجربة', 'test message / رسالة تجربة', 'low', ['bell']);
   if (!r.ok) throw new HttpError(400, 'ntfy_failed', r.error);
   return r;
+});
+
+// ── Passkeys / Face ID (WebAuthn) ──────────────────────────────────────────────
+// Short-lived challenge store (in memory; a challenge is single-use and expires in 5 min).
+const waFlows = new Map();
+function waPutFlow(data) { const id = C.randomToken(18); waFlows.set(id, { ...data, exp: Date.now() + 300000 }); return id; }
+function waTakeFlow(id) { const f = waFlows.get(id); if (!f) return null; waFlows.delete(id); if (f.exp < Date.now()) return null; return f; }
+setInterval(() => { const now = Date.now(); for (const [k, v] of waFlows) if (v.exp < now) waFlows.delete(k); }, 120000).unref();
+function waOrigin(req) {
+  const o = req.headers.origin;
+  if (o && /^https?:\/\//.test(o)) return o;
+  const proto = String(req.headers['x-forwarded-proto'] || '').split(',')[0].trim() || (config.secureCookies ? 'https' : 'http');
+  return `${proto}://${req.headers.host}`;
+}
+const waRpId = (origin) => { try { return new URL(origin).hostname; } catch { return 'localhost'; } };
+
+route('GET', '/api/passkey', { auth: 'parent' }, (req, res, ctx) => {
+  const rows = db.all('SELECT id, label, created_at, last_used FROM passkeys WHERE user_id = ? ORDER BY created_at DESC', ctx.user.id);
+  return { passkeys: rows, supported: true };
+});
+route('POST', '/api/passkey/register/begin', { auth: 'parent' }, (req, res, ctx) => {
+  rateLimit('pk-reg:' + ctx.user.id, 20, 600000);
+  const origin = waOrigin(req); const rpId = waRpId(origin);
+  const challenge = webauthn.bufToB64url(C.randomToken(32));
+  const flowId = waPutFlow({ kind: 'reg', userId: ctx.user.id, challenge, origin, rpId });
+  const exclude = db.all('SELECT cred_id FROM passkeys WHERE user_id = ?', ctx.user.id).map((r) => r.cred_id);
+  const options = webauthn.registrationOptions({ rpId, rpName: 'AMAN — أمان', userId: ctx.user.id, userName: ctx.user.name || ctx.user.email || ('parent-' + ctx.user.id), challenge, excludeIds: exclude });
+  return { flowId, options };
+});
+route('POST', '/api/passkey/register/finish', { auth: 'parent' }, async (req, res, ctx) => {
+  const b = await readJson(req);
+  const flow = waTakeFlow(String(b.flowId || ''));
+  if (!flow || flow.kind !== 'reg' || flow.userId !== ctx.user.id) throw bad('flow_expired', 'Please try again');
+  let reg;
+  try {
+    reg = webauthn.verifyRegistration({ attestationObject: b.attestationObject, clientDataJSON: b.clientDataJSON, expectedChallenge: flow.challenge, expectedOrigin: flow.origin, rpId: flow.rpId });
+  } catch (e) { throw new HttpError(400, 'passkey_failed', String(e.message).slice(0, 120)); }
+  if (db.get('SELECT 1 FROM passkeys WHERE cred_id = ?', reg.credentialId)) return { ok: true, already: true };
+  const label = str(b.label || '', 'label', { max: 40 }).trim() || 'Face ID / بصمة';
+  db.run('INSERT INTO passkeys (user_id, family_id, cred_id, public_key, sign_count, rp_id, label, created_at) VALUES (?,?,?,?,?,?,?,?)',
+    ctx.user.id, ctx.user.family_id, reg.credentialId, reg.publicKeyJwk, reg.signCount, flow.rpId, label, Date.now());
+  S.audit(ctx.user.family_id, ctx.user.id, 'passkey', 'add', ctx.ip);
+  return { ok: true };
+});
+route('DELETE', '/api/passkey/:id', { auth: 'parent' }, (req, res, ctx) => {
+  const id = Number(ctx.params.id);
+  const r = db.run('DELETE FROM passkeys WHERE id = ? AND user_id = ?', id, ctx.user.id);
+  if (r.changes) S.audit(ctx.user.family_id, ctx.user.id, 'passkey', 'remove', ctx.ip);
+  return { ok: true };
+});
+route('POST', '/api/passkey/login/begin', {}, (req, res, ctx) => {
+  rateLimit('pk-login:' + ctx.ip, 30, 60000);
+  const origin = waOrigin(req); const rpId = waRpId(origin);
+  const challenge = webauthn.bufToB64url(C.randomToken(32));
+  const flowId = waPutFlow({ kind: 'login', challenge, origin, rpId });
+  return { flowId, options: webauthn.loginOptions({ rpId, challenge }) };
+});
+route('POST', '/api/passkey/login/finish', {}, async (req, res, ctx) => {
+  rateLimit('pk-login:' + ctx.ip, 30, 60000);
+  const b = await readJson(req);
+  const flow = waTakeFlow(String(b.flowId || ''));
+  if (!flow || flow.kind !== 'login') throw bad('flow_expired', 'Please try again');
+  const pk = db.get('SELECT * FROM passkeys WHERE cred_id = ?', String(b.id || ''));
+  if (!pk || pk.rp_id !== flow.rpId) throw new HttpError(401, 'passkey_unknown', 'Unknown passkey');
+  let v;
+  try {
+    v = webauthn.verifyAssertion({ authenticatorData: b.authenticatorData, clientDataJSON: b.clientDataJSON, signature: b.signature, publicKeyJwk: pk.public_key, expectedChallenge: flow.challenge, expectedOrigin: flow.origin, rpId: flow.rpId, prevCount: pk.sign_count });
+  } catch (e) { throw new HttpError(401, 'passkey_failed', String(e.message).slice(0, 120)); }
+  const user = db.get("SELECT * FROM users WHERE id = ? AND role = 'parent'", pk.user_id);
+  if (!user) throw new HttpError(401, 'passkey_unknown');
+  db.run('UPDATE passkeys SET sign_count = ?, last_used = ? WHERE id = ?', v.signCount, Date.now(), pk.id);
+  db.run('UPDATE users SET failed_logins = 0, locked_until = 0 WHERE id = ?', user.id);
+  S.audit(user.family_id, user.id, 'login', 'passkey', ctx.ip);
+  createSession(res, user, ctx.ip);
+  return { user: publicUser(user) };
 });
 
 // ─── Second parent: remove (never yourself, never the last parent) ───

@@ -2,6 +2,8 @@
 /* global window */
 window.I18N = {
   ar: {
+    or: 'أو',
+    face_login: 'الدخول ببصمة الوجه',
     app: 'أمان', app_full: 'AMAN AI – أمان', tagline: 'حماية الأطفال في الألعاب والإنترنت بالذكاء الاصطناعي المحلي',
     lang_switch: 'English', parent: 'ولي الأمر', child: 'الطفل', login: 'دخول', logout: 'خروج', email: 'البريد الإلكتروني', password: 'كلمة المرور',
     family_code: 'رمز العائلة', username: 'اسم المستخدم', pin: 'الرمز السري (PIN)', setup_title: 'إعداد أمان لأول مرة', setup_btn: 'إنشاء حساب العائلة',
@@ -167,6 +169,8 @@ window.I18N = {
     no_location: 'لم يُرسل موقع', guidance: 'إرشاد', table_view: 'عرض كجدول', day: 'اليوم', count: 'العدد', child_view_note: 'هكذا يرى الطفل شرح الحماية حسب عمره.',
   },
   en: {
+    or: 'or',
+    face_login: 'Login with Face ID',
     app: 'AMAN', app_full: 'AMAN AI – أمان', tagline: 'Protecting children in games and online with local AI',
     lang_switch: 'العربية', parent: 'Parent', child: 'Child', login: 'Sign in', logout: 'Sign out', email: 'Email', password: 'Password',
     family_code: 'Family code', username: 'Username', pin: 'PIN', setup_title: 'First-time AMAN setup', setup_btn: 'Create family account',
@@ -330,6 +334,8 @@ window.I18N = {
     no_location: 'No location shared', guidance: 'Guidance', table_view: 'Table view', day: 'Day', count: 'Count', child_view_note: 'This is how the child sees the protection explained for their age.',
   },
   ur: {
+    or: 'یا',
+    face_login: 'فیس آئی ڈی سے لاگ ان',
     nav_present: 'لائیو', nav_school: 'اسکول موڈ', 
     img_title: 'بھیجنے سے پہلے تصویر جانچیں', img_check: 'جانچیں', 
     emg_title: 'ایمرجنسی اسکرین', mark_reviewed: 'جائزہ مکمل', region: 'علاقہ', 
@@ -379,6 +385,8 @@ window.I18N = {
     talk_btn: 'والدین کو بھیجیں',
   },
   hi: {
+    or: 'या',
+    face_login: 'फेस आईडी से लॉगिन',
     nav_present: 'लाइव', nav_school: 'स्कूल मोड', 
     img_title: 'भेजने से पहले छवि जाँचें', img_check: 'जाँचें', 
     emg_title: 'आपातकालीन स्क्रीन', mark_reviewed: 'समीक्षा पूर्ण', region: 'क्षेत्र', 

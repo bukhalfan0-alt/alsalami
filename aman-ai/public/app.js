@@ -269,6 +269,30 @@
     shell(null, authFrame(el('h2', {}, t('setup_title')), f));
   }
 
+  // ─── Passkeys / Face ID (WebAuthn) ───
+  const waOk = () => !!(window.PublicKeyCredential && navigator.credentials && navigator.credentials.create);
+  const b64urlToBuf = (s) => { s = String(s).replace(/-/g, '+').replace(/_/g, '/'); const pad = s.length % 4 ? '='.repeat(4 - (s.length % 4)) : ''; const bin = atob(s + pad); const b = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) b[i] = bin.charCodeAt(i); return b.buffer; };
+  const bufToB64url = (buf) => { const b = new Uint8Array(buf); let s = ''; for (let i = 0; i < b.length; i++) s += String.fromCharCode(b[i]); return btoa(s).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, ''); };
+  async function passkeyRegister() {
+    if (!waOk()) throw new Error(S.lang === 'ar' ? 'جهازك لا يدعم بصمة الوجه' : 'This device does not support passkeys');
+    const { flowId, options } = await api('POST', '/api/passkey/register/begin', {});
+    options.challenge = b64urlToBuf(options.challenge);
+    options.user.id = b64urlToBuf(options.user.id);
+    if (options.excludeCredentials) options.excludeCredentials = options.excludeCredentials.map((c) => ({ ...c, id: b64urlToBuf(c.id) }));
+    const cred = await navigator.credentials.create({ publicKey: options });
+    const r = cred.response;
+    await api('POST', '/api/passkey/register/finish', { flowId, attestationObject: bufToB64url(r.attestationObject), clientDataJSON: bufToB64url(r.clientDataJSON) });
+  }
+  async function passkeyLogin() {
+    if (!waOk()) throw new Error(S.lang === 'ar' ? 'جهازك لا يدعم بصمة الوجه' : 'This device does not support passkeys');
+    const { flowId, options } = await api('POST', '/api/passkey/login/begin', {});
+    options.challenge = b64urlToBuf(options.challenge);
+    if (options.allowCredentials) options.allowCredentials = options.allowCredentials.map((c) => ({ ...c, id: b64urlToBuf(c.id) }));
+    const cred = await navigator.credentials.get({ publicKey: options });
+    const r = cred.response;
+    return api('POST', '/api/passkey/login/finish', { flowId, id: cred.id, authenticatorData: bufToB64url(r.authenticatorData), clientDataJSON: bufToB64url(r.clientDataJSON), signature: bufToB64url(r.signature) });
+  }
+
   function viewLogin() {
     let mode = 'parent';
     const body = el('div');
@@ -289,7 +313,13 @@
         ? el('form', { class: 'form', onsubmit: submit },
           field(t('email'), el('input', { name: 'email', type: 'email', required: true, autocomplete: 'username' })),
           field(t('password'), el('input', { name: 'password', type: 'password', required: true, autocomplete: 'current-password' })),
-          el('button', { class: 'btn btn-primary', type: 'submit' }, t('login')))
+          el('button', { class: 'btn btn-primary', type: 'submit' }, t('login')),
+          waOk() ? el('div', { class: 'or-sep' }, el('span', {}, t('or'))) : null,
+          waOk() ? el('button', { class: 'btn btn-ghost btn-face', type: 'button', onclick: async (e) => {
+            e.preventDefault(); const bt = e.currentTarget; bt.disabled = true;
+            try { const r = await passkeyLogin(); S.me = r.user; connectEvents(); go('#/dashboard'); }
+            catch (err) { if (err && err.name === 'NotAllowedError') { bt.disabled = false; return; } toast(errMsg(err), 'warn'); bt.disabled = false; }
+          } }, ic('scan', 20), t('face_login')) : null)
         : el('form', { class: 'form', onsubmit: submit },
           field(t('family_code'), el('input', { name: 'family_code', required: true, maxlength: 10, autocapitalize: 'characters', class: 'mono' })),
           field(t('username'), el('input', { name: 'username', required: true, autocapitalize: 'none', autocomplete: 'username' })),
@@ -1916,7 +1946,7 @@
     const del = el('form', { class: 'form', onsubmit: async (e) => { e.preventDefault(); const d = Object.fromEntries(new FormData(e.target)); try { await api('POST', '/api/family/delete', d); S.me = null; go('#/'); } catch (err) { toast(errMsg(err), 'warn'); } } },
       field(t('family_name'), el('input', { name: 'confirm', required: true })), field(t('password'), el('input', { name: 'password', type: 'password', required: true })), el('button', { class: 'btn btn-danger', type: 'submit' }, t('delete_family')));
     const portalNow = await api('GET', '/api/network').then((x) => x.protect.portal_enabled).catch(() => sys.portal.enabled);
-    const [tg, scr, ntfy] = await Promise.all([api('GET', '/api/telegram').catch(() => ({ on: false })), api('GET', '/api/screen').catch(() => ({ on: false })), api('GET', '/api/ntfy').catch(() => ({ on: false }))]);
+    const [tg, scr, ntfy, pk] = await Promise.all([api('GET', '/api/telegram').catch(() => ({ on: false })), api('GET', '/api/screen').catch(() => ({ on: false })), api('GET', '/api/ntfy').catch(() => ({ on: false })), api('GET', '/api/passkey').catch(() => ({ passkeys: [] }))]);
     const escMin = el('input', { type: 'number', min: 0, max: 1440, value: sys.portal.escalate_minutes ?? 30, style: 'max-width:7rem' });
     const helpC = el('input', { type: 'text', maxlength: 64, value: sys.portal.help_contact || '', placeholder: '+9715… / https://…' });
     const escCard = icard('bell', t('escalate_title'), el('p', { class: 'muted small' }, t('escalate_help')),
@@ -1985,7 +2015,7 @@
       el('div', { class: 'grid-2' }, guestCard, travelCard),
       el('div', { class: 'grid-2' }, demoCard, reliabilityCard),
       el('div', { class: 'grid-2' }, ntfyCard(ntfy), telegramCard(tg)),
-      el('div', { class: 'grid-2' }, screenCard(scr), el('div')),
+      el('div', { class: 'grid-2' }, screenCard(scr), passkeyCard(pk)),
       card(t('system_status'), el('div', { class: 'kv-grid' },
         kv(t('ollama'), el('span', { class: 'st ' + (sys.ollama.ok ? 'st-on' : 'st-off') }, `${sys.ollama.model} (${sys.ollama.mode})${sys.ollama.error ? ' — ' + sys.ollama.error : ''}`)),
         kv('DNS', el('span', { class: 'st ' + (sys.dns.running ? 'st-on' : 'st-off') }, sys.dns.running ? `UDP ${sys.dns.port}` : (sys.dns.error || ''))), kv(t('layer_portal'), ok(sys.portal.enabled)),
@@ -2007,6 +2037,25 @@
       card(t('danger'), el('p', { class: 'muted' }, t('delete_family_help')), del));
   }
 
+  function passkeyCard(pk) {
+    const P = (ar, en) => (S.lang === 'ar' ? ar : en);
+    const list = (pk.passkeys || []);
+    const add = btn(P('تفعيل على هذا الجهاز', 'Enable on this device'), async () => {
+      add.disabled = true;
+      try { await passkeyRegister(); toast(P('تم التفعيل ✓', 'Enabled ✓'), 'ok'); render(); }
+      catch (e) { if (e && e.name === 'NotAllowedError') { add.disabled = false; return; } toast(errMsg(e), 'warn'); add.disabled = false; }
+    }, 'btn btn-primary', 'scan');
+    return icard('scan', P('تسجيل الدخول ببصمة الوجه', 'Login with Face ID'),
+      el('p', { class: 'muted small' }, P('فعّلها على جوالك، وبعدها تدخل أمان ببصمة الوجه أو بصمة الإصبع بدل كتابة كلمة السر. المفتاح الخاص يبقى داخل جوالك ولا يخرج منه.', 'Enable it on your phone, then sign in with Face ID or your fingerprint instead of typing the password. The private key never leaves your phone.')),
+      list.length ? el('div', { class: 'stack-sm' },
+        el('ul', { class: 'pk-list' }, ...list.map((p) => el('li', { class: 'pk-row' },
+          ic('scan', 16), el('span', { class: 'pk-lbl' }, p.label || 'Face ID'),
+          el('span', { class: 'muted small' }, p.last_used ? P('آخر دخول ', 'last used ') + ago(p.last_used) : ago(p.created_at)),
+          btn('', async () => { if (!confirm(P('إزالة هذا الجهاز؟', 'Remove this device?'))) return; await api('DELETE', '/api/passkey/' + p.id); render(); }, 'btn btn-sm btn-ghost', 'trash')))),
+        waOk() ? add : el('p', { class: 'muted small' }, P('لإضافة جهاز آخر، افتح أمان عليه وفعّلها من هنا.', 'To add another device, open AMAN on it and enable it there.')))
+        : el('div', { class: 'stack-sm' },
+          waOk() ? add : el('p', { class: 'warn-text small' }, P('هذا المتصفح لا يدعم بصمة الوجه. افتح أمان من جوالك.', 'This browser does not support passkeys. Open AMAN on your phone.'))));
+  }
   function ntfyCard(n) {
     const P = (ar, en) => (S.lang === 'ar' ? ar : en);
     const topic = el('input', { placeholder: 'aman-xxxxxx', dir: 'ltr', autocomplete: 'off', value: n.suggest || '' });

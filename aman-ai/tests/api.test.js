@@ -353,6 +353,28 @@ test('3.6: readiness check reports core/demo/optional groups and flips ready whe
   await req('POST', '/api/demo/clear', { jar: 'p1' });
 });
 
+test('passkey / Face ID: options issued, forged assertion rejected, listing works', async () => {
+  // registration options for a logged-in parent
+  const beg = await req('POST', '/api/passkey/register/begin', { jar: 'p1', body: {} });
+  assert.equal(beg.status, 200);
+  assert.ok(beg.data.flowId && beg.data.options && beg.data.options.challenge, 'returns a challenge');
+  assert.equal(beg.data.options.authenticatorSelection.residentKey, 'required');
+  assert.ok(beg.data.options.pubKeyCredParams.some((p) => p.alg === -7), 'offers ES256');
+  // a login challenge is public (no auth), but a forged/garbage assertion must be refused
+  const lb = await req('POST', '/api/passkey/login/begin', {});
+  assert.equal(lb.status, 200);
+  assert.ok(lb.data.options.challenge);
+  const forged = await req('POST', '/api/passkey/login/finish', { body: { flowId: lb.data.flowId, id: 'ZmFrZQ', authenticatorData: 'AAAA', clientDataJSON: 'e30', signature: 'AAAA' } });
+  assert.equal(forged.status, 401);
+  // no passkeys registered yet for this parent
+  const list = await req('GET', '/api/passkey', { jar: 'p1' });
+  assert.equal(list.status, 200);
+  assert.deepEqual(list.data.passkeys, []);
+  // a stale/invalid registration flow is rejected (no silent accept)
+  const bad = await req('POST', '/api/passkey/register/finish', { jar: 'p1', body: { flowId: 'nope', attestationObject: 'AA', clientDataJSON: 'AA' } });
+  assert.equal(bad.status, 400);
+});
+
 test('ntfy phone alerts: status shape and topic validation', async () => {
   const r = await req('GET', '/api/ntfy', { jar: 'p1' });
   assert.equal(r.status, 200);
