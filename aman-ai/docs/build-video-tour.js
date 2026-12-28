@@ -78,8 +78,16 @@ Object.assign(process.env, { AMAN_DATA_DIR: path.join(T, 'data4'), OLLAMA_URL: '
   const goto = async (hash) => { await pg.goto('http://localhost:4796/aman/' + hash); await pg.waitForTimeout(1400); await pg.evaluate(() => window.scrollTo(0, 0)); };
   const hold = (ms) => pg.waitForTimeout(ms);
 
+  // persistent copyright watermark (self-healing, top-left, survives app re-renders)
+  const watermark = async () => { await pg.evaluate(() => {
+      window.__wmHTML = '© 2025 محمد خلفان السلامي · جميع الحقوق محفوظة';
+      const paint = () => { let w = document.getElementById('vwm'); if (!w) { w = document.createElement('div'); w.id = 'vwm'; document.body.appendChild(w); } w.style.cssText = 'position:fixed!important;top:12px!important;left:14px!important;z-index:2147483647!important;background:rgba(15,78,74,.82)!important;color:#CFF3EC!important;padding:5px 12px!important;border-radius:8px!important;font-family:Arial,sans-serif!important;font-size:12px!important;direction:rtl!important;pointer-events:none!important'; if (w.innerHTML !== window.__wmHTML) w.innerHTML = window.__wmHTML; };
+      paint(); if (!window.__wmKeep) window.__wmKeep = setInterval(paint, 90);
+    }); };
+
   // scene 0: title
   await goto('#/'); await titleCard('أمان', 'كيف يعمل البرنامج — جولة في الشاشات والصلاحيات'); await hold(3500); await clearTitle();
+  await watermark();
   // scene 1: dashboard
   await cap('الرئيسية — مركز الحماية', 'درجة أمان البيت، عدد الأطفال، والتنبيهات المفتوحة'); await hold(4500); await slowScroll(500, 2500); await hold(1500);
   // scene 2: alerts
@@ -103,7 +111,7 @@ Object.assign(process.env, { AMAN_DATA_DIR: path.join(T, 'data4'), OLLAMA_URL: '
   // scene 11: present / live
   await goto('#/present'); await cap('العرض المباشر', 'لوحة حيّة بالمؤشرات — مناسبة للعرض على شاشة كبيرة'); await hold(4500); await hold(500);
   // outro
-  await titleCard('أمان', 'حماية استباقية · خصوصية تامة · قرار بشري'); await hold(3500); await clearTitle();
+  await titleCard('أمان', 'حماية استباقية · خصوصية تامة · قرار بشري<br><br>© 2025 محمد خلفان السلامي · جميع الحقوق محفوظة'); await hold(4000); await clearTitle();
 
   await ctx.close(); // finalizes the video file
   const files = fs.readdirSync(vdir).filter((f) => f.endsWith('.webm'));

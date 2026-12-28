@@ -10,6 +10,9 @@ p.title = 'أمان — كيف يعمل البرنامج';
 const TEAL = '0F766E', TEAL_D = '134E4A', MINT = 'CCFBF1', INK = '0F172A', SLATE = '475569', LIGHT = 'F0FDFA', LINE = 'CBD5E1', WHITE = 'FFFFFF', GOLD = 'F59E0B', RED = 'DC2626';
 const FONT = 'Arial';
 const W = 13.33, H = 7.5;
+const COPY = '\u00A9 2025 \u0645\u062d\u0645\u062f \u062e\u0644\u0641\u0627\u0646 \u0627\u0644\u0633\u0644\u0627\u0645\u064a \u00b7 \u062c\u0645\u064a\u0639 \u0627\u0644\u062d\u0642\u0648\u0642 \u0645\u062d\u0641\u0648\u0638\u0629';
+function mkSlide() { const sl = p.addSlide(); sl.addText(COPY, { x: 0.4, y: 7.06, w: 12.53, h: 0.3, fontFace: FONT, rtlMode: true, align: 'center', fontSize: 8, color: '94A3B8', isTextBox: true }); return sl; }
+
 
 const AR = (t) => ({ fontFace: FONT, rtlMode: true, align: 'right' });
 function tx(slide, text, opt) { slide.addText(text, Object.assign({ fontFace: FONT, rtlMode: true, align: 'right', isTextBox: true }, opt)); }
@@ -29,7 +32,7 @@ function iconDot(slide, emoji, x, y, d, fill) {
 }
 
 // ───────────────────────── 1. TITLE ─────────────────────────
-let s = p.addSlide(); bg(s, TEAL_D);
+let s = mkSlide(); bg(s, TEAL_D);
 s.addShape('ellipse', { x: 9.6, y: -2.1, w: 6.2, h: 6.2, fill: { color: TEAL }, line: { type: 'none' } });
 s.addShape('ellipse', { x: 11.2, y: 3.9, w: 4.6, h: 4.6, fill: { color: '155E59' }, line: { type: 'none' } });
 s.addText('🛡️', { x: 0.6, y: 0.5, w: 1.4, h: 1.4, fontSize: 54, align: 'center', valign: 'middle', isTextBox: true });
@@ -46,7 +49,7 @@ function header(slide, kicker, title) {
 }
 
 // ───────────────────────── 2. PROBLEM ─────────────────────────
-s = p.addSlide(); bg(s, WHITE);
+s = mkSlide(); bg(s, WHITE);
 header(s, 'لماذا نحتاجه', 'الخطر صار داخل البيت');
 const probs = [
   ['🎮', 'الألعاب والدردشة', 'غرباء يتواصلون مع الأطفال داخل الألعاب ومنصات التواصل'],
@@ -64,13 +67,13 @@ probs.forEach((c, i) => {
 });
 
 // ───────────────────────── 3. WHAT IS AMAN ─────────────────────────
-s = p.addSlide(); bg(s, TEAL_D);
+s = mkSlide(); bg(s, TEAL_D);
 tx(s, 'ما هو أمان؟', { x: 0.6, y: 1.7, w: 12.1, h: 0.8, fontSize: 30, bold: true, color: MINT, align: 'center' });
 tx(s, 'حارس ذكي لشبكة بيتك', { x: 0.6, y: 2.6, w: 12.1, h: 1.0, fontSize: 44, bold: true, color: WHITE, align: 'center' });
 tx(s, 'يراقب مؤشرات الخطر على أجهزة الأطفال، يحلّلها بالذكاء الاصطناعي،\nوينبّهك فوراً — كل ذلك داخل بيتك وبخصوصية تامة', { x: 1.6, y: 3.9, w: 10.1, h: 1.3, fontSize: 18, color: 'A7F3D0', align: 'center', lineSpacingMultiple: 1.2 });
 
 // ───────────────────────── 4. HOW IT WORKS — OVERVIEW (3 steps) ─────────────────────────
-s = p.addSlide(); bg(s, WHITE);
+s = mkSlide(); bg(s, WHITE);
 header(s, 'آلية العمل', 'كيف يعمل؟ ثلاث خطوات');
 const steps = [
   ['1', '🔌', 'يتصل بالشبكة', 'كل أجهزة البيت تمرّ عبر أمان من خلال الراوتر'],
@@ -91,7 +94,7 @@ tx(s, 'المعالجة كلها داخل جهاز المنزل — لا تخر�
 
 // ───────────────────────── 5. STEP 1 ─────────────────────────
 function stepSlide(num, emoji, title, kicker, points, note) {
-  const sl = p.addSlide(); bg(sl, WHITE);
+  const sl = mkSlide(); bg(sl, WHITE);
   // left visual panel
   sl.addShape('roundRect', { x: 0.6, y: 1.0, w: 4.4, h: 5.6, rectRadius: 0.15, fill: { color: TEAL_D }, line: { type: 'none' } });
   badge(sl, num, 2.45, 1.7, 1.1, GOLD, INK);
@@ -133,7 +136,7 @@ stepSlide('3', '🔔', 'ينبّهك فوراً', 'آلية العمل — ال�
 ], 'تقرير حادثة رسمي جاهز للطباعة ورفعه للجهات المختصة عند الحاجة');
 
 // ───────────────────────── 8. WHAT IT PROTECTS ─────────────────────────
-s = p.addSlide(); bg(s, WHITE);
+s = mkSlide(); bg(s, WHITE);
 header(s, 'نطاق الحماية', 'ما الذي يحمي منه؟');
 const threats = [
   ['🚫', 'المحتوى الإباحي', 'حظر تلقائي على كل الأجهزة'],
@@ -153,7 +156,7 @@ threats.forEach((c, i) => {
 });
 
 // ───────────────────────── 9. PRIVACY ─────────────────────────
-s = p.addSlide(); bg(s, TEAL_D);
+s = mkSlide(); bg(s, TEAL_D);
 tx(s, 'الخصوصية أولاً', { x: 0.6, y: 0.7, w: 12.1, h: 0.4, fontSize: 13, bold: true, color: MINT });
 tx(s, 'حماية بلا تجسّس', { x: 0.6, y: 1.05, w: 12.1, h: 0.8, fontSize: 32, bold: true, color: WHITE });
 const priv = [
@@ -172,7 +175,7 @@ priv.forEach((c, i) => {
 });
 
 // ───────────────────────── 10. WHY DIFFERENT ─────────────────────────
-s = p.addSlide(); bg(s, WHITE);
+s = mkSlide(); bg(s, WHITE);
 header(s, 'لماذا أمان', 'الفرق عن الحلول الأخرى');
 // comparison: two columns
 const colX = { others: 0.6, aman: 6.95 };
@@ -186,7 +189,7 @@ othersL.forEach((t0, i) => { const y = 2.95 + i * 0.66; s.addText('✕', { x: co
 amanL.forEach((t0, i) => { const y = 2.95 + i * 0.66; s.addText('✓', { x: colX.aman + 4.95, y, w: 0.4, h: 0.4, fontSize: 14, bold: true, color: TEAL, align: 'center', isTextBox: true }); tx(s, t0, { x: colX.aman + 0.3, y, w: 4.6, h: 0.5, fontSize: 13, bold: true, color: TEAL_D }); });
 
 // ───────────────────────── 11. SCALE ─────────────────────────
-s = p.addSlide(); bg(s, WHITE);
+s = mkSlide(); bg(s, WHITE);
 header(s, 'الرؤية', 'من منزل إلى وطن');
 const scale = [['🏠', 'منزل', 'حماية عائلة واحدة'], ['🏘️', 'حيّ', 'إحصائيات مجمّعة بلا هوية'], ['🏫', 'مدرسة', 'حماية شبكات التعليم'], ['🇦🇪', 'وطني', 'منظومة حماية شاملة']];
 scale.forEach((c, i) => {
@@ -200,7 +203,7 @@ scale.forEach((c, i) => {
 tx(s, 'نموذج إماراتي مبتكر قابل للتوسّع، يبدأ من البيت وينمو مع الشراكات', { x: 0.6, y: 5.7, w: 12.1, h: 0.5, fontSize: 15, italic: true, color: TEAL, align: 'center' });
 
 // ───────────────────────── 12. CLOSING ─────────────────────────
-s = p.addSlide(); bg(s, TEAL_D);
+s = mkSlide(); bg(s, TEAL_D);
 s.addShape('ellipse', { x: -2.0, y: 4.2, w: 6.0, h: 6.0, fill: { color: TEAL }, line: { type: 'none' } });
 s.addText('🛡️', { x: 5.96, y: 1.2, w: 1.4, h: 1.4, fontSize: 52, align: 'center', valign: 'middle', isTextBox: true });
 tx(s, 'أمان', { x: 0.6, y: 2.7, w: 12.1, h: 1.0, fontSize: 48, bold: true, color: WHITE, align: 'center' });
