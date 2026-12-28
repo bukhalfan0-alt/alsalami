@@ -353,6 +353,19 @@ test('3.6: readiness check reports core/demo/optional groups and flips ready whe
   await req('POST', '/api/demo/clear', { jar: 'p1' });
 });
 
+test('games: overview lists known games with honest chat visibility', async () => {
+  const r = await req('GET', '/api/games', { jar: 'p1' });
+  assert.equal(r.status, 200);
+  assert.ok(Array.isArray(r.data.games) && r.data.games.length > 10, 'games listed');
+  const rob = r.data.games.find((g) => g.id === 'roblox');
+  assert.ok(rob, 'roblox present');
+  assert.equal(rob.chat_readable, false, 'in-game chat is not readable');
+  assert.ok(['low', 'medium', 'high'].includes(rob.risk), 'risk level set');
+  assert.ok(r.data.summary && typeof r.data.summary.played_today === 'number');
+  // note must state the honest limit about in-game chat
+  assert.ok(/مشفّرة|encrypted/.test(JSON.stringify(r.data.note)), 'honest chat-limit note');
+});
+
 test('4.4: agency export is a stable anonymized bundle with no personal data', async () => {
   const r = await req('GET', '/api/export/agency', { jar: 'p1' });
   assert.equal(r.status, 200);

@@ -22,7 +22,7 @@ const portal = require('./src/portal');
 const coach = require('./src/coach');
 const crypto = require('node:crypto');
 
-const VERSION = '4.4.0';
+const VERSION = '4.5.0';
 const MAX_JSON = 1024 * 1024;
 const MAX_AUDIO = 25 * 1024 * 1024;
 
@@ -133,6 +133,7 @@ const oneOf = (v, field, list) => { if (!list.includes(v)) throw bad('invalid_' 
 const validEmail = (e) => /^[^\s@]{1,64}@[^\s@]{1,190}\.[^\s@]{2,}$/.test(e);
 const lan = require('./src/lan');
 const apps = require('./src/apps');
+const games = require('./src/games');
 const controls = require('./src/controls');
 const ages = require('./src/agegroups');
 const fam = require('./src/family');
@@ -1004,6 +1005,13 @@ route('GET', '/api/security', { auth: 'parent' }, async (req, res, ctx) => {
   const score = Math.round(100 * checks.filter((c) => c.ok).reduce((a, c) => a + c.weight, 0) / max);
   return { score, checks, counts: { devices: list.length, gear: gear.length, risky: risky.length, unnamed: unnamed.length, kid_devices: kidDevices } };
 });
+// ─── Games protection: per-game safety profile + usage + alerts (honest about chat visibility) ───
+route('GET', '/api/games', { auth: 'parent' }, (req, res, ctx) => {
+  const raw = ctx.url.searchParams.get('child');
+  const childId = raw ? Number(raw) : null;
+  return games.overview(ctx.user.family_id, Number.isFinite(childId) ? childId : null);
+});
+
 // ─── Smart-device security report (idea 8): consolidated view of cameras/APs/switches/IoT ───
 // Alerts only — AMAN never tries passwords or logs into a device. Firmware age, open ports, risks.
 route('GET', '/api/iot-report', { auth: 'parent' }, () => {

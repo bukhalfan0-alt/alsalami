@@ -115,7 +115,7 @@
 
   // ─── routing ─────────────────────────────────────────────────
   const PARENT_NAV = [
-    ['dashboard', 'radar'], ['alerts', 'bell'], ['sites', 'globe'], ['children', 'users'], ['analyze', 'scan'], ['network', 'wifi'], ['map', 'home'], ['time', 'clock'], ['devices', 'devices'], ['reports', 'chart'], ['charter', 'handshake'], ['pitch', 'file'], ['present', 'radar'], ['integrations', 'plug'], ['download', 'download'], ['settings', 'sliders'],
+    ['dashboard', 'radar'], ['alerts', 'bell'], ['sites', 'globe'], ['children', 'users'], ['analyze', 'scan'], ['network', 'wifi'], ['map', 'home'], ['time', 'clock'], ['games', 'gamepad'], ['devices', 'devices'], ['reports', 'chart'], ['charter', 'handshake'], ['pitch', 'file'], ['present', 'radar'], ['integrations', 'plug'], ['download', 'download'], ['settings', 'sliders'],
   ];
   function go(hash) { if (location.hash !== hash) location.hash = hash; else render(); }
   window.addEventListener('hashchange', () => { if (liveStop) liveStop(); }); // leaving the page always turns the microphone off
@@ -181,7 +181,7 @@
       }
       if (S.me.role === 'child') return viewKid();
       S.children = await api('GET', '/api/children');
-      const views = { download: viewDownload, dashboard: viewDashboard, alerts: viewAlerts, incident: viewIncident, emergency: viewEmergency, children: viewChildren, child: viewChild, analyze: viewAnalyze, network: viewNetwork, sites: viewSites, map: viewMap, time: viewTime, devices: viewDevices, integrations: viewIntegrations, reports: viewReports, weekly: viewWeekly, charter: viewCharter, pitch: viewPitch, present: viewPresent, decisions: viewDecisions, school: viewSchool, settings: viewSettings };
+      const views = { download: viewDownload, dashboard: viewDashboard, alerts: viewAlerts, incident: viewIncident, emergency: viewEmergency, children: viewChildren, child: viewChild, analyze: viewAnalyze, network: viewNetwork, sites: viewSites, map: viewMap, time: viewTime, games: viewGames, devices: viewDevices, integrations: viewIntegrations, reports: viewReports, weekly: viewWeekly, charter: viewCharter, pitch: viewPitch, present: viewPresent, decisions: viewDecisions, school: viewSchool, settings: viewSettings };
       const v = views[page] || viewDashboard;
       const navFor = { child: 'children', weekly: 'reports', incident: 'alerts', emergency: 'alerts', decisions: 'reports', school: 'pitch' };
       shell(views[page] ? (navFor[page] || page) : 'dashboard', el('div', { class: 'loading' }, t('loading')));
@@ -1393,6 +1393,58 @@
 
 
   // ── Time & games: AI analysis, time online, home devices, internet rules per child ──
+  async function viewGames() {
+    const P = (ar, en) => (S.lang === 'ar' ? ar : en);
+    const kids = S.children || [];
+    const sel = el('select', { class: 'inp' },
+      el('option', { value: '' }, P('كل الأطفال', 'All children')),
+      kids.map((k) => el('option', { value: String(k.id) }, k.name)));
+    const body = el('div', {});
+    const RISK = { high: ['خطر عالٍ', 'High risk', 'sev-high'], medium: ['خطر متوسط', 'Medium risk', 'sev-medium'], low: ['خطر منخفض', 'Low risk', 'sev-none'] };
+    const LV = { high: ['عالٍ', 'High'], medium: ['متوسط', 'Medium'], low: ['منخفض', 'Low'] };
+    const mins = (m) => m >= 60 ? `${Math.floor(m / 60)}${t('h_short')} ${m % 60}${t('m_short')}` : `${m} ${t('m_short')}`;
+    const load = async () => {
+      body.replaceChildren(el('div', { class: 'loading' }, t('loading')));
+      const q = sel.value ? ('?child=' + encodeURIComponent(sel.value)) : '';
+      let g; try { g = await api('GET', '/api/games' + q); } catch (e) { body.replaceChildren(el('p', { class: 'warn' }, errMsg(e))); return; }
+      const s = g.summary;
+      const tile = (v, l) => el('div', { class: 'kpi' }, el('b', {}, String(v)), el('span', { class: 'kpi-l' }, l));
+      const summary = el('div', { class: 'pitch-kpis' },
+        tile(s.played_today, P('ألعاب اليوم', 'Games today')),
+        tile(mins(s.minutes_today), P('وقت اللعب اليوم', 'Play time today')),
+        tile(s.high_risk_played, P('عالية الخطورة', 'High-risk played')),
+        tile(s.alerts_30d, P('تنبيهات (٣٠ يوم)', 'Alerts (30d)')));
+      const chatMark = (r) => r === false ? el('span', { class: 'badge sev-medium' }, '🔒 ' + P('الدردشة لا تُقرأ', 'Chat not readable'))
+        : r === 'partial' ? el('span', { class: 'badge sev-none' }, '◐ ' + P('تغطية جزئية', 'Partial'))
+        : el('span', { class: 'badge sev-none' }, '— ' + P('بلا دردشة', 'No chat'));
+      const gcard = (x) => el('div', { class: 'game-card' + (x.seen ? ' played' : '') },
+        el('div', { class: 'game-head' },
+          el('b', {}, L({ ar: x.ar, en: x.en })),
+          el('span', { class: 'badge ' + RISK[x.risk][2] }, L({ ar: RISK[x.risk][0], en: RISK[x.risk][1] }))),
+        el('div', { class: 'game-chips' },
+          x.seen ? el('span', { class: 'chip chip-ok' }, '🎮 ' + mins(x.minutes_today)) : null,
+          el('span', { class: 'chip' }, P('العمر', 'Age') + ' ' + x.age + '+'),
+          el('span', { class: 'chip' }, P('غرباء', 'Strangers') + ': ' + L({ ar: LV[x.strangers][0], en: LV[x.strangers][1] })),
+          el('span', { class: 'chip' }, P('إنفاق', 'Spending') + ': ' + L({ ar: LV[x.spend][0], en: LV[x.spend][1] })),
+          x.alerts ? el('span', { class: 'chip chip-warn' }, '⚠ ' + x.alerts + ' ' + P('تنبيه', 'alerts')) : null),
+        el('p', { class: 'muted small' }, L(x.risk_note)),
+        el('div', { class: 'row gap wrap' }, chatMark(x.chat_readable), x.family_link ? el('a', { class: 'btn btn-sm btn-ghost', href: x.family_link, target: '_blank', rel: 'noopener' }, ic('external', 14), ' ', P('الضوابط الرسمية', 'Official controls')) : null));
+      const played = g.games.filter((x) => x.seen);
+      const rest = g.games.filter((x) => !x.seen);
+      body.replaceChildren(
+        card(P('ملخص الألعاب', 'Games summary'), summary),
+        icard('shieldAlert', P('ما الذي يراه أمان؟', 'What AMAN can see'), el('p', { class: 'muted small' }, L(g.note))),
+        played.length ? card(P('ألعاب لُعبت اليوم', 'Played today'), el('div', { class: 'game-grid' }, played.map(gcard))) : null,
+        card(P('ألعاب معروفة أخرى', 'Other known games'), el('div', { class: 'game-grid' }, rest.map(gcard))));
+    };
+    sel.addEventListener('change', load);
+    const head = card(P('حماية الألعاب', 'Games protection'),
+      el('p', { class: 'muted small' }, P('ملف أمان لكل لعبة: الوقت، ومستوى الخطر، والدردشة مع الغرباء، والإنفاق — مع رابط الضوابط الرسمية. والتنبيهات تأتي من الأماكن التي يمكن تحليلها قانونياً.', 'A safety profile per game: time, risk level, stranger chat, spending — with the official-controls link. Alerts come from places that can be analysed lawfully.')),
+      el('div', { class: 'row gap wrap' }, el('label', { class: 'muted small' }, P('اعرض لـ:', 'Show for:')), sel));
+    await load();
+    return el('div', { class: 'stack' }, head, body);
+  }
+
   async function viewTime() {
     const [u, c, n, f] = await Promise.all([api('GET', '/api/usage'), api('GET', '/api/controls'), api('GET', '/api/network'), api('GET', '/api/family')]);
     const appName = (id) => { const a = u.apps.find((x) => x.id === id); return a ? (S.lang === 'ar' ? a.ar : a.en) : id; };
