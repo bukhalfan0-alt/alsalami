@@ -971,7 +971,7 @@
     } },
     field(t('name'), el('input', { name: 'name', required: true, maxlength: 60, value: existing?.name })),
     existing ? null : field(t('username'), el('input', { name: 'username', required: true, pattern: '[a-zA-Z0-9_.-]{2,30}', autocapitalize: 'none' })),
-    field(existing ? t('reset_pin') : t('pin'), el('input', { name: 'pin', inputmode: 'numeric', pattern: '[0-9]{4,8}', required: !existing, type: 'password', autocomplete: 'new-password' })),
+    field(existing ? t('reset_pin') : t('pin'), el('input', { name: 'pin', inputmode: 'numeric', pattern: '[0-9]{6,8}', minlength: 6, maxlength: 8, required: !existing, type: 'password', autocomplete: 'new-password' })),
     field(t('age'), el('input', { name: 'age', type: 'number', min: 3, max: 17, required: true, value: existing?.age })),
     field(t('sensitivity'), (() => { const s = el('select', { name: 'sensitivity' }, ['balanced', 'high', 'low'].map((v) => el('option', { value: v }, t('sens_' + v)))); s.value = existing?.sensitivity || 'balanced'; return s; })()),
     field(t('avatar'), (() => { const s = el('select', { name: 'avatar' }, AVATARS.map((a) => el('option', { value: a }, a))); s.value = existing?.avatar || '🙂'; return s; })()),

@@ -14,9 +14,17 @@ const SAFE = new Map([
 // Names that make browsers/phones skip the home filter. NXDOMAIN switches these features off.
 const BYPASS = new Set([
   'use-application-dns.net', // Firefox canary: disables its automatic DNS-over-HTTPS
-  'mask.icloud.com', 'mask-h2.icloud.com', // iCloud Private Relay (Apple documents NXDOMAIN to turn it off on a network)
-  'dns.google', 'dns.google.com', 'cloudflare-dns.com', 'mozilla.cloudflare-dns.com', 'chrome.cloudflare-dns.com', 'one.one.one.one',
-  '1dot1dot1dot1.cloudflare-dns.com', 'dns.quad9.net', 'dns9.quad9.net', 'doh.opendns.com', 'dns.nextdns.io', 'doh.cleanbrowsing.org', 'dns.adguard-dns.com', 'dns.adguard.com',
+  'mask.icloud.com', 'mask-h2.icloud.com', 'mask-api.icloud.com', // iCloud Private Relay (Apple documents NXDOMAIN to turn it off on a network)
+  // Google / Cloudflare / Quad9 / OpenDNS encrypted-DNS endpoints
+  'dns.google', 'dns.google.com', 'dns64.dns.google',
+  'cloudflare-dns.com', 'mozilla.cloudflare-dns.com', 'chrome.cloudflare-dns.com', 'security.cloudflare-dns.com', 'family.cloudflare-dns.com', 'one.one.one.one', '1dot1dot1dot1.cloudflare-dns.com',
+  'dns.quad9.net', 'dns9.quad9.net', 'dns10.quad9.net', 'dns11.quad9.net', 'doh.quad9.net',
+  'doh.opendns.com', 'doh.familyshield.opendns.com', 'doh.sandbox.opendns.com',
+  // NextDNS / AdGuard / CleanBrowsing / Mullvad / ControlD / dns.sb / LibreDNS / DNS0 / Quad101 / Comcast / Google Fi
+  'dns.nextdns.io', 'anycast.dns.nextdns.io', 'dns.adguard-dns.com', 'dns.adguard.com', 'dns-family.adguard.com', 'dns-unfiltered.adguard.com',
+  'doh.cleanbrowsing.org', 'doh.mullvad.net', 'dns.mullvad.net', 'base.dns.mullvad.net', 'family.dns.mullvad.net',
+  'dns.controld.com', 'freedns.controld.com', 'doh.sb', 'dns.sb', 'doh.libredns.gr', 'dns0.eu', 'zero.dns0.eu', 'kids.dns0.eu',
+  'dns.quad101.tw', 'doh.pub', 'dns.alidns.com', 'doh-fi.blahdns.com', 'doh.tiar.app', 'doh.42l.fr',
 ]);
 
 function protectVerdict(domain, s) {

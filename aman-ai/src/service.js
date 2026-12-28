@@ -75,8 +75,26 @@ function audit(familyId, userId, action, detail, ip) {
     const prev = last?.hash || 'GENESIS';
     const row = { family_id: fid, user_id: userId ?? null, action, detail: det, ip: ip || null, created_at: now };
     const hash = auditRowHash(prev, row);
-    db.run('INSERT INTO audit (family_id, user_id, action, detail, ip, created_at, prev, hash) VALUES (?,?,?,?,?,?,?,?)', fid, row.user_id, action, det, ip || null, now, prev, hash);
+    const res = db.run('INSERT INTO audit (family_id, user_id, action, detail, ip, created_at, prev, hash) VALUES (?,?,?,?,?,?,?,?)', fid, row.user_id, action, det, ip || null, now, prev, hash);
+    setAuditHead(fid, Number(res.lastInsertRowid), hash); // signed anchor: lets us detect deletion of the newest rows
   });
+}
+// A signed "head" per family records the id and hash of the latest row, so that deleting the most
+// recent rows (which a plain chain walk can't see — it just ends early) is still detectable.
+function headKey(fid) { return 'audit_head|' + (fid ?? 'null'); }
+function setAuditHead(fid, lastId, lastHash) {
+  const sig = C.auditHmac(['head', fid ?? '', lastId, lastHash].join('|'));
+  db.run("INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value", headKey(fid), [lastId, lastHash, sig].join('|'));
+}
+function readAuditHead(fid) {
+  const row = db.get('SELECT value FROM settings WHERE key = ?', headKey(fid));
+  if (!row) return null;
+  const i = String(row.value).lastIndexOf('|');
+  const body = String(row.value).slice(0, i), sig = String(row.value).slice(i + 1);
+  const j = body.indexOf('|');
+  const lastId = Number(body.slice(0, j)), lastHash = body.slice(j + 1);
+  if (C.auditHmac(['head', fid ?? '', lastId, lastHash].join('|')) !== sig) return { forged: true };
+  return { lastId, lastHash };
 }
 function verifyChainRows(rows) {
   // anchor to the earliest remaining row's stored prev, so legitimate retention-purge of old rows
@@ -89,14 +107,33 @@ function verifyChainRows(rows) {
   }
   return { ok: true, checked, total: rows.length, since: rows[0]?.created_at || null };
 }
+// Compare a family's actual newest row against its signed head: catches deletion of trailing rows
+// (and a forged/removed head) that a forward chain walk alone cannot see.
+function verifyHead(fid, rows) {
+  const head = readAuditHead(fid);
+  if (!head) return { ok: true }; // no anchor yet (e.g. legacy rows before this version) — chain still checked
+  if (head.forged) return { ok: false, reason: 'head_forged' };
+  const last = rows[rows.length - 1];
+  if (!last) return { ok: false, reason: 'all_rows_deleted' };
+  if (Number(last.id) !== head.lastId || last.hash !== head.lastHash) return { ok: false, reason: 'tail_deleted', broken_at: head.lastId };
+  return { ok: true };
+}
 // Verify one family's chain, or (familyId omitted) every family's chain independently.
 function verifyAudit(familyId) {
-  if (familyId !== undefined) return verifyChainRows(db.all('SELECT * FROM audit WHERE hash IS NOT NULL AND family_id IS ? ORDER BY id ASC', familyId ?? null));
+  if (familyId !== undefined) {
+    const rows = db.all('SELECT * FROM audit WHERE hash IS NOT NULL AND family_id IS ? ORDER BY id ASC', familyId ?? null);
+    const c = verifyChainRows(rows); if (!c.ok) return c;
+    const h = verifyHead(familyId ?? null, rows); if (!h.ok) return { ok: false, checked: c.checked, total: c.total, broken_at: h.broken_at, reason: h.reason };
+    return c;
+  }
   let total = 0, checked = 0, since = null;
   for (const { family_id } of db.all('SELECT DISTINCT family_id FROM audit WHERE hash IS NOT NULL')) {
-    const r = verifyChainRows(db.all('SELECT * FROM audit WHERE hash IS NOT NULL AND family_id IS ? ORDER BY id ASC', family_id));
+    const rows = db.all('SELECT * FROM audit WHERE hash IS NOT NULL AND family_id IS ? ORDER BY id ASC', family_id);
+    const r = verifyChainRows(rows);
     total += r.total; checked += r.checked;
     if (!r.ok) return { ok: false, checked, total, broken_at: r.broken_at, broken_time: r.broken_time };
+    const h = verifyHead(family_id, rows);
+    if (!h.ok) return { ok: false, checked, total, broken_at: h.broken_at, reason: h.reason };
     if (since === null || (r.since && r.since < since)) since = r.since;
   }
   return { ok: true, checked, total, since };
@@ -107,12 +144,13 @@ function restampAuditChain() {
   if (db.get("SELECT 1 FROM settings WHERE key = 'audit_chain_v2'")) return;
   db.tx(() => {
     for (const { family_id } of db.all('SELECT DISTINCT family_id FROM audit')) {
-      let prev = 'GENESIS';
+      let prev = 'GENESIS', lastId = null, lastHash = null;
       for (const r of db.all('SELECT * FROM audit WHERE family_id IS ? ORDER BY id ASC', family_id)) {
         const hash = auditRowHash(prev, r);
         db.run('UPDATE audit SET prev = ?, hash = ? WHERE id = ?', prev, hash, r.id);
-        prev = hash;
+        prev = hash; lastId = Number(r.id); lastHash = hash;
       }
+      if (lastId !== null) setAuditHead(family_id, lastId, lastHash); // anchor matches the re-stamped tail
     }
     db.run("INSERT INTO settings (key, value) VALUES ('audit_chain_v2', '1') ON CONFLICT(key) DO UPDATE SET value = '1'");
   });

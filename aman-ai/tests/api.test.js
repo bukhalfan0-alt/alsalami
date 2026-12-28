@@ -145,17 +145,17 @@ test('CSRF: state-changing requests need X-Aman header and same origin', async (
 test('children: validation and creation', async () => {
   let r = await req('POST', '/api/children', { jar: 'p1', body: { name: 'Hamdan', username: 'hamdan', pin: '12', age: 11 } });
   assert.equal(r.status, 400);
-  r = await req('POST', '/api/children', { jar: 'p1', body: { name: 'Hamdan', username: 'hamdan', pin: '1357', age: 11 } });
+  r = await req('POST', '/api/children', { jar: 'p1', body: { name: 'Hamdan', username: 'hamdan', pin: '135790', age: 11 } });
   assert.equal(r.status, 200); ids.hamdan = r.data.id;
-  r = await req('POST', '/api/children', { jar: 'p1', body: { name: 'Maitha', username: 'maitha', pin: '9753', age: 15 } });
+  r = await req('POST', '/api/children', { jar: 'p1', body: { name: 'Maitha', username: 'maitha', pin: '975310', age: 15 } });
   ids.maitha = r.data.id;
-  r = await req('POST', '/api/children', { jar: 'p1', body: { name: 'Dup', username: 'hamdan', pin: '1111', age: 9 } });
+  r = await req('POST', '/api/children', { jar: 'p1', body: { name: 'Dup', username: 'hamdan', pin: '111111', age: 9 } });
   assert.equal(r.status, 409);
 });
 
 test('auth: unauthenticated 401, child cannot use parent APIs', async () => {
   assert.equal((await req('GET', '/api/alerts')).status, 401);
-  let r = await req('POST', '/api/login/child', { jar: 'c1', body: { family_code: ids.familyCode, username: 'hamdan', pin: '1357' } });
+  let r = await req('POST', '/api/login/child', { jar: 'c1', body: { family_code: ids.familyCode, username: 'hamdan', pin: '135790' } });
   assert.equal(r.status, 200); assert.equal(r.data.user.role, 'child');
   for (const p of ['/api/alerts', '/api/children', '/api/export', '/api/devices', '/api/network', '/api/audit']) {
     assert.equal((await req('GET', p, { jar: 'c1' })).status, 403, p);
@@ -168,7 +168,7 @@ test('auth: unauthenticated 401, child cannot use parent APIs', async () => {
 
 test('child PIN brute force: lockout after 5 failures', async () => {
   for (let i = 0; i < 5; i++) assert.equal((await req('POST', '/api/login/child', { body: { family_code: ids.familyCode, username: 'maitha', pin: '0000' } })).status, 401);
-  const r = await req('POST', '/api/login/child', { body: { family_code: ids.familyCode, username: 'maitha', pin: '9753' } });
+  const r = await req('POST', '/api/login/child', { body: { family_code: ids.familyCode, username: 'maitha', pin: '975310' } });
   assert.equal(r.status, 423, 'correct PIN refused while locked');
   // No account enumeration: a WRONG pin while locked returns the generic 401, not the 423 that
   // would betray that this account exists and is locked.
@@ -291,6 +291,21 @@ test('3.1: audit hash-chain detects tampering; repeat-offender fingerprint clust
   assert.ok(p7, 'offender fingerprinted');
   assert.equal(p7.cross_child, true, 'same account across two children flagged');
   assert.ok(p7.children >= 2);
+});
+
+test('3.6: audit head anchor detects deletion of the newest rows', async () => {
+  // isolated family so the main chain is untouched
+  const fam = S().createFamily('HeadTest');
+  for (let i = 0; i < 4; i++) S().audit(fam.id, null, 'evt' + i, 'd', '1.1.1.1');
+  assert.equal(S().verifyAudit(fam.id).ok, true, 'intact before');
+  // delete the newest row WITHOUT touching the signed head -> a plain chain walk still "passes",
+  // but the head anchor catches that the tail is gone.
+  const last = db().get('SELECT id FROM audit WHERE family_id = ? ORDER BY id DESC LIMIT 1', fam.id);
+  db().run('DELETE FROM audit WHERE id = ?', last.id);
+  const v = S().verifyAudit(fam.id);
+  assert.equal(v.ok, false, 'tail deletion detected');
+  assert.equal(v.reason, 'tail_deleted');
+  S().deleteFamily(fam.id); // clean up so later tests are unaffected
 });
 
 test('3.2: exam mode blocks entertainment; family charter sign; child coach', async () => {
@@ -573,7 +588,7 @@ test('tenant isolation (IDOR): another family cannot see or modify family A data
   assert.equal((await req('POST', '/api/analyze', { jar: 'p2', body: { text: 'a: b', child_id: ids.hamdan, save: true } })).status, 404);
   assert.equal((await req('GET', '/api/children', { jar: 'p2' })).data.length, 0);
   // and family A child login with family B code fails
-  assert.equal((await req('POST', '/api/login/child', { body: { family_code: fam.family_code, username: 'hamdan', pin: '1357' } })).status, 401);
+  assert.equal((await req('POST', '/api/login/child', { body: { family_code: fam.family_code, username: 'hamdan', pin: '135790' } })).status, 401);
 });
 
 test('SQL injection attempts are inert', async () => {
@@ -620,7 +635,7 @@ test('child self-report always reaches parent (>= medium)', async () => {
 });
 
 test('teen sees own alerts without parent notes', async () => {
-  const r0 = await req('POST', '/api/login/child', { jar: 'c2', body: { family_code: ids.familyCode, username: 'maitha', pin: '9753' } });
+  const r0 = await req('POST', '/api/login/child', { jar: 'c2', body: { family_code: ids.familyCode, username: 'maitha', pin: '975310' } });
   assert.equal(r0.status, 200);
   await req('POST', '/api/analyze', { jar: 'p1', body: { text: 'x: kys loser', child_id: ids.maitha, save: true } });
   const a = (await req('GET', '/api/alerts?child=' + ids.maitha, { jar: 'p1' })).data[0];
@@ -716,7 +731,7 @@ test('consent portal: unconsented device is redirected, consent / exempt / revok
   // consent requires explicit agreement; wrong child PIN is rejected
   assert.equal((await fromDevice('POST', '/api/portal/accept', { name: 'iPad', role: 'child' })).status, 400);
   assert.equal((await fromDevice('POST', '/api/portal/accept', { name: 'iPad', role: 'child', agree: true, family_code: ids.familyCode, username: 'hamdan', pin: '0000' })).status, 401);
-  r = await fromDevice('POST', '/api/portal/accept', { name: 'Hamdan iPad', role: 'child', agree: true, family_code: ids.familyCode, username: 'hamdan', pin: '1357' });
+  r = await fromDevice('POST', '/api/portal/accept', { name: 'Hamdan iPad', role: 'child', agree: true, family_code: ids.familyCode, username: 'hamdan', pin: '135790' });
   assert.equal(r.status, 200, r.body); assert.equal(r.json().linked_child, true);
   assert.equal(await ask('example.net'), '93.184.216.34', 'internet works after consent');
   assert.equal(await ask('adult-site.test'), '0.0.0.0', 'filtering still applies');

@@ -24,7 +24,7 @@ const portal = require('./src/portal');
 const coach = require('./src/coach');
 const crypto = require('node:crypto');
 
-const VERSION = '4.12.0';
+const VERSION = '4.13.0';
 const MAX_JSON = 1024 * 1024;
 const MAX_AUDIO = 25 * 1024 * 1024;
 
@@ -301,7 +301,7 @@ route('POST', '/api/children', { auth: 'parent' }, async (req, res, ctx) => {
   const username = str(b.username, 'username', { min: 2, max: 30 }).toLowerCase();
   if (!/^[a-z0-9_.-]+$/.test(username)) throw bad('invalid_username');
   const pin = String(b.pin || '');
-  if (!/^\d{4,8}$/.test(pin)) throw bad('invalid_pin');
+  if (!/^\d{6,8}$/.test(pin)) throw bad('invalid_pin'); // new PINs: 6-8 digits (existing 4-digit PINs still log in)
   const age = intIn(b.age, 'age', 3, 17);
   const sensitivity = oneOf(b.sensitivity || 'balanced', 'sensitivity', ['low', 'balanced', 'high']);
   const avatar = typeof b.avatar === 'string' && b.avatar.length <= 8 ? b.avatar : '🙂';
@@ -320,7 +320,7 @@ route('PATCH', '/api/children/:id', { auth: 'parent' }, async (req, res, ctx) =>
   if (b.sensitivity !== undefined) db.run('UPDATE users SET sensitivity = ? WHERE id = ?', oneOf(b.sensitivity, 'sensitivity', ['low', 'balanced', 'high']), c.id);
   if (b.avatar !== undefined && typeof b.avatar === 'string' && b.avatar.length <= 8) db.run('UPDATE users SET avatar = ? WHERE id = ?', b.avatar, c.id);
   if (b.pin !== undefined) {
-    if (!/^\d{4,8}$/.test(String(b.pin))) throw bad('invalid_pin');
+    if (!/^\d{6,8}$/.test(String(b.pin))) throw bad('invalid_pin'); // 6-8 digits on change
     db.run('UPDATE users SET secret_hash = ?, failed_logins = 0, locked_until = 0 WHERE id = ?', C.hashSecret(String(b.pin)), c.id);
     db.run('DELETE FROM sessions WHERE user_id = ?', c.id);
   }
