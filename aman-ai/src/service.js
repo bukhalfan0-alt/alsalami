@@ -26,7 +26,13 @@ function familyKey(familyId) {
 const enc = (familyId, v, aad) => (v === null || v === undefined ? null : C.seal(familyKey(familyId), typeof v === 'string' ? v : JSON.stringify(v), aad));
 function dec(familyId, v, aad, json = false) {
   if (!v) return null;
-  try { const s = C.open(familyKey(familyId), v, aad); return json ? JSON.parse(s) : s; } catch { return null; }
+  try { const s = C.open(familyKey(familyId), v, aad); return json ? JSON.parse(s) : s; }
+  catch (e) {
+    // A GCM auth-tag failure means the ciphertext was tampered with or corrupted — surface it
+    // instead of silently returning a blank field (evidence integrity matters for this product).
+    console.error(`[aman] decrypt/auth FAILED family=${familyId} field=${aad}: ${e.message}`);
+    return null;
+  }
 }
 
 function newFamilyCode() {
@@ -52,23 +58,27 @@ function deleteFamily(familyId) {
   keyCache.delete(familyId);
 }
 
-// Tamper-evident audit log: each entry is hash-chained to the one before it, so any later edit
-// or deletion of a row breaks the chain and is detectable. Local only; proves integrity of evidence.
+// Tamper-evident audit log: each entry is HMAC-chained (keyed by a secret derived from the master
+// key, which never touches the DB) to the one before it IN THE SAME FAMILY, so any later edit or
+// deletion of a row breaks that family's chain and is detectable, and deleting one family never
+// breaks another's. Local only; proves integrity of evidence against anyone without the key file.
 function auditRowHash(prev, row) {
-  return C.sha256([prev || '', row.family_id ?? '', row.user_id ?? '', row.action, row.detail ?? '', row.ip ?? '', row.created_at].join('|'));
+  return C.auditHmac([prev || '', row.family_id ?? '', row.user_id ?? '', row.action, row.detail ?? '', row.ip ?? '', row.created_at].join('|'));
 }
 function audit(familyId, userId, action, detail, ip) {
   const det = detail ? String(detail).slice(0, 300) : null;
   const now = Date.now();
-  const last = db.get('SELECT hash FROM audit WHERE hash IS NOT NULL ORDER BY id DESC LIMIT 1');
-  const prev = last?.hash || 'GENESIS';
-  const row = { family_id: familyId ?? null, user_id: userId ?? null, action, detail: det, ip: ip || null, created_at: now };
-  const hash = auditRowHash(prev, row);
-  db.run('INSERT INTO audit (family_id, user_id, action, detail, ip, created_at, prev, hash) VALUES (?,?,?,?,?,?,?,?)', row.family_id, row.user_id, action, det, ip || null, now, prev, hash);
+  const fid = familyId ?? null;
+  // Atomic read-then-append so two writes can never fork the chain on the same prev.
+  db.tx(() => {
+    const last = db.get('SELECT hash FROM audit WHERE hash IS NOT NULL AND family_id IS ? ORDER BY id DESC LIMIT 1', fid);
+    const prev = last?.hash || 'GENESIS';
+    const row = { family_id: fid, user_id: userId ?? null, action, detail: det, ip: ip || null, created_at: now };
+    const hash = auditRowHash(prev, row);
+    db.run('INSERT INTO audit (family_id, user_id, action, detail, ip, created_at, prev, hash) VALUES (?,?,?,?,?,?,?,?)', fid, row.user_id, action, det, ip || null, now, prev, hash);
+  });
 }
-// Recompute the chain and report the first break (if any). Rows without a hash predate the chain.
-function verifyAudit() {
-  const rows = db.all('SELECT * FROM audit WHERE hash IS NOT NULL ORDER BY id ASC');
+function verifyChainRows(rows) {
   // anchor to the earliest remaining row's stored prev, so legitimate retention-purge of old rows
   // does not read as tampering; any edit/deletion WITHIN the kept range still breaks the chain.
   let prev = rows[0]?.prev || 'GENESIS', checked = 0;
@@ -78,6 +88,34 @@ function verifyAudit() {
     prev = r.hash; checked++;
   }
   return { ok: true, checked, total: rows.length, since: rows[0]?.created_at || null };
+}
+// Verify one family's chain, or (familyId omitted) every family's chain independently.
+function verifyAudit(familyId) {
+  if (familyId !== undefined) return verifyChainRows(db.all('SELECT * FROM audit WHERE hash IS NOT NULL AND family_id IS ? ORDER BY id ASC', familyId ?? null));
+  let total = 0, checked = 0, since = null;
+  for (const { family_id } of db.all('SELECT DISTINCT family_id FROM audit WHERE hash IS NOT NULL')) {
+    const r = verifyChainRows(db.all('SELECT * FROM audit WHERE hash IS NOT NULL AND family_id IS ? ORDER BY id ASC', family_id));
+    total += r.total; checked += r.checked;
+    if (!r.ok) return { ok: false, checked, total, broken_at: r.broken_at, broken_time: r.broken_time };
+    if (since === null || (r.since && r.since < since)) since = r.since;
+  }
+  return { ok: true, checked, total, since };
+}
+// One-time migration: re-link every existing audit row under the keyed per-family scheme, so the
+// switch from the old unkeyed global hash does not read as "tampered". Idempotent via a flag.
+function restampAuditChain() {
+  if (db.get("SELECT 1 FROM settings WHERE key = 'audit_chain_v2'")) return;
+  db.tx(() => {
+    for (const { family_id } of db.all('SELECT DISTINCT family_id FROM audit')) {
+      let prev = 'GENESIS';
+      for (const r of db.all('SELECT * FROM audit WHERE family_id IS ? ORDER BY id ASC', family_id)) {
+        const hash = auditRowHash(prev, r);
+        db.run('UPDATE audit SET prev = ?, hash = ? WHERE id = ?', prev, hash, r.id);
+        prev = hash;
+      }
+    }
+    db.run("INSERT INTO settings (key, value) VALUES ('audit_chain_v2', '1') ON CONFLICT(key) DO UPDATE SET value = '1'");
+  });
 }
 
 function bumpStats(familyId, childId, field, n = 1, ts = Date.now()) {
@@ -451,6 +489,7 @@ function purgeOld(now = Date.now()) {
   const r3 = db.run('DELETE FROM signals WHERE ts < ?', now - 14 * DAY);
   db.run('DELETE FROM offenders WHERE ts < ?', cutoff);
   db.run('DELETE FROM sessions WHERE expires_at < ?', Date.now()); // always real clock
+  db.run('DELETE FROM consents WHERE expires_at IS NOT NULL AND expires_at < ?', Date.now() - DAY); // expired portal consents
   db.run('DELETE FROM audit WHERE created_at < ?', now - 365 * DAY);
   return { alerts: Number(r1.changes), dns: Number(r2.changes), signals: Number(r3.changes) };
 }
@@ -501,7 +540,7 @@ async function checkEscalations(now = Date.now(), minutes = 30) {
 
 module.exports = {
   touchDevice, checkOfflineDevices, checkEscalations, recordFeedback, mutedRules, _bustMuted: (fid) => mutedCache.delete(fid),
-  verifyAudit, offenders,
+  verifyAudit, restampAuditChain, offenders,
   dayKey, dayStart, familyKey, enc, dec, createFamily, deleteFamily, audit, bumpStats, createAlert, alertView,
   processMessages, setDomainChecker, sos, recordDnsBlock, buildReport, storeReport, scheduledJobs, purgeOld, childById, deviceByIp, SEV_RANK,
 };

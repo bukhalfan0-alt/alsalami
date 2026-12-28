@@ -24,7 +24,7 @@ const portal = require('./src/portal');
 const coach = require('./src/coach');
 const crypto = require('node:crypto');
 
-const VERSION = '4.11.2';
+const VERSION = '4.12.0';
 const MAX_JSON = 1024 * 1024;
 const MAX_AUDIO = 25 * 1024 * 1024;
 
@@ -33,8 +33,20 @@ class HttpError extends Error { constructor(status, code, msg) { super(msg || co
 const bad = (code, msg) => new HttpError(400, code, msg);
 
 function clientIp(req) {
-  if (config.trustProxy && req.headers['x-forwarded-for']) return String(req.headers['x-forwarded-for']).split(',')[0].trim();
+  // When behind a trusted reverse proxy (nginx / Tailscale Serve), that proxy APPENDS the real
+  // client address to X-Forwarded-For, so the real client is the LAST value. Taking [0] would let
+  // an attacker spoof the IP (and so bypass per-IP rate limits and forge audit/alert source IPs).
+  if (config.trustProxy && req.headers['x-forwarded-for']) {
+    const parts = String(req.headers['x-forwarded-for']).split(',').map((s) => s.trim()).filter(Boolean);
+    if (parts.length) return parts[parts.length - 1].replace(/^::ffff:/, '');
+  }
   return String(req.socket.remoteAddress || '').replace(/^::ffff:/, '');
+}
+// Is this request already on HTTPS? (direct TLS, or a trusted proxy reporting https). Used to set
+// the Secure cookie flag automatically so a forgotten AMAN_SECURE_COOKIES can't leak the session.
+function reqIsHttps(req) {
+  if (config.trustProxy && req.headers['x-forwarded-proto']) return String(req.headers['x-forwarded-proto']).split(',')[0].trim().toLowerCase() === 'https';
+  return !!req.socket.encrypted;
 }
 
 const SECURITY_HEADERS = {
@@ -97,11 +109,12 @@ function parseCookies(req) {
   }
   return out;
 }
-function createSession(res, user, ip) {
+function createSession(res, user, ip, req) {
   const token = C.randomToken(32);
   const hours = config.sessionHours[user.role];
   db.run('INSERT INTO sessions (token_hash, user_id, expires_at, created_at, ip) VALUES (?,?,?,?,?)', C.sha256(token), user.id, Date.now() + hours * 3600000, Date.now(), ip);
-  res.setHeader('Set-Cookie', `aman_sid=${token}; Path=/; HttpOnly; SameSite=Strict; Max-Age=${hours * 3600}${config.secureCookies ? '; Secure' : ''}`);
+  const secure = config.secureCookies || (req && reqIsHttps(req));
+  res.setHeader('Set-Cookie', `aman_sid=${token}; Path=/; HttpOnly; SameSite=Strict; Max-Age=${hours * 3600}${secure ? '; Secure' : ''}`);
 }
 function sessionUser(req) {
   const tok = parseCookies(req).aman_sid;
@@ -190,7 +203,7 @@ route('POST', '/api/setup', {}, async (req, res, ctx) => {
   const r = db.run("INSERT INTO users (family_id, role, name, email, secret_hash, lang, created_at) VALUES (?,?,?,?,?,?,?)", fam.id, 'parent', name, email, C.hashSecret(password), b.lang === 'en' ? 'en' : 'ar', Date.now());
   const user = db.get('SELECT * FROM users WHERE id = ?', r.lastInsertRowid);
   S.audit(fam.id, user.id, 'setup', familyName, ctx.ip);
-  createSession(res, user, ctx.ip);
+  createSession(res, user, ctx.ip, req);
   return { user: publicUser(user), family_code: fam.family_code };
 });
 
@@ -228,12 +241,14 @@ route('POST', '/api/login/parent', {}, async (req, res, ctx) => {
   const b = await readJson(req);
   const email = String(b.email || '').trim().toLowerCase();
   const user = db.get("SELECT * FROM users WHERE email = ? AND role = 'parent'", email);
-  checkLock(user);
   const ok = C.verifySecret(String(b.password || ''), user ? user.secret_hash : C.DUMMY_HASH);
+  // Check credentials BEFORE revealing a lock: a wrong/unknown login always gets a generic 401,
+  // so an attacker can't tell real accounts apart by probing for the 423 "locked" response.
   if (!user || !ok) loginFailed(user, ctx, 'login');
+  checkLock(user);
   db.run('UPDATE users SET failed_logins = 0, locked_until = 0 WHERE id = ?', user.id);
   S.audit(user.family_id, user.id, 'login', null, ctx.ip);
-  createSession(res, user, ctx.ip);
+  createSession(res, user, ctx.ip, req);
   return { user: publicUser(user) };
 });
 
@@ -242,12 +257,12 @@ route('POST', '/api/login/child', {}, async (req, res, ctx) => {
   const b = await readJson(req);
   const fam = db.get('SELECT id FROM families WHERE family_code = ?', String(b.family_code || '').trim().toUpperCase());
   const user = fam ? db.get("SELECT * FROM users WHERE family_id = ? AND username = ? AND role = 'child'", fam.id, String(b.username || '').trim().toLowerCase()) : null;
-  checkLock(user);
   const ok = C.verifySecret(String(b.pin || ''), user ? user.secret_hash : C.DUMMY_HASH);
   if (!user || !ok) loginFailed(user, ctx, 'child_login');
+  checkLock(user);
   db.run('UPDATE users SET failed_logins = 0, locked_until = 0 WHERE id = ?', user.id);
   S.audit(user.family_id, user.id, 'child_login', null, ctx.ip);
-  createSession(res, user, ctx.ip);
+  createSession(res, user, ctx.ip, req);
   return { user: publicUser(user) };
 });
 
@@ -953,7 +968,7 @@ route('POST', '/api/passkey/login/finish', {}, async (req, res, ctx) => {
   db.run('UPDATE passkeys SET sign_count = ?, last_used = ? WHERE id = ?', v.signCount, Date.now(), pk.id);
   db.run('UPDATE users SET failed_logins = 0, locked_until = 0 WHERE id = ?', user.id);
   S.audit(user.family_id, user.id, 'login', 'passkey', ctx.ip);
-  createSession(res, user, ctx.ip);
+  createSession(res, user, ctx.ip, req);
   return { user: publicUser(user) };
 });
 
@@ -1645,6 +1660,9 @@ route('POST', '/api/portal/accept', {}, async (req, res, ctx) => {
   if (!fam) throw new HttpError(409, 'not_setup');
   const role = oneOf(b.role, 'role', PORTAL_ROLES);
   const name = str(b.name, 'name', { max: 60 });
+  // A device already linked to a child must not be able to re-consent as 'adult' or 'guest' and
+  // thereby shed that child's per-child controls. Keep it on the child track.
+  if (role !== 'child' && S.deviceByIp(ctx.ip)) throw new HttpError(409, 'device_is_child', 'This device belongs to a child account');
   let childId = null;
   if (role === 'child' && b.username) {
     // Optional: link this device to the child's account so blocked sites are attributed correctly
@@ -2008,6 +2026,7 @@ async function start(opts = {}) {
   const { port = config.port, host = config.host, dns = config.dns.enabled } = opts;
   C.loadMasterKey();
   db.getDb();
+  try { S.restampAuditChain(); } catch (e) { console.error('[aman] audit re-stamp', e.message); }
   const n = blocklist.loadFile(config.dns.blocklistFile);
   try { ng.loadFeeds(blocklist); } catch (e) { console.error('[aman] feeds', e.message); }
   const server = http.createServer(handle);

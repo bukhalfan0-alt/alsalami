@@ -70,4 +70,14 @@ const DUMMY_HASH = hashSecret(crypto.randomBytes(8).toString('hex'));
 const randomToken = (bytes = 32) => crypto.randomBytes(bytes).toString('base64url');
 const sha256 = (s) => crypto.createHash('sha256').update(String(s)).digest('hex');
 
-module.exports = { loadMasterKey, seal, open, newWrappedDek, unwrapDek, hashSecret, verifySecret, DUMMY_HASH, randomToken, sha256 };
+// Keyed audit-chain fingerprint. The key is derived from the master key (which lives in a
+// separate 0600 file, never in the DB), so an attacker who can only write DB rows cannot forge
+// or recompute a valid chain — unlike a plain SHA-256, which uses only public row data.
+let AUDIT_KEY = null;
+function auditKey() {
+  if (!AUDIT_KEY) AUDIT_KEY = crypto.hkdfSync ? Buffer.from(crypto.hkdfSync('sha256', loadMasterKey(), Buffer.alloc(0), 'aman-audit-hmac-v1', 32)) : crypto.createHmac('sha256', loadMasterKey()).update('aman-audit-hmac-v1').digest();
+  return AUDIT_KEY;
+}
+const auditHmac = (s) => crypto.createHmac('sha256', auditKey()).update(String(s)).digest('hex');
+
+module.exports = { loadMasterKey, seal, open, newWrappedDek, unwrapDek, hashSecret, verifySecret, DUMMY_HASH, randomToken, sha256, auditHmac };

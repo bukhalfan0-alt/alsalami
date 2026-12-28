@@ -168,7 +168,7 @@ const INFRA_RULES = [
   ['iot', /tuya|smart ?life|espressif|\besp[-_]?(32|8266)?[-_]|\besp_|beken|sonoff|itead|shelly|broadlink|aqara|lumi united|yeelight|philips ?hue|signify|meross|wiz ?connected|govee|switchbot|tapo[-_ ]?[pl]\d|\bkasa\b|\bhs1\d\d|\bkp\d{3}|smart ?plug|\bplug\b|smart ?bulb|ewelink|xiaomi.*(plug|bulb|sensor|gateway)|chuangmi|zigbee/i],
   ['camera', /\b(ip-?)?cam(era)?\b|ipc|nvr|dvr|tapo[-_ ]?c\d|\bdcs-|hikvision|hangzhou|ezviz|tiandy|zhejiang dahua|dahua|ezviz|imou|reolink|wyze|arlo|\bring\b|eufy|tapo[-_ ]?c|\byi[-_]|amcrest|uniview|axis|doorbell|foscam|annke|lorex|swann|blink/i],
   ['switch', /switch|\busw|tl-sg|\bgs\d{3}|\bsg\d{3}|catalyst|procurve|\bcrs\d|\bcss\d|edgeswitch|netgear-?gs/i],
-  ['ap', /\bap\b|access[-_ ]?point|unifi|\buap|u6[-_]|\beap\d|\bdeco\b|aimesh|zenwifi|\bxt[89]\b|\bxd[456]\b|\brp-|repeater|extender|\bmesh|aruba|ruckus|omada|mikrotik|cap ?ac|meraki|eero|orbi|velop|rt-[a-z]{1,3}\d|ubiquiti|cambium|tp-?link|d-?link|tenda|mercusys|totolink|h3c|ruijie|reyee|grandstream/i],
+  ['ap', /\bap-?\d|access[-_ ]?point|unifi|\buap|u6[-_]|\beap\d|\bdeco\b|aimesh|zenwifi|\bxt[89]\b|\bxd[456]\b|\brp-|repeater|extender|\bmesh\b|aruba|ruckus|omada|mikrotik|cap ?ac|meraki|eero|orbi|velop|rt-[a-z]{1,3}\d|ubiquiti|cambium|tp-?link|d-?link|tenda|mercusys|totolink|h3c|ruijie|reyee|grandstream/i],
   ['nas', /\bnas\b|synology|diskstation|qnap|truenas|wd-?mycloud|terramaster/i],
 ];
 const PROBE_PORTS = [554, 8000, 37777, 8899, 34567, 23, 22, 80, 443, 8443];
@@ -176,7 +176,10 @@ function infraKindOf(c = {}, ports = []) {
   const txt = `${c.name || ''} ${c.hostname || ''} ${c.vendor || ''}`;
   for (const [k, re] of INFRA_RULES) if (re.test(txt)) return k;
   const p = new Set(ports);
-  if (p.has(554) || p.has(37777) || p.has(8899) || p.has(34567) || (p.has(8000) && !p.has(443))) return 'camera'; // RTSP / camera services
+  // Only the camera/DVR-specific service ports imply a camera. Port 8000 alone is NOT enough —
+  // a child's local dev server / web app commonly listens there, and mis-tagging it as infra
+  // would strip SafeSearch, bypass-blocking and every parental control from that device.
+  if (p.has(554) || p.has(37777) || p.has(8899) || p.has(34567)) return 'camera'; // RTSP / DVR services
   return null;
 }
 /** Security weak spots that can be seen from the open ports. */
@@ -200,8 +203,14 @@ async function classify(list, now = Date.now()) {
   const todo = list.filter((n) => n && isPrivate(n.ip));
   for (let i = 0; i < todo.length; i += 16) {
     await Promise.all(todo.slice(i, i + 16).map(async (n) => {
-      const row = db.get('SELECT name, hostname, vendor, ports, probed_at, grp, infra_kind FROM lan_clients WHERE ip = ?', n.ip);
+      const row = db.get('SELECT name, hostname, vendor, ports, probed_at, grp, infra_kind, child_id FROM lan_clients WHERE ip = ?', n.ip);
       if (!row) return;
+      // A device assigned to a child is never network gear — keep it under full parental control
+      // even if its name/ports look infra-like, so it can never silently escape the filter.
+      if (row.child_id) {
+        if (row.infra_kind || row.grp === 'infra') db.run("UPDATE lan_clients SET infra_kind = NULL, grp = CASE WHEN grp = 'infra' THEN NULL ELSE grp END WHERE ip = ?", n.ip);
+        return;
+      }
       let ports = row.ports ? JSON.parse(row.ports) : [];
       if (probeOn() && (!row.probed_at || now - row.probed_at > 86400000)) {
         ports = await probe(n.ip);

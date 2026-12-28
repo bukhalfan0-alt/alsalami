@@ -91,9 +91,10 @@ async function classify(text, contextLines = []) {
 /** Combine rules + LLM. Safety first: an LLM can raise risk, but cannot erase a critical rule hit. */
 function combine(rule, llm) {
   if (!llm) return { score: rule.score, category: rule.category, llm: null };
-  let score;
-  if (rule.score >= 0.85) score = Math.max(rule.score, llm.risk);
-  else score = Math.max(llm.risk * 0.9, rule.score * 0.65 + llm.risk * 0.35);
+  // Safety invariant: the local LLM may only RAISE risk, never pull a rule hit below its own
+  // score. So the combined score is floored at rule.score; a hostile or mistaken LLM verdict
+  // (risk 0) can no longer mute a grooming/threat/drug rule hit.
+  const score = Math.max(rule.score, llm.risk * 0.9, rule.score * 0.65 + llm.risk * 0.35);
   let category = rule.category;
   if ((!category || llm.risk > rule.score) && llm.category !== 'none') category = llm.category;
   return { score: +score.toFixed(3), category, llm };

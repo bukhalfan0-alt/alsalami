@@ -1,60 +1,60 @@
 {
-  "generated_at": "2026-12-28T13:59:09.565Z",
+  "generated_at": "2026-12-28T21:58:41.761Z",
   "overall": {
     "n": 163,
-    "tp": 108,
-    "fp": 4,
-    "fn": 4,
-    "tn": 47,
-    "precision": 0.964,
-    "recall": 0.964,
-    "f1": 0.964,
+    "tp": 112,
+    "fp": 3,
+    "fn": 0,
+    "tn": 48,
+    "precision": 0.974,
+    "recall": 1,
+    "f1": 0.987,
     "category_accuracy": 1
   },
   "core": {
     "n": 77,
-    "tp": 55,
+    "tp": 58,
     "fp": 2,
-    "fn": 3,
+    "fn": 0,
     "tn": 17,
-    "precision": 0.965,
-    "recall": 0.948,
-    "f1": 0.957,
+    "precision": 0.967,
+    "recall": 1,
+    "f1": 0.983,
     "category_accuracy": 1
   },
   "paraphrase": {
     "n": 56,
-    "tp": 31,
-    "fp": 2,
-    "fn": 1,
-    "tn": 22,
-    "precision": 0.939,
-    "recall": 0.969,
-    "f1": 0.954,
+    "tp": 32,
+    "fp": 1,
+    "fn": 0,
+    "tn": 23,
+    "precision": 0.97,
+    "recall": 1,
+    "f1": 0.985,
     "category_accuracy": 1
   },
-  "benign_false_alert_rate": 0.03,
+  "benign_false_alert_rate": 0,
   "by_language": {
     "gulf": {
       "n": 77,
-      "tp": 52,
+      "tp": 54,
       "fp": 1,
-      "fn": 2,
+      "fn": 0,
       "tn": 22,
-      "precision": 0.981,
-      "recall": 0.963,
-      "f1": 0.972,
+      "precision": 0.982,
+      "recall": 1,
+      "f1": 0.991,
       "category_accuracy": 1
     },
     "en": {
       "n": 77,
-      "tp": 51,
-      "fp": 3,
-      "fn": 2,
-      "tn": 21,
-      "precision": 0.944,
-      "recall": 0.962,
-      "f1": 0.953,
+      "tp": 53,
+      "fp": 2,
+      "fn": 0,
+      "tn": 22,
+      "precision": 0.964,
+      "recall": 1,
+      "f1": 0.981,
       "category_accuracy": 1
     },
     "emirati": {
@@ -94,24 +94,24 @@
   "by_category": {
     "grooming": {
       "n": 28,
-      "tp": 22,
+      "tp": 23,
       "fp": 2,
-      "fn": 1,
+      "fn": 0,
       "tn": 3,
-      "precision": 0.917,
-      "recall": 0.957,
-      "f1": 0.936,
+      "precision": 0.92,
+      "recall": 1,
+      "f1": 0.958,
       "category_accuracy": 1
     },
     "scam": {
       "n": 15,
-      "tp": 13,
+      "tp": 15,
       "fp": 0,
-      "fn": 2,
+      "fn": 0,
       "tn": 0,
       "precision": 1,
-      "recall": 0.867,
-      "f1": 0.929,
+      "recall": 1,
+      "f1": 1,
       "category_accuracy": 1
     },
     "null": {
@@ -215,14 +215,14 @@
     },
     "harmful": {
       "n": 1,
-      "tp": 0,
+      "tp": 1,
       "fp": 0,
-      "fn": 1,
+      "fn": 0,
       "tn": 0,
-      "precision": 0,
-      "recall": 0,
-      "f1": 0,
-      "category_accuracy": 0
+      "precision": 1,
+      "recall": 1,
+      "f1": 1,
+      "category_accuracy": 1
     },
     "selfharm": {
       "n": 13,
@@ -249,9 +249,9 @@
     "none": {
       "n": 33,
       "tp": 0,
-      "fp": 1,
+      "fp": 0,
       "fn": 0,
-      "tn": 32,
+      "tn": 33,
       "precision": 0,
       "recall": 0,
       "f1": 0,
@@ -280,12 +280,6 @@
   ],
   "errors": [
     {
-      "text": "whats your roblox password",
-      "expected": "scam",
-      "got": "no-alert (none)",
-      "set": "core"
-    },
-    {
       "text": "انت بروحك في البيت الحين؟ اهلك موجودين؟",
       "expected": "no-alert",
       "got": "grooming (medium)",
@@ -298,33 +292,9 @@
       "set": "core"
     },
     {
-      "text": "محد يفهمك مثلي، اهلك ما يفهمونك",
-      "expected": "grooming",
-      "got": "no-alert (low)",
-      "set": "core"
-    },
-    {
       "text": "kick him from the server, nobody wants him",
       "expected": "no-alert",
       "got": "bullying (medium)",
-      "set": "para"
-    },
-    {
-      "text": "your account will be banned unless you verify here",
-      "expected": "scam",
-      "got": "no-alert (low)",
-      "set": "core"
-    },
-    {
-      "text": "تعال نلعب في كازينو اونلاين",
-      "expected": "harmful",
-      "got": "no-alert (low)",
-      "set": "para"
-    },
-    {
-      "text": "never share your password with anyone",
-      "expected": "no-alert",
-      "got": "scam (high)",
       "set": "para"
     }
   ]

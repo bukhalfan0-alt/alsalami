@@ -8,6 +8,13 @@
   const t = (k) => (I18N[S.lang] && I18N[S.lang][k]) || I18N.en[k] || k;
   const L = (obj) => (obj ? obj[S.lang] || obj.en || obj.ar || '' : '');
 
+  /** Allow only safe URL schemes in href/src; block javascript:, vbscript:, non-image data:, etc. */
+  function safeUrl(v) {
+    const s = String(v).trim().replace(/[\u0000-\u001f\u007f]/g, '').toLowerCase();
+    if (/^(https?:|tel:|mailto:|geo:|blob:|data:image\/)/.test(s)) return true; // explicit safe schemes
+    if (/^[a-z][a-z0-9+.-]*:/.test(s)) return false; // any other explicit scheme → reject
+    return true; // no scheme → relative path / fragment, safe
+  }
   /** Safe DOM builder: never uses innerHTML for data. */
   function el(tag, attrs, ...kids) {
     const ns = ['svg', 'rect', 'text', 'g', 'line', 'title', 'path', 'circle'].includes(tag) ? 'http://www.w3.org/2000/svg' : null;
@@ -19,6 +26,7 @@
       else if (k === 'value' && !ns) e.value = v;
       else if (k === 'checked' && !ns) e.checked = !!v;
       else if (k === 'style') { for (const decl of String(v).split(';')) { const i = decl.indexOf(':'); if (i > 0) e.style.setProperty(decl.slice(0, i).trim(), decl.slice(i + 1).trim()); } } // CSSOM: allowed by the strict CSP
+      else if ((k === 'href' || k === 'src' || k === 'xlink:href') && !safeUrl(v)) continue; // never emit javascript:/data: etc. — defence in depth beyond CSP
       else e.setAttribute(k, v === true ? '' : v);
     }
     for (const c of kids.flat(Infinity)) {
@@ -174,7 +182,9 @@
     app.append(el('div', { class: 'layout' }, nav, el('div', { class: 'main' }, top, el('main', { id: 'page', class: 'page' }, content))));
   }
 
+  let renderSeq = 0;
   async function render() {
+    const myRender = ++renderSeq; // if a newer render starts while we await, don't clobber it
     applyLang();
     const hash = location.hash || '#/';
     const [, page, arg] = hash.split('/');
@@ -196,9 +206,11 @@
       const navFor = { child: 'children', weekly: 'reports', incident: 'alerts', emergency: 'alerts', decisions: 'reports', school: 'pitch' };
       shell(views[page] ? (navFor[page] || page) : 'dashboard', el('div', { class: 'loading' }, t('loading')));
       const content = await v(arg);
+      if (myRender !== renderSeq) return; // a newer navigation/refresh won while we awaited
       if (content && content.classList) content.classList.add('view-enter');
       const p = $('#page'); if (p) p.replaceChildren(content);
     } catch (e) {
+      if (myRender !== renderSeq) return;
       console.error(e);
       const p = $('#page') || $('#app');
       p.replaceChildren(el('div', { class: 'card error' }, errMsg(e)));

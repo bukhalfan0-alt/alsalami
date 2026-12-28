@@ -35,10 +35,15 @@ function severityOf(score, t = BASE_THRESHOLDS) {
 }
 const noisyOr = (ws) => 1 - ws.reduce((acc, w) => acc * (1 - w), 1);
 
-const URL_RE = /\b((?:https?:\/\/)?(?:[a-z0-9-]+\.)+[a-z]{2,}(?:\/[^\s]*)?)/gi;
+// Labels and repetition are bounded (each label 1-63 chars, at most 8 labels, TLD 2-24, path
+// capped) so the pattern cannot backtrack quadratically on a long hyphen run — see ReDoS note.
+const URL_RE = /\b((?:https?:\/\/)?(?:[a-z0-9-]{1,63}\.){1,8}[a-z]{2,24}(?:\/[^\s]{0,500})?)/gi;
 function extractDomains(text) {
   const out = new Set();
-  for (const m of String(text).matchAll(URL_RE)) {
+  const src = String(text).slice(0, 8000); // bound the work regardless of caller
+  let n = 0;
+  for (const m of src.matchAll(URL_RE)) {
+    if (++n > 200) break; // cap candidates per message
     const host = m[1].replace(/^https?:\/\//i, '').split(/[/?#:]/)[0].toLowerCase();
     if (/\.(png|jpg|jpeg|gif|txt|exe|js)$/.test(host) && !m[1].includes('/')) continue;
     if (host.includes('.')) out.add(host);
@@ -62,9 +67,12 @@ function analyzeText(text, ctx = {}) {
     }
   }
 
-  // URL / link analysis (phishing lookalikes, shorteners, blocklisted domains)
+  // URL / link analysis (phishing lookalikes, shorteners, blocklisted domains).
+  // Extract from the RAW text as well as the normalised text: elongation-collapse in normalize()
+  // ("xxxvideos.com" -> "xvideos.com") would otherwise change the host we check.
   const linkFindings = [];
-  for (const host of extractDomains(norm)) {
+  const hosts = new Set([...extractDomains(text), ...extractDomains(norm)]);
+  for (const host of hosts) {
     if (isOfficial(host)) continue;
     if (L.URL_SHORTENERS.includes(host)) {
       linkFindings.push({ id: 'u_shortener', cat: 'scam', w: 0.3, d_ar: 'رابط مختصر يخفي وجهته', d_en: 'Shortened link hiding its destination' });
@@ -94,6 +102,9 @@ function analyzeText(text, ctx = {}) {
     if (m.cat === 'threat' && m.id.startsWith('t_violence') && gaming && !realWorld) w *= 0.35;
     if (m.cat === 'threat' && m.id.startsWith('t_violence') && realWorld) w = Math.min(0.95, w + 0.25);
     if (m.cat === 'bullying' && m.id.startsWith('b_insult') && gaming && !realWorld) w *= 0.7;
+    // "kick him from the server" is routine competitive game talk; dampen exclusion wording too
+    // (milder) when it is clearly in-game and not about the real world.
+    if (m.cat === 'bullying' && m.id.startsWith('b_exclude') && gaming && !realWorld) w *= 0.6;
     // A secrecy request wrapped in a surprise/birthday/gift for family is almost always innocent.
     if (m.cat === 'grooming' && m.stage === 'secrecy' && celebration) w *= 0.4;
     if ((m.cat === 'grooming' || m.cat === 'harassment') && youngChild) w = Math.min(0.97, w * 1.15);

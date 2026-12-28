@@ -271,15 +271,28 @@ function getDb() {
   }
   // v1.2: consents.kind gained 'parent' — SQLite cannot alter a CHECK, so rebuild the table once
   const csql = db.prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'consents'").get()?.sql || '';
-  if (!csql.includes("'parent'")) {
+  // A prior run may have crashed after the RENAME, leaving consents_old behind (and, because the
+  // SCHEMA block at the top recreated an empty consents, the 'parent' check above would now pass).
+  // Recover that stranded data before deciding whether to rebuild.
+  const hasOld = db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='consents_old'").get();
+  if (!csql.includes("'parent'") || hasOld) {
     db.exec('PRAGMA foreign_keys = OFF');
-    db.exec(`BEGIN;
-      ALTER TABLE consents RENAME TO consents_old;
-      ${SCHEMA.match(/CREATE TABLE IF NOT EXISTS consents \([\s\S]*?\n\);/)[0]}
-      INSERT INTO consents SELECT * FROM consents_old;
-      DROP TABLE consents_old;
-      CREATE INDEX IF NOT EXISTS idx_consents_ip ON consents(ip, revoked_at, expires_at);
-      COMMIT;`);
+    try {
+      db.exec('BEGIN');
+      if (!hasOld) db.exec('ALTER TABLE consents RENAME TO consents_old');
+      db.exec('DROP TABLE IF EXISTS consents');
+      db.exec(SCHEMA.match(/CREATE TABLE IF NOT EXISTS consents \([\s\S]*?\n\);/)[0]);
+      const cols = db.prepare('PRAGMA table_info(consents)').all().map((c) => c.name)
+        .filter((c) => db.prepare('PRAGMA table_info(consents_old)').all().some((o) => o.name === c));
+      db.exec(`INSERT INTO consents (${cols.join(',')}) SELECT ${cols.join(',')} FROM consents_old`);
+      db.exec('DROP TABLE consents_old');
+      db.exec('CREATE INDEX IF NOT EXISTS idx_consents_ip ON consents(ip, revoked_at, expires_at)');
+      db.exec('COMMIT');
+    } catch (e) {
+      try { db.exec('ROLLBACK'); } catch { /* no tx open */ }
+      db.exec('PRAGMA foreign_keys = ON');
+      throw e;
+    }
     db.exec('PRAGMA foreign_keys = ON');
   }
   try { fs.chmodSync(file, 0o600); } catch { /* ignore */ }

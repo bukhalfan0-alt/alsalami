@@ -53,7 +53,12 @@ function updateSettings(patch) {
     if (!Number.isInteger(m) || m < 0 || m > 1440) throw Object.assign(new Error('invalid_escalate_minutes'), { status: 400, code: 'invalid_escalate_minutes' });
     next.escalate_minutes = m; // 0 = disabled
   }
-  if (patch.help_contact !== undefined) next.help_contact = String(patch.help_contact || '').slice(0, 64);
+  if (patch.help_contact !== undefined) {
+    // Phone number, email, or an explicit tel:/mailto:/https: link only — never a javascript:/data:
+    // scheme that would become a clickable trap in the child's view.
+    const hc = String(patch.help_contact || '').trim().slice(0, 64);
+    next.help_contact = (hc === '' || /^[+\d][\d\s()-]{3,}$/.test(hc) || /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(hc) || /^(tel:|mailto:|https:\/\/)/i.test(hc)) ? hc : '';
+  }
   if (patch.region !== undefined) next.region = String(patch.region || '').slice(0, 48); // coarse area only (e.g. an emirate) — no address
   if (patch.guest_until !== undefined) {
     const g = Number(patch.guest_until);

@@ -170,6 +170,10 @@ test('child PIN brute force: lockout after 5 failures', async () => {
   for (let i = 0; i < 5; i++) assert.equal((await req('POST', '/api/login/child', { body: { family_code: ids.familyCode, username: 'maitha', pin: '0000' } })).status, 401);
   const r = await req('POST', '/api/login/child', { body: { family_code: ids.familyCode, username: 'maitha', pin: '9753' } });
   assert.equal(r.status, 423, 'correct PIN refused while locked');
+  // No account enumeration: a WRONG pin while locked returns the generic 401, not the 423 that
+  // would betray that this account exists and is locked.
+  const w = await req('POST', '/api/login/child', { body: { family_code: ids.familyCode, username: 'maitha', pin: '0001' } });
+  assert.equal(w.status, 401, 'wrong PIN while locked stays generic 401');
   db().run('UPDATE users SET locked_until = 0, failed_logins = 0 WHERE id = ?', ids.maitha);
 });
 
@@ -267,6 +271,14 @@ test('3.1: audit hash-chain detects tampering; repeat-offender fingerprint clust
   assert.equal(v.broken_at, mid.id);
   db().run("UPDATE audit SET action = REPLACE(action, '_tampered', '') WHERE id = ?", mid.id); // restore chain
   assert.equal(S().verifyAudit().ok, true);
+  // per-family scope: verifying one family's chain works and stays ok
+  const fid0 = db().get('SELECT family_id FROM users WHERE id = ?', ids.maitha).family_id;
+  assert.equal(S().verifyAudit(fid0).ok, true, 'per-family chain verifies');
+  // keyed HMAC: an attacker who recomputes the row hash with a plain sha256 of the public row
+  // data cannot forge a valid chain entry.
+  const row = db().get('SELECT * FROM audit WHERE hash IS NOT NULL ORDER BY id ASC LIMIT 1 OFFSET 1');
+  const forged = require('../src/crypto').sha256([row.prev || '', row.family_id ?? '', row.user_id ?? '', row.action, row.detail ?? '', row.ip ?? '', row.created_at].join('|'));
+  assert.notEqual(forged, row.hash, 'audit hash is keyed, not a plain sha256');
   // repeat-offender: same sender to two children -> cross_child fingerprint
   const famId = db().get('SELECT family_id FROM users WHERE id = ?', ids.hamdan).family_id;
   const dev = await req('POST', '/api/devices', { jar: 'p1', body: { child_id: ids.maitha, name: 'Tablet', kind: 'connector' } });
