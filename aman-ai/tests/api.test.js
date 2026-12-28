@@ -353,6 +353,17 @@ test('3.6: readiness check reports core/demo/optional groups and flips ready whe
   await req('POST', '/api/demo/clear', { jar: 'p1' });
 });
 
+test('ntfy phone alerts: status shape and topic validation', async () => {
+  const r = await req('GET', '/api/ntfy', { jar: 'p1' });
+  assert.equal(r.status, 200);
+  assert.equal(r.data.on, false);
+  assert.ok(/^aman-[a-z0-9]{3,}/.test(r.data.suggest), 'suggests a private topic');
+  assert.ok(r.data.server && r.data.server.startsWith('http'), 'server url present');
+  // an invalid topic is rejected before any network call
+  const bad = await req('PUT', '/api/ntfy', { jar: 'p1', body: { topic: 'no' } });
+  assert.equal(bad.status, 400);
+});
+
 test('games: overview lists known games with honest chat visibility', async () => {
   const r = await req('GET', '/api/games', { jar: 'p1' });
   assert.equal(r.status, 200);

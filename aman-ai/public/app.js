@@ -1916,7 +1916,7 @@
     const del = el('form', { class: 'form', onsubmit: async (e) => { e.preventDefault(); const d = Object.fromEntries(new FormData(e.target)); try { await api('POST', '/api/family/delete', d); S.me = null; go('#/'); } catch (err) { toast(errMsg(err), 'warn'); } } },
       field(t('family_name'), el('input', { name: 'confirm', required: true })), field(t('password'), el('input', { name: 'password', type: 'password', required: true })), el('button', { class: 'btn btn-danger', type: 'submit' }, t('delete_family')));
     const portalNow = await api('GET', '/api/network').then((x) => x.protect.portal_enabled).catch(() => sys.portal.enabled);
-    const [tg, scr] = await Promise.all([api('GET', '/api/telegram').catch(() => ({ on: false })), api('GET', '/api/screen').catch(() => ({ on: false }))]);
+    const [tg, scr, ntfy] = await Promise.all([api('GET', '/api/telegram').catch(() => ({ on: false })), api('GET', '/api/screen').catch(() => ({ on: false })), api('GET', '/api/ntfy').catch(() => ({ on: false }))]);
     const escMin = el('input', { type: 'number', min: 0, max: 1440, value: sys.portal.escalate_minutes ?? 30, style: 'max-width:7rem' });
     const helpC = el('input', { type: 'text', maxlength: 64, value: sys.portal.help_contact || '', placeholder: '+9715… / https://…' });
     const escCard = icard('bell', t('escalate_title'), el('p', { class: 'muted small' }, t('escalate_help')),
@@ -1984,7 +1984,8 @@
       el('div', { class: 'grid-2' }, soundCard(), escCard),
       el('div', { class: 'grid-2' }, guestCard, travelCard),
       el('div', { class: 'grid-2' }, demoCard, reliabilityCard),
-      el('div', { class: 'grid-2' }, telegramCard(tg), screenCard(scr)),
+      el('div', { class: 'grid-2' }, ntfyCard(ntfy), telegramCard(tg)),
+      el('div', { class: 'grid-2' }, screenCard(scr), el('div')),
       card(t('system_status'), el('div', { class: 'kv-grid' },
         kv(t('ollama'), el('span', { class: 'st ' + (sys.ollama.ok ? 'st-on' : 'st-off') }, `${sys.ollama.model} (${sys.ollama.mode})${sys.ollama.error ? ' — ' + sys.ollama.error : ''}`)),
         kv('DNS', el('span', { class: 'st ' + (sys.dns.running ? 'st-on' : 'st-off') }, sys.dns.running ? `UDP ${sys.dns.port}` : (sys.dns.error || ''))), kv(t('layer_portal'), ok(sys.portal.enabled)),
@@ -2006,6 +2007,30 @@
       card(t('danger'), el('p', { class: 'muted' }, t('delete_family_help')), del));
   }
 
+  function ntfyCard(n) {
+    const P = (ar, en) => (S.lang === 'ar' ? ar : en);
+    const topic = el('input', { placeholder: 'aman-xxxxxx', dir: 'ltr', autocomplete: 'off', value: n.suggest || '' });
+    const save = btn(P('ربط الإشعارات', 'Connect alerts'), async () => {
+      save.disabled = true;
+      try { await api('PUT', '/api/ntfy', { topic: topic.value }); toast(P('تم الربط ✓', 'Connected ✓'), 'ok'); render(); }
+      catch (e) { toast(errMsg(e), 'warn'); save.disabled = false; }
+    }, 'btn btn-primary', 'bell');
+    return icard('bell', P('إشعارات الجوال (ntfy)', 'Phone alerts (ntfy)'),
+      el('p', { class: 'muted small' }, P('تصلك التنبيهات على جوالك حتى لو أمان مسكّر. مجاني، وبدون أي محتوى محادثة — فقط اسم الطفل ونوع الخطر.', 'Alerts reach your phone even when AMAN is closed. Free, and with no chat text — only the child name and risk type.')),
+      n.on ? el('div', { class: 'stack-sm' },
+        el('p', {}, el('span', { class: 'st st-on' }, '✓ ' + P('مفعّل', 'On')), n.topic ? el('span', { class: 'muted small', dir: 'ltr' }, '  · ' + n.topic) : null),
+        el('div', { class: 'row gap wrap' },
+          btn(P('إرسال تجربة', 'Send test'), async () => { try { await api('POST', '/api/ntfy/test'); toast(P('أُرسلت', 'Sent'), 'ok'); } catch (e) { toast(errMsg(e), 'warn'); } }, 'btn btn-sm', 'bell'),
+          n.from_env ? null : btn(P('إيقاف', 'Turn off'), async () => { await api('PUT', '/api/ntfy', { off: true }); render(); }, 'btn btn-sm btn-ghost', 'x')))
+        : el('div', { class: 'stack-sm' },
+          el('ol', { class: 'steps small' },
+            el('li', {}, P('نزّل تطبيق ', 'Install the ') , el('b', {}, 'ntfy'), P(' من App Store أو Google Play.', ' app from the App Store or Google Play.')),
+            el('li', {}, P('في التطبيق اضغط + واشترك بهذا الاسم (الموضوع):', 'In the app tap + and subscribe to this topic:')),
+            el('li', {}, P('ثم اضغط «ربط الإشعارات» هنا.', "Then tap 'Connect alerts' here."))),
+          field(P('اسم الموضوع (topic)', 'Topic name'), topic),
+          el('p', { class: 'muted small', dir: 'ltr' }, (n.server || 'https://ntfy.sh') + '/' + P('‹الاسم أعلاه›', '‹topic above›')),
+          save));
+  }
   function telegramCard(tg) {
     const token = el('input', { placeholder: '123456789:AA…', dir: 'ltr', autocomplete: 'off' });
     const chat = el('input', { placeholder: '123456789', dir: 'ltr', inputmode: 'numeric' });

@@ -49,16 +49,33 @@ async function sendTelegram(text, conf = telegramConf()) {
 }
 const SEV_ICON = { critical: '🔴', high: '🟠', medium: '🟡', low: '🔵' };
 
+// ntfy: a free phone-push channel. A parent installs the ntfy app, subscribes to a private topic,
+// and AMAN posts alerts to it — they arrive even when the AMAN app is closed. The topic is saved
+// (sealed) in the database or set in aman.env. Payloads never contain chat text.
+let ntfyGet = () => null; // set by the server: () => ({ url }) | null
+function setNtfySource(fn) { ntfyGet = fn; }
+function ntfyConf() {
+  const env = config.notify.ntfyUrl ? { url: config.notify.ntfyUrl } : null;
+  try { return ntfyGet() || env; } catch { return env; }
+}
+const ntfyOn = () => Boolean(ntfyConf());
+async function sendNtfy(title, message, severity = 'low', tags = [], conf = ntfyConf()) {
+  if (!conf) return { ok: false, error: 'not_set' };
+  const r = await fetch(conf.url, {
+    method: 'POST',
+    headers: { Title: encodeURIComponent(title), Priority: String(PRIORITY[severity] || 3), Tags: tags.join(','), 'X-Title-Encoding': 'uri' },
+    body: String(message).slice(0, 3500),
+    signal: AbortSignal.timeout(8000),
+  }).catch((e) => ({ ok: false, status: 0, _err: e.message }));
+  return r.ok ? { ok: true } : { ok: false, error: String(r._err || 'HTTP ' + r.status).slice(0, 120) };
+}
+
 async function pushExternal({ title, message, severity, tags = [] }) {
   const tasks = [];
   if (telegramOn()) tasks.push(sendTelegram(`${SEV_ICON[severity] || '🛡'} ${title}\n${message}`).catch(() => null));
-  if (config.notify.ntfyUrl) {
-    tasks.push(fetch(config.notify.ntfyUrl, {
-      method: 'POST',
-      headers: { Title: encodeURIComponent(title), Priority: String(PRIORITY[severity] || 3), Tags: tags.join(','), 'X-Title-Encoding': 'uri' },
-      body: message,
-      signal: AbortSignal.timeout(5000),
-    }).catch(() => null));
+  const nconf = ntfyConf();
+  if (nconf) {
+    tasks.push(sendNtfy(title, message, severity, tags, nconf).catch(() => null));
   }
   if (config.notify.webhookUrl) {
     tasks.push(fetch(config.notify.webhookUrl, {
@@ -74,4 +91,4 @@ function heartbeat() {
   for (const set of clients.values()) for (const c of set) { try { c.res.write(': ping\n\n'); } catch { /* ignore */ } }
 }
 
-module.exports = { subscribe, publish, pushExternal, heartbeat, sendTelegram, telegramOn, setTelegramSource, _clients: clients };
+module.exports = { subscribe, publish, pushExternal, heartbeat, sendTelegram, telegramOn, setTelegramSource, sendNtfy, ntfyOn, setNtfySource, _clients: clients };

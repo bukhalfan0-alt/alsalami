@@ -22,7 +22,7 @@ const portal = require('./src/portal');
 const coach = require('./src/coach');
 const crypto = require('node:crypto');
 
-const VERSION = '4.5.2';
+const VERSION = '4.6.0';
 const MAX_JSON = 1024 * 1024;
 const MAX_AUDIO = 25 * 1024 * 1024;
 
@@ -787,6 +787,43 @@ route('POST', '/api/telegram/test', { auth: 'parent' }, async (req, res, ctx) =>
   return r;
 });
 
+// ── Phone push via ntfy: install the ntfy app, subscribe to the topic, get alerts when app is closed ──
+const NTFY_SERVER = (config.notify.ntfyServer || 'https://ntfy.sh').replace(/\/+$/, '');
+const ntfyUrlFor = (topic) => `${NTFY_SERVER}/${topic}`;
+notify.setNtfySource(() => {
+  const r = db.get("SELECT value FROM settings WHERE key = 'ntfy'");
+  if (!r) return null;
+  const v = JSON.parse(r.value);
+  const topic = S.dec(v.fid, v.topic, 'ntfy');
+  return topic ? { url: ntfyUrlFor(topic) } : null;
+});
+route('GET', '/api/ntfy', { auth: 'parent' }, (req, res, ctx) => {
+  const r = db.get("SELECT value FROM settings WHERE key = 'ntfy'");
+  const v = r ? JSON.parse(r.value) : null;
+  const topic = v ? S.dec(v.fid, v.topic, 'ntfy') : null;
+  // Suggest a hard-to-guess topic so the channel stays private on the public ntfy.sh server.
+  const suggest = 'aman-' + C.randomToken(9).toLowerCase().replace(/[^a-z0-9]/g, '').slice(0, 14);
+  return { on: notify.ntfyOn(), server: NTFY_SERVER, topic: topic || null, suggest, from_env: !v && Boolean(config.notify.ntfyUrl) };
+});
+route('PUT', '/api/ntfy', { auth: 'parent' }, async (req, res, ctx) => {
+  rateLimit('ntfy:' + ctx.user.family_id, 10, 600000);
+  const b = await readJson(req);
+  if (b.off) { db.run("DELETE FROM settings WHERE key = 'ntfy'"); S.audit(ctx.user.family_id, ctx.user.id, 'ntfy', 'off', ctx.ip); return { on: notify.ntfyOn() }; }
+  const topic = str(b.topic, 'topic', { max: 64 }).trim();
+  if (!/^[A-Za-z0-9_-]{6,64}$/.test(topic)) throw bad('invalid_topic', 'Topic must be 6-64 letters, digits, - or _');
+  const test = await notify.sendNtfy('🛡 AMAN — أمان', 'تم ربط إشعارات الجوال ✓ / Phone alerts connected', 'low', ['white_check_mark'], { url: ntfyUrlFor(topic) });
+  if (!test.ok) throw new HttpError(400, 'ntfy_failed', test.error);
+  db.run("INSERT INTO settings (key, value) VALUES ('ntfy', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value", JSON.stringify({ fid: ctx.user.family_id, topic: S.enc(ctx.user.family_id, topic, 'ntfy') }));
+  S.audit(ctx.user.family_id, ctx.user.id, 'ntfy', 'on', ctx.ip);
+  return { on: true, topic };
+});
+route('POST', '/api/ntfy/test', { auth: 'parent' }, async (req, res, ctx) => {
+  rateLimit('ntfy-test:' + ctx.user.family_id, 5, 600000);
+  const r = await notify.sendNtfy('🛡 AMAN — رسالة تجربة', 'test message / رسالة تجربة', 'low', ['bell']);
+  if (!r.ok) throw new HttpError(400, 'ntfy_failed', r.error);
+  return r;
+});
+
 // ─── Second parent: remove (never yourself, never the last parent) ───
 route('DELETE', '/api/parents/:id', { auth: 'parent' }, (req, res, ctx) => {
   const id = Number(ctx.params.id);
@@ -997,7 +1034,7 @@ route('GET', '/api/security', { auth: 'parent' }, async (req, res, ctx) => {
     C('gear_safe', risky.length === 0, 10, '#/map'),
     C('named', unnamed.length <= 3, 5, '#/map'),
     C('ai', om.ok, 5, '#/settings'),
-    C('push', Boolean(config.notify.ntfyUrl) || Boolean(notify.telegramOn?.()), 5, '#/settings'),
+    C('push', notify.ntfyOn() || Boolean(notify.telegramOn?.()), 5, '#/settings'),
     C('feeds', (() => { const f = ng.feedSettings(); return f.threats.on && f.phishing.on && (f.threats.count + f.phishing.count) > 0; })(), 10, '#/network'),
     C('firmware', gear.filter((g) => ng.needsFw(g.infra_kind)).every((g) => { const x = db.get('SELECT fw_checked FROM lan_clients WHERE ip = ?', g.ip)?.fw_checked; return x && Date.now() - x < ng.FW_DAYS * 86400000; }), 5, '#/network'),
   ];
@@ -1198,7 +1235,7 @@ route('GET', '/api/system', { auth: 'parent' }, async () => ({
   portal: { ...portal.settings(), port: config.portal.port, server_ip: portal.SERVER_IP },
   whisper: { configured: audio.available() },
   models: { image: vision.imageAvailable(), deepfake: vision.deepfakeAvailable() },
-  notifications: { sse: true, ntfy: Boolean(config.notify.ntfyUrl), webhook: Boolean(config.notify.webhookUrl) },
+  notifications: { sse: true, ntfy: notify.ntfyOn(), webhook: Boolean(config.notify.webhookUrl) },
   privacy: { retention_days: config.retentionDays, stored_when: 'severity >= medium (others analysed in memory only)', encryption: 'AES-256-GCM, per-family key' },
 }));
 // ─── Pre-presentation readiness: will a live demo work right now? ───
@@ -1223,7 +1260,7 @@ route('GET', '/api/readiness', { auth: 'parent' }, async (req, res, ctx) => {
     R('whisper', audio.available(), false, 'optional'),
     R('image_model', vision.imageAvailable(), false, 'optional'),
     R('deepfake_model', vision.deepfakeAvailable(), false, 'optional'),
-    R('push', Boolean(config.notify.ntfyUrl) || Boolean(notify.telegramOn?.()), false, 'optional'),
+    R('push', notify.ntfyOn() || Boolean(notify.telegramOn?.()), false, 'optional'),
   ];
   const todo = checks.filter((c) => c.severity === 'todo').length;
   const warn = checks.filter((c) => c.severity === 'warn').length;

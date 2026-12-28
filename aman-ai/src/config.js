@@ -77,6 +77,7 @@ module.exports = {
   notify: {
     // Optional self-hosted ntfy topic for phone push, e.g. http://192.168.1.10:8090/aman-family
     ntfyUrl: env.AMAN_NTFY_URL || '',
+    ntfyServer: env.AMAN_NTFY_SERVER || 'https://ntfy.sh',
     webhookUrl: env.AMAN_WEBHOOK_URL || '',
     telegramToken: env.AMAN_TELEGRAM_TOKEN || '',
     telegramChat: env.AMAN_TELEGRAM_CHAT || '',
