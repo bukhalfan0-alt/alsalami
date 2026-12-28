@@ -1,4 +1,5 @@
 'use strict';
+// © 2025 محمد خلفان السلامي (Mohamed Khalfan Al Salami) — all rights reserved / جميع الحقوق محفوظة. Proprietary; see LICENSE.
 // WebAuthn / passkeys — "Login with Face ID / fingerprint", zero dependencies.
 //  - The private key never leaves the phone's secure enclave; the server stores only a public key.
 //  - A passkey is registered only by an already-logged-in parent (password first), bound to the

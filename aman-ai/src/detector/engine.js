@@ -1,4 +1,5 @@
 'use strict';
+// © 2025 محمد خلفان السلامي (Mohamed Khalfan Al Salami) — all rights reserved / جميع الحقوق محفوظة. Proprietary; see LICENSE.
 // Rules-based risk engine (stage 1). Fast (<1 ms/message), deterministic, explainable,
 // fully offline. A local LLM (stage 2, see ollama.js) can add a second opinion.
 const { normalize, normalizeArabicLetters } = require('./normalize');

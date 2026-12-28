@@ -1,5 +1,7 @@
 'use strict';
 // AMAN AI – أمان : home pilot server. Zero external dependencies (Node.js >= 22).
+// © 2025 محمد خلفان السلامي (Mohamed Khalfan Al Salami). جميع الحقوق محفوظة / All rights reserved.
+// Proprietary & confidential. See LICENSE.
 const http = require('node:http');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -22,7 +24,7 @@ const portal = require('./src/portal');
 const coach = require('./src/coach');
 const crypto = require('node:crypto');
 
-const VERSION = '4.7.0';
+const VERSION = '4.7.1';
 const MAX_JSON = 1024 * 1024;
 const MAX_AUDIO = 25 * 1024 * 1024;
 
@@ -1959,6 +1961,7 @@ async function start(opts = {}) {
   await new Promise((resolve, reject) => { server.once('error', reject); server.listen(port, host, resolve); });
   const addr = server.address();
   console.log(`[aman] AMAN AI ${VERSION} listening on http://${host}:${addr.port}  (blocklist: ${n} domains)`);
+  console.log('[aman] © 2025 محمد خلفان السلامي — جميع الحقوق محفوظة / All rights reserved');
 
   // Consent-portal listener (port 80 in production): every unknown URL shows the consent page,
   // which makes phones/PCs pop up their "Sign in to network" screen automatically.

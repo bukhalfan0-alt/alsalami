@@ -1,4 +1,5 @@
 'use strict';
+// © 2025 محمد خلفان السلامي (Mohamed Khalfan Al Salami) — all rights reserved / جميع الحقوق محفوظة. Proprietary; see LICENSE.
 // Real-time notifications.
 //  - Server-Sent Events to every open parent dashboard (instant, works on phones as a PWA).
 //  - Optional self-hosted ntfy topic / webhook for push to phones when the app is closed.

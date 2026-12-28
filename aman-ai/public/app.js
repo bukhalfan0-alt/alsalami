@@ -1,4 +1,5 @@
 'use strict';
+// © 2025 محمد خلفان السلامي (Mohamed Khalfan Al Salami) — all rights reserved / جميع الحقوق محفوظة. Proprietary; see LICENSE.
 /* global I18N, ADVICE, SAMPLES, AmanIcon */
 (() => {
   // ─── state & utils ────────────────────────────────────────────
@@ -149,7 +150,8 @@
         // phone: 4 main pages + "More" (opens the rest) so the bottom bar always fits the screen
         el('button', { type: 'button', class: 'nav-item nav-more' + (PHONE_NAV.includes(active) ? '' : ' active'), 'aria-expanded': 'false', onclick: (ev) => { const n = ev.currentTarget.closest('.sidenav'); const open = n.classList.toggle('nav-open'); const b = ev.currentTarget; b.setAttribute('aria-expanded', String(open)); b.querySelector('.nav-tx').textContent = t(open ? 'close' : 'nav_more'); b.querySelector('.nav-ic').replaceChildren(ic(open ? 'x' : 'sliders', 20)); } },
           el('span', { class: 'nav-ic' }, ic('sliders', 20)), el('span', { class: 'nav-tx' }, t('nav_more')))),
-      el('div', { class: 'nav-foot' }, ic('lock', 14), t('local_only')));
+      el('div', { class: 'nav-foot' }, ic('lock', 14), t('local_only')),
+      el('div', { class: 'nav-copy' }, '© 2025 محمد خلفان السلامي · ' + t('rights_reserved')));
     const top = el('header', { class: 'topbar' },
       el('div', { class: 'topbar-title' }, el('span', { class: 'topbar-ic' }, ic((PARENT_NAV.find((x) => x[0] === active) || [0, 'shield'])[1], 20)), el('h1', {}, t('nav_' + active))),
       el('div', { class: 'topbar-actions' },
@@ -252,7 +254,7 @@
         el('h1', {}, t('app_full')), el('p', {}, t('tagline')),
         el('ul', { class: 'hero-points' }, [['cpu', 'hp_local'], ['eye', 'hp_detect'], ['wifi', 'hp_network'], ['lock', 'hp_privacy']].map(([i, k]) => el('li', {}, el('span', { class: 'hp-ic' }, ic(i, 18)), t(k)))),
         el('div', { class: 'row gap wrap' }, btn(t('lang_switch'), switchLang, 'btn btn-ghost btn-sm', 'languages'), el('a', { class: 'btn btn-ghost btn-sm', href: '#/download' }, ic('download', 16), t('nav_download')))),
-      el('div', { class: 'auth-side' }, el('div', { class: 'auth-card card' }, el('div', { class: 'auth-brand' }, el('img', { src: BASE + '/icon.svg', alt: '', width: 44, height: 44 }), el('div', {}, el('h2', {}, t('auth_welcome')), el('p', { class: 'muted' }, t('auth_sub')))), ...content), el('p', { class: 'auth-foot muted' }, ic('lock', 13), ' ', t('local_only'))));
+      el('div', { class: 'auth-side' }, el('div', { class: 'auth-card card' }, el('div', { class: 'auth-brand' }, el('img', { src: BASE + '/icon.svg', alt: '', width: 44, height: 44 }), el('div', {}, el('h2', {}, t('auth_welcome')), el('p', { class: 'muted' }, t('auth_sub')))), ...content), el('p', { class: 'auth-foot muted' }, ic('lock', 13), ' ', t('local_only')), el('p', { class: 'auth-foot muted', style: 'margin-top:4px;opacity:.8' }, '© 2025 محمد خلفان السلامي · ' + t('rights_reserved'))));
   }
 
   function viewSetup() {

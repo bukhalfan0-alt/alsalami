@@ -1,4 +1,5 @@
 'use strict';
+// © 2025 محمد خلفان السلامي (Mohamed Khalfan Al Salami) — all rights reserved / جميع الحقوق محفوظة. Proprietary; see LICENSE.
 /* global window */
 window.I18N = {
   ar: {
@@ -55,6 +56,7 @@ window.I18N = {
     protection: 'الحماية', dev_offline: 'اختفى', dev_watched: 'مراقَب', add_device_manual: 'إضافة جهاز يدوياً (متقدم: رمز للموصلات)', src_device: 'جهاز',
 
     nav_download: 'تنزيل البرنامج', protection_center: 'مركز الحماية', local_only: 'كل البيانات محلية ومشفّرة',
+    rights_reserved: 'جميع الحقوق محفوظة',
     hp_local: 'ذكاء اصطناعي محلي — لا تخرج المحادثات من المنزل', hp_detect: 'كشف الاستدراج والتنمر والابتزاز والاحتيال بالعربي والخليجي والإنجليزي', hp_network: 'درع شبكة منزلية مع موافقة كل جهاز', hp_privacy: 'تشفير AES-256 وصلاحيات منفصلة للوالدين والطفل',
     layer_on: 'يعمل', layer_off: 'متوقف', layer_partial: 'غير مفعّل', layer_engine: 'محرك الكشف', layer_engine_d: 'قواعد عربية/خليجية/إنجليزية + تصعيد الاستدراج', layer_ai: 'الذكاء الاصطناعي المحلي', layer_ai_off: 'Ollama غير متصل — يعمل المحرك وحده',
     layer_dns: 'درع الشبكة (DNS)', domains: 'نطاق', layer_portal: 'بوابة الموافقة', port: 'منفذ', layer_portal_off: 'غير مفعّلة — فعّلها من صفحة الشبكة', layer_notify: 'الإشعارات الفورية', layer_crypto: 'التشفير',
@@ -222,6 +224,7 @@ window.I18N = {
     protection: 'Protection', dev_offline: 'Disappeared', dev_watched: 'Watched', add_device_manual: 'Add a device manually (advanced: connector token)', src_device: 'Device',
 
     nav_download: 'Download', protection_center: 'Protection center', local_only: 'All data local & encrypted',
+    rights_reserved: 'All rights reserved',
     hp_local: 'Local AI — chats never leave the home', hp_detect: 'Detects grooming, bullying, blackmail and scams in Arabic, Gulf dialect and English', hp_network: 'Home network shield with per-device consent', hp_privacy: 'AES-256 encryption and separate parent/child permissions',
     layer_on: 'On', layer_off: 'Off', layer_partial: 'Not enabled', layer_engine: 'Detection engine', layer_engine_d: 'Arabic/Gulf/English rules + grooming escalation', layer_ai: 'Local AI', layer_ai_off: 'Ollama offline — rules engine only',
     layer_dns: 'Network shield (DNS)', domains: 'domains', layer_portal: 'Consent portal', port: 'port', layer_portal_off: 'Disabled — enable it on the Network page', layer_notify: 'Instant notifications', layer_crypto: 'Encryption',
@@ -334,6 +337,7 @@ window.I18N = {
     no_location: 'No location shared', guidance: 'Guidance', table_view: 'Table view', day: 'Day', count: 'Count', child_view_note: 'This is how the child sees the protection explained for their age.',
   },
   ur: {
+    rights_reserved: 'सर्वाधिकार सुरक्षित',
     or: 'یا',
     face_login: 'فیس آئی ڈی سے لاگ ان',
     nav_present: 'لائیو', nav_school: 'اسکول موڈ', 
@@ -385,6 +389,7 @@ window.I18N = {
     talk_btn: 'والدین کو بھیجیں',
   },
   hi: {
+    rights_reserved: 'جملہ حقوق محفوظ ہیں',
     or: 'या',
     face_login: 'फेस आईडी से लॉगिन',
     nav_present: 'लाइव', nav_school: 'स्कूल मोड', 
