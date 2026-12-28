@@ -862,7 +862,8 @@ test('whole-home protection: SafeSearch, bypass blocking, device names, new-devi
     s.bind(0, '127.0.0.1', () => s.send(buildQuery(name, qtype), dnsPort, '127.0.0.1'));
   });
   const ttlOf = (m) => m.readUInt32BE(m.length - 10);
-  // off by default: google answered normally by upstream (TTL 60)
+  // with SafeSearch off: google answered normally by upstream (TTL 60)
+  await req('PATCH', '/api/portal/settings', { jar: 'p1', body: { safe_search: false, block_bypass: false } });
   let m = await raw('www.google.com');
   assert.equal(ttlOf(m), 60);
   assert.equal((await req('PATCH', '/api/portal/settings', { jar: 'c1', body: { safe_search: true } })).status, 403);

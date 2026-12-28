@@ -24,7 +24,7 @@ const portal = require('./src/portal');
 const coach = require('./src/coach');
 const crypto = require('node:crypto');
 
-const VERSION = '4.15.1';
+const VERSION = '4.16.0';
 const MAX_JSON = 1024 * 1024;
 const MAX_AUDIO = 25 * 1024 * 1024;
 
@@ -2027,6 +2027,7 @@ async function start(opts = {}) {
   C.loadMasterKey();
   db.getDb();
   try { S.restampAuditChain(); } catch (e) { console.error('[aman] audit re-stamp', e.message); }
+  try { portal.ensureProtectionDefaults(); } catch (e) { console.error('[aman] protect defaults', e.message); }
   const n = blocklist.loadFile(config.dns.blocklistFile);
   try { ng.loadFeeds(blocklist); } catch (e) { console.error('[aman] feeds', e.message); }
   const server = http.createServer(handle);

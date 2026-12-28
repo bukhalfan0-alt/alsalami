@@ -25,8 +25,18 @@ const SERVER_IP = detectServerIp();
 const LOCAL_IPS = new Set(['127.0.0.1', '::1', SERVER_IP, ...Object.values(os.networkInterfaces()).flat().map((a) => a && a.address).filter(Boolean)]);
 
 // ─── settings (global, stored in DB) ───────────────────────────────
-const DEFAULTS = { enabled: false, consent_days: 30, offline_hours: 24, safe_search: false, block_bypass: false, new_device_alerts: false, protect_since: null, escalate_minutes: 30, help_contact: '', guest_until: 0, travel_until: 0, region: '' };
+const DEFAULTS = { enabled: false, consent_days: 30, offline_hours: 24, safe_search: true, block_bypass: true, new_device_alerts: false, protect_since: null, escalate_minutes: 30, help_contact: '', guest_until: 0, travel_until: 0, region: '' };
 let cache = null;
+/** One-time hardening: turn SafeSearch + bypass-blocking ON for existing installs so protection
+ *  actually bites (devices can't skip the filter via encrypted DNS / Private Relay). Parents can
+ *  still turn either off from the Network page. Runs once, guarded by a flag in the settings row. */
+function ensureProtectionDefaults() {
+  const s = settings();
+  if (s._hardened_v1) return;
+  const next = { ...s, safe_search: true, block_bypass: true, _hardened_v1: true };
+  db.run("INSERT INTO settings (key, value) VALUES ('portal', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value", JSON.stringify(next));
+  cache = next;
+}
 function settings() {
   if (cache) return cache;
   const row = db.get("SELECT value FROM settings WHERE key = 'portal'");
@@ -133,4 +143,4 @@ function revoke(id, familyId) {
   return true;
 }
 
-module.exports = { POLICY_VERSION, SERVER_IP, settings, updateSettings, isAllowed, guestActive, travelActive, activeConsent, notePending, pendingList, recordConsent, revoke, cleanIp };
+module.exports = { POLICY_VERSION, SERVER_IP, settings, updateSettings, ensureProtectionDefaults, isAllowed, guestActive, travelActive, activeConsent, notePending, pendingList, recordConsent, revoke, cleanIp };
