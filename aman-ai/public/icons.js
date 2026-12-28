@@ -106,6 +106,9 @@
   }
   icon.names = Object.keys(ICONS);
   // category → icon (detector categories)
-  icon.CATEGORY = { grooming: 'hook', sextortion: 'link', harassment: 'ban', bullying: 'frown', scam: 'tag', threat: 'alert', harmful: 'octagon', selfharm: 'heart', privacy: 'unlock', network: 'globe', sos: 'lifebuoy', report: 'flag', talk: 'chat', tamper: 'shieldAlert', extremism: 'flame', violence: 'crosshair', drugs: 'pill', imitation: 'copy', adult: 'ban', security: 'lock' };
+  icon.CATEGORY = { grooming: 'hook', sextortion: 'link', harassment: 'ban', bullying: 'frown', scam: 'tag', threat: 'alert', harmful: 'octagon', selfharm: 'heart', privacy: 'unlock', network: 'globe', sos: 'lifebuoy', report: 'flag', talk: 'chat', tamper: 'shieldAlert', extremism: 'flame', violence: 'crosshair', drugs: 'pill', imitation: 'copy', adult: 'ban', security: 'lock',
+    // DNS / site categories
+    phishing: 'tag', malware: 'octagon', gambling: 'gamepad', anonchat: 'chat', ads: 'tag', weapons: 'crosshair',
+    bedtime: 'moon', prayer: 'moon', paused: 'pause', study: 'book', focus: 'book', app_blocked: 'ban', time_limit: 'clock', bypass: 'shieldAlert', custom: 'ban' };
   window.AmanIcon = icon;
 })();

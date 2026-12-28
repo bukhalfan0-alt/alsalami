@@ -1068,3 +1068,10 @@ a.alert-row:hover { box-shadow: var(--elev-1); }
   .present-grid { grid-template-columns: repeat(2, 1fr); gap: .6rem; }
   .big-val { font-size: 1.6rem; }
 }
+
+/* category icons in badges/chips (v4.11) */
+.badge { display: inline-flex; align-items: center; gap: .3rem; }
+.badge svg { flex: none; }
+.cat-chip { display: inline-flex; align-items: center; gap: .3rem; }
+.cat-mini { display: inline-flex; align-items: center; gap: .3rem; }
+.cat-mini svg, .cat-chip svg { flex: none; opacity: .85; }

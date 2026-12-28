@@ -1392,7 +1392,7 @@
       try { await api('POST', '/api/network/rules', { domain: d, action: 'allow' }); toast(t('saved'), 'ok'); render(); } catch (e) { toast(errMsg(e), 'warn'); }
     };
     const row = (x) => el('tr', {},
-      el('td', {}, el('span', { class: 'badge ' + sev(x.category) }, L(S.meta.dns_categories[x.category]) || x.category)),
+      el('td', {}, el('span', { class: 'badge ' + sev(x.category) }, ic(AmanIcon.CATEGORY[x.category] || 'globe', 13), ' ', L(S.meta.dns_categories[x.category]) || x.category)),
       el('td', {}, el('div', { class: 'site-link' }, el('code', { class: 'mono', dir: 'ltr' }, x.url),
         btn('', () => { navigator.clipboard?.writeText(x.url); toast(t('copied'), 'ok'); }, 'btn btn-sm btn-ghost btn-icon', 'copy'))),
       el('td', {}, el('span', { class: 'cell-l' }, t('sites_times') + ': '), String(x.count)),
@@ -1403,7 +1403,7 @@
       icard('globe', t('sites_title'), el('p', { class: 'muted' }, t('sites_help')),
         el('div', { class: 'row gap center wrap' }, days, cat, kid,
           el('a', { class: 'btn btn-sm', href: BASE + '/api/sites.csv?' + qs(), download: true }, ic('download', 15), t('sites_csv'))),
-        Object.keys(r.categories).length ? el('div', { class: 'chips' }, Object.entries(r.categories).map(([c, n]) => el('button', { type: 'button', class: 'chip' + (st.category === c ? ' on' : ''), onclick: () => setQ('category', st.category === c ? '' : c) }, `${L(S.meta.dns_categories[c]) || c}: ${n}`))) : null,
+        Object.keys(r.categories).length ? el('div', { class: 'chips' }, Object.entries(r.categories).map(([c, n]) => el('button', { type: 'button', class: 'chip cat-chip' + (st.category === c ? ' on' : ''), onclick: () => setQ('category', st.category === c ? '' : c) }, ic(AmanIcon.CATEGORY[c] || 'globe', 13), ' ', `${L(S.meta.dns_categories[c]) || c}: ${n}`))) : null,
         r.sites.length ? el('div', { class: 'table-wrap' }, el('table', { class: 'table sites-table' },
           el('thead', {}, el('tr', {}, el('th', {}, t('category')), el('th', {}, t('sites_link')), el('th', {}, t('sites_times')), el('th', {}, t('sites_who')), el('th', {}, t('when')), el('th', {}, ''))),
           el('tbody', {}, r.sites.map(row)))) : el('p', { class: 'muted' }, t('sites_none')),
@@ -1463,7 +1463,7 @@
         el('ul', { class: 'rules' }, n.rules.map((r) => el('li', {}, el('span', { class: 'badge ' + (r.action === 'block' ? 'sev-high' : 'sev-none') }, t(r.action)), ' ', el('code', {}, r.domain), ' ', btn('', async () => { await api('DELETE', '/api/network/rules/' + r.id); render(); }, 'btn btn-sm btn-ghost btn-icon', 'x')))))),
       icard('octagon', t('recent_blocks'), n.recent.length ? el('div', { class: 'table-wrap' }, el('table', { class: 'table' },
         el('thead', {}, el('tr', {}, el('th', {}, t('when')), el('th', {}, t('domain')), el('th', {}, t('category')), el('th', {}, t('child')), el('th', {}, t('device_ip')))),
-        el('tbody', {}, n.recent.map((r) => el('tr', {}, el('td', {}, ago(r.created_at)), el('td', { dir: 'ltr' }, r.domain), el('td', {}, L(S.meta.dns_categories[r.category]) || r.category), el('td', {}, r.child_name || r.device_name || t('unknown_device')), el('td', { dir: 'ltr' }, r.client_ip)))))) : el('p', { class: 'muted' }, '—')));
+        el('tbody', {}, n.recent.map((r) => el('tr', {}, el('td', {}, ago(r.created_at)), el('td', { dir: 'ltr' }, r.domain), el('td', {}, el('span', { class: 'cat-mini' }, ic(AmanIcon.CATEGORY[r.category] || 'globe', 13), ' ', L(S.meta.dns_categories[r.category]) || r.category)), el('td', {}, r.child_name || r.device_name || t('unknown_device')), el('td', { dir: 'ltr' }, r.client_ip)))))) : el('p', { class: 'muted' }, '—')));
   }
 
 
