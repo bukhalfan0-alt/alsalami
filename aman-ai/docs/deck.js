@@ -6,9 +6,9 @@ const W = 13.33, H = 7.5, M = 0.62;
 const NAVY='0F2A3F', NAVY2='15384F', TEAL='0FA3A3', TEAL2='14B8A6', INK='1F2937', MUTED='6B7280', CARD='F2F7F8', LINE='D9E3E6', GOLD='E0A43B', WHITE='FFFFFF';
 const F='Arial';
 const tb = (o)=>Object.assign({fontFace:F,isTextBox:true,rtlMode:true,align:'right',margin:0},o);
-function footer(s){ s.addText('أمان · AMAN AI', tb({x:M,y:H-0.42,w:3.4,h:0.3,fontSize:9,color:MUTED,align:'left',rtlMode:false}));
-  s.addText('© 2025 محمد خلفان السلامي', tb({x:(W-4)/2,y:H-0.42,w:4,h:0.3,fontSize:8.5,color:MUTED,align:'center'}));
-  s.addText('مقترح X10 رقم 126969', tb({x:W-3.4-M,y:H-0.42,w:3.4,h:0.3,fontSize:9,color:MUTED})); }
+function footer(s,dark){ s.addText('أمان · AMAN AI', tb({x:M,y:H-0.42,w:3.4,h:0.3,fontSize:9,color:dark?'7FB8B0':MUTED,align:'left',rtlMode:false}));
+  if(!dark) s.addText('© 2025 محمد خلفان السلامي', tb({x:(W-4)/2,y:H-0.42,w:4,h:0.3,fontSize:8.5,color:MUTED,align:'center'})); // on dark slides darkCopy() prints the readable centre line
+  s.addText('مقترح X10 رقم 126969', tb({x:W-3.4-M,y:H-0.42,w:3.4,h:0.3,fontSize:9,color:dark?'7FB8B0':MUTED})); }
 function darkCopy(s){ s.addText('© 2025 محمد خلفان السلامي · جميع الحقوق محفوظة', tb({x:(W-8)/2,y:H-0.4,w:8,h:0.3,fontSize:8.5,color:'7FB8B0',align:'center'})); }
 function title(s,txt){ s.addText(txt, tb({x:M,y:0.5,w:W-2*M,h:0.9,fontSize:30,bold:true,color:NAVY})); }
 // list row: numbered teal circle (right) + text (right aligned)
@@ -28,7 +28,7 @@ function rows(s, items, y0, rh, opts={}){
 }
 
 // 1 — TITLE (dark)
-let s=p.addSlide(); s.background={color:NAVY}; darkCopy(s); darkCopy(s);
+let s=p.addSlide(); s.background={color:NAVY}; darkCopy(s);
 s.addText('AMAN · أمان', tb({x:W-M-2.0,y:0.55,w:2.0,h:0.62,shape:p.ShapeType.roundRect,rectRadius:0.31,fill:{color:TEAL},line:{type:'none'},fontSize:16,bold:true,color:WHITE,align:'center',valign:'middle',rtlMode:false}));
 s.addText('أمان', tb({x:M,y:2.0,w:W-2*M,h:1.1,fontSize:60,bold:true,color:WHITE}));
 s.addText('حماية الأطفال في الألعاب الرقمية والمنزل بالذكاء الاصطناعي', tb({x:M,y:3.15,w:W-2*M,h:0.8,fontSize:24,color:'CFE6E8'}));
@@ -50,7 +50,7 @@ rows(s,[
 
 // 3 — WHAT IS AMAN (dark, 3 pillars)
 s=p.addSlide(); s.background={color:NAVY}; darkCopy(s);
-s.addText('ما هو أمان', tb({x:M,y:0.5,w:W-2*M,h:0.8,fontSize:30,bold:true,color:WHITE})); footer(s);
+s.addText('ما هو أمان', tb({x:M,y:0.5,w:W-2*M,h:0.8,fontSize:30,bold:true,color:WHITE})); footer(s,1);
 s.addText('نظام حماية أُسري يعمل داخل المنزل، يجمع فلترة الشبكة لكل الأجهزة مع تحليل المحتوى بالذكاء الاصطناعي المحلي، ثم ينبّه ولي الأمر — بلا تجسس مخفي ولا كسر تشفير.',
   tb({x:M,y:1.35,w:W-2*M,h:0.9,fontSize:16,color:'CFE6E8'}));
 const pill=[['حماية الشبكة','كل جهاز في البيت تمر طلباته عبر أمان'],['تحليل ذكي محلي','يصنّف الخطر ويفهم اللهجة الخليجية'],['تنبيه ومراجعة','تنبيه فوري وقرار بشري من ولي الأمر']];
@@ -84,7 +84,7 @@ rows(s,[
 
 // 6 — AI ANALYSIS (dark)
 s=p.addSlide(); s.background={color:NAVY}; darkCopy(s);
-s.addText('تحليل المحتوى بالذكاء الاصطناعي', tb({x:M,y:0.5,w:W-2*M,h:0.8,fontSize:30,bold:true,color:WHITE})); footer(s);
+s.addText('تحليل المحتوى بالذكاء الاصطناعي', tb({x:M,y:0.5,w:W-2*M,h:0.8,fontSize:30,bold:true,color:WHITE})); footer(s,1);
 s.addText('تصنيف الخطورة', tb({x:M,y:1.35,w:W-2*M,h:0.4,fontSize:15,bold:true,color:TEAL2}));
 const sev=[['منخفض','16A34A'],['متوسط','CA8A04'],['عالٍ','EA580C'],['حرج','DC2626']];
 const sw2=(W-2*M-3*0.3)/4;
@@ -132,7 +132,7 @@ kpis.forEach((c,i)=>{ const col=i%2, rw=i<2?0:1; const cw=(W-2*M-0.4)/2; const x
 // 8c — EXPANSION ROADMAP (dark)
 s=p.addSlide(); s.background={color:NAVY}; darkCopy(s);
 s.addText([{text:'خارطة طريق التوسّع ',options:{color:WHITE}},{text:'— من المنزل إلى الوطن',options:{color:TEAL2}}],
-  tb({x:M,y:0.5,w:W-2*M,h:0.8,fontSize:28,bold:true})); footer(s);
+  tb({x:M,y:0.5,w:W-2*M,h:0.8,fontSize:28,bold:true})); footer(s,1);
 rows(s,[
  ['المنزل (الحالي)','تجربة في منزل واحد: حماية الشبكة، التحليل، التنبيهات، الحراسة الصوتية الظاهرة'],
  ['الحيّ / المجمّع','عدة منازل، لوحة لكل أسرة، وتقارير مجمّعة بلا بيانات شخصية'],
@@ -140,10 +140,21 @@ rows(s,[
  ['وطني','منصة وطنية اختيارية للأسر، بإشراف جهة مختصة ومعايير خصوصية موحّدة'],
 ],1.55,1.3,{dark:true});
 
+// 8d — PLANNED TECHNICAL ENHANCEMENTS (dark)
+s=p.addSlide(); s.background={color:NAVY}; darkCopy(s);
+s.addText([{text:'تحسينات تقنية مخطّطة ',options:{color:WHITE}},{text:'— بعد مرحلة التجربة',options:{color:TEAL2}}],
+  tb({x:M,y:0.5,w:W-2*M,h:0.8,fontSize:28,bold:true}));
+s.addText('بنود أمنية مؤجّلة بشكل مدروس، تُنفَّذ مع ترحيل بيانات آمن — الوعي بها جزء من نضج المشروع', tb({x:M,y:1.3,w:W-2*M,h:0.4,fontSize:13.5,color:'B8CDD4'})); footer(s,1);
+rows(s,[
+ ['ربط التشفير بهوية السجل (AAD لكل صف)','تقييد كل حقل مشفّر بهوية صفه لمنع أي إعادة استخدام للبيانات المشفّرة — يتطلب ترحيلاً يعيد تشفير البيانات الحالية دون فقدانها'],
+ ['فصل الإعدادات لكل أسرة','جعل إعدادات التنبيه والبوابة مستقلة لكل أسرة — أساس مرحلتَي الحيّ والوطني'],
+ ['نسخة سجل تدقيق خارج الجهاز','بثّ سجل التدقيق الموقّع إلى تخزين خارجي للقراءة فقط، ليصبح أي حذف محلي قابلاً للكشف من طرف ثالث'],
+],1.95,1.5,{dark:true});
+
 // 9 — PRIVACY & LAW (dark) — key slide
 s=p.addSlide(); s.background={color:NAVY}; darkCopy(s);
 s.addText([{text:'الخصوصية والإطار القانوني ',options:{color:WHITE}},{text:'— جوهر التصميم',options:{color:TEAL2}}],
-  tb({x:M,y:0.5,w:W-2*M,h:0.8,fontSize:28,bold:true})); footer(s);
+  tb({x:M,y:0.5,w:W-2*M,h:0.8,fontSize:28,bold:true})); footer(s,1);
 rows(s,[
  ['لا تجسس مخفي','الاستماع من جهاز ظاهر بعلم الموجودين، مع شريط أحمر دائم وموافقة قبل كل تشغيل'],
  ['لا كسر تشفير','لا يفتح واتساب أو سناب، ولا يتجاوز صلاحيات نظام التشغيل'],
