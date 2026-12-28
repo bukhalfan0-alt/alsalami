@@ -1075,3 +1075,27 @@ a.alert-row:hover { box-shadow: var(--elev-1); }
 .cat-chip { display: inline-flex; align-items: center; gap: .3rem; }
 .cat-mini { display: inline-flex; align-items: center; gap: .3rem; }
 .cat-mini svg, .cat-chip svg { flex: none; opacity: .85; }
+
+/* ===== small-phone sizing pass (v4.14.0) — fits down to 320px ===== */
+@media (max-width: 440px) {
+  /* severity summary: 4 tiles don't fit narrow phones → 2×2 grid, total full-width */
+  .sev-sum { grid-template-columns: repeat(2, 1fr); }
+  .sev-sum-item.total { grid-column: 1 / -1; }
+  /* tables (impact, compliance, settings) respect the container and wrap long cells */
+  .table { table-layout: fixed; }
+  .table th, .table td { overflow-wrap: anywhere; word-break: break-word; }
+  /* long tokens (fingerprints, hostnames, codes) must wrap, not push width */
+  .site-link code, code, .mono { overflow-wrap: anywhere; word-break: break-word; }
+  .offenders, .offender, .off-main, .off-side { min-width: 0; }
+  /* stack the offender card on narrow phones so the account name keeps the full width */
+  .offender { flex-wrap: wrap; }
+  .off-main { flex: 1 1 100%; }
+  .off-side { flex: 1 1 100%; justify-content: flex-start; flex-wrap: wrap; }
+}
+@media (max-width: 360px) {
+  .page { padding-inline: .5rem; }
+  .card { padding: .9rem .85rem; }
+  .sev-sum-item b { font-size: 1.15rem; }
+}
+/* belt-and-suspenders: never allow sideways scroll on phones (content is laid out to fit) */
+@media (max-width: 560px) { html, body { overflow-x: hidden; max-width: 100%; } }
