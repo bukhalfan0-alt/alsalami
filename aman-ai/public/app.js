@@ -775,6 +775,16 @@
         phase(3, P('المدرسة', 'School'), P('حماية شبكة المدرسة، تنبيه المرشد الطلابي، تكامل مع سياسات الوزارة.', 'School-network protection, counselor alerts, alignment with ministry policy.')),
         phase(4, P('وطني', 'National'), P('منصة وطنية اختيارية للأسر، مع إشراف جهة مختصة ومعايير خصوصية موحّدة.', 'An opt-in national platform for families, with oversight and unified privacy standards.'))));
 
+    const techRoadmap = card(P('تحسينات تقنية مخطّطة', 'Planned technical enhancements'),
+      el('p', { class: 'muted small' }, P('بنود أمنية مؤجّلة بشكل مدروس، تُنفَّذ بعد مرحلة التجربة مع ترحيل بيانات آمن:', 'Security items deliberately deferred to after the pilot, to be delivered with a safe data migration:')),
+      el('div', { class: 'roadmap' },
+        phase('○', P('ربط التشفير بهوية السجل (AAD لكل صف)', 'Per-row encryption binding (row-level AAD)'),
+          P('تقييد كل حقل مشفّر بهوية صفه، لمنع أي إعادة استخدام للبيانات المشفّرة بين الصفوف. يتطلب ترحيلاً لإعادة تشفير البيانات الحالية دون فقدانها.', 'Bind each encrypted field to its own row identity, preventing any reuse of ciphertext across rows. Requires a migration that re-encrypts existing data without loss.')),
+        phase('○', P('فصل الإعدادات لكل أسرة', 'Per-family settings isolation'),
+          P('جعل إعدادات التنبيه والبوابة مستقلة لكل أسرة بدل الإعداد العام — أساس مرحلة "عدة منازل" (المرحلة ٢ و٤).', 'Make alerting and portal settings independent per family instead of global — the foundation for the multi-home phases (2 and 4).')),
+        phase('○', P('نسخة سجل تدقيق خارج الجهاز', 'Off-device audit replica'),
+          P('بثّ سجل التدقيق الموقّع إلى تخزين خارجي للقراءة فقط، ليصبح حذف السجلات محلياً قابلاً للكشف من طرف ثالث.', 'Stream the signed audit log to append-only off-device storage, so local deletion is detectable by a third party.'))));
+
     const law = (name, how) => el('tr', {}, el('th', {}, name), el('td', {}, how));
     const compliance = el('section', { class: 'card' }, el('h3', {}, ic('shield', 18), ' ', P('التوافق القانوني (الإمارات)', 'Legal compliance (UAE)')),
       el('table', { class: 'inc-table' }, el('tbody', {},
@@ -858,7 +868,7 @@
         btn(P('سجل القرارات', 'Decision log'), () => go('#/decisions'), 'btn btn-ghost', 'list'),
         btn(P('وضع المدرسة', 'School mode'), () => go('#/school'), 'btn btn-ghost', 'home')),
       card(P('مؤشرات الأثر', 'Impact metrics'), kpis),
-      nationalBox, roadmap, costImpact, compliance, accreditation, notDo);
+      nationalBox, roadmap, techRoadmap, costImpact, compliance, accreditation, notDo);
   }
 
   // Presentation screen (idea 2): a few big live tiles for a projector; refreshes itself.
