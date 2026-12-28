@@ -24,7 +24,7 @@ const portal = require('./src/portal');
 const coach = require('./src/coach');
 const crypto = require('node:crypto');
 
-const VERSION = '4.11.1';
+const VERSION = '4.11.2';
 const MAX_JSON = 1024 * 1024;
 const MAX_AUDIO = 25 * 1024 * 1024;
 
@@ -448,7 +448,7 @@ route('GET', '/api/impact/report.html', { auth: 'parent' }, (req, res, ctx) => {
   const pct = (x) => (x == null ? '—' : Math.round(x * 100) + '%');
   const dur = (ms) => { if (ms == null) return '—'; const s = Math.round(ms / 1000); return s < 90 ? s + ' ث' : Math.round(s / 60) + ' د'; };
   const num = (x) => (x || 0).toLocaleString('ar-EG');
-  const kpi = (val, label, sub) => `<div class="kpi"><b>${val}</b><span>${label}</span>${sub ? `<small>${sub}</small>` : ''}</div>`;
+  const kpi = (val, label, sub) => `<tr><th>${label}</th><td><b>${val}</b>${sub ? ` <span class="sub">${sub}</span>` : ''}</td></tr>`;
   const kpis = [
     kpi(pct(m.precision), 'دقة التنبيهات', `${m.true_positive || 0} صحيح / ${m.false_positive || 0} خاطئ`),
     kpi(dur(m.median_response_ms), 'زمن استجابة ولي الأمر', 'الوسيط'),
@@ -477,20 +477,20 @@ route('GET', '/api/impact/report.html', { auth: 'parent' }, (req, res, ctx) => {
 .wrap{max-width:860px;margin:0 auto}
 .band{background:#0f2a4a;color:#fff;border-radius:14px;padding:18px 22px;margin:0 0 22px}
 .card{border:1px solid #e2e8f0;border-radius:12px;padding:16px 18px;margin:0 0 16px} h2{font-size:1.1rem;color:#0f2a4a;margin:0 0 12px}
-.kpis{display:grid;grid-template-columns:repeat(4,1fr);gap:12px}
-.kpi{border:1px solid #e2e8f0;border-radius:12px;padding:14px;text-align:center}
-.kpi b{display:block;font-size:1.6rem;color:#0f2a4a} .kpi span{display:block;font-size:.85rem;margin-top:4px} .kpi small{color:#94a3b8;font-size:.72rem}
+.kpis{width:100%;border-collapse:collapse}
+.kpis th{width:48%;text-align:right;color:#334155;font-weight:600;padding:11px 10px;border-bottom:1px solid #eef2f7;vertical-align:top}
+.kpis td{padding:11px 10px;border-bottom:1px solid #eef2f7;vertical-align:top}
+.kpis b{font-size:1.25rem;color:#0f2a4a} .kpis .sub{color:#64748b;font-size:.82rem;margin-right:6px}
 .step{display:flex;gap:12px;margin:0 0 12px} .step .n{flex:none;width:30px;height:30px;border-radius:50%;background:#0FA3A3;color:#fff;display:flex;align-items:center;justify-content:center;font-weight:700}
 .step p{margin:2px 0 0;color:#64748b;font-size:.92rem}
 table{width:100%;border-collapse:collapse} th,td{text-align:right;padding:9px 10px;border-bottom:1px solid #eef2f7;vertical-align:top} th{color:#0f2a4a;width:34%}
 .foot{color:#94a3b8;font-size:.8rem;margin-top:24px;text-align:center}
-.noprint{margin:0 0 18px} @media print{.noprint{display:none} body{padding:0} .kpis{grid-template-columns:repeat(4,1fr)}}
-@media (max-width:620px){.kpis{grid-template-columns:repeat(2,1fr)}}
+.noprint{margin:0 0 18px} @media print{.noprint{display:none} body{padding:0}}
 button{background:#0FA3A3;color:#fff;border:0;border-radius:8px;padding:12px 20px;font-size:1.05rem;cursor:pointer}
 </style></head><body><div class="wrap">
 <div class="noprint"><button onclick="window.print()">طباعة / حفظ PDF</button></div>
 <div class="band"><b style="font-size:1.3rem">🛡️ أمان — مؤشر الأثر والمقترح</b><div style="opacity:.85;margin-top:4px">أرقام فعلية من التجربة المنزلية الحالية — البيانات التفصيلية تبقى داخل المنزل.</div></div>
-<div class="card"><h2>مؤشرات الأثر</h2><div class="kpis">${kpis}</div></div>
+<div class="card"><h2>مؤشرات الأثر</h2><table class="kpis"><tbody>${kpis}</tbody></table></div>
 <div class="card"><h2>خارطة طريق التوسّع</h2>${road}</div>
 <div class="card"><h2>التوافق القانوني (الإمارات)</h2><table><tbody>${law}</tbody></table></div>
 <div class="foot">© 2025 محمد خلفان السلامي · جميع الحقوق محفوظة — AMAN AI ${VERSION}</div>
