@@ -33,8 +33,16 @@
 
   // ─── theme: auto (follows the device) / light / dark ───
   const theme = () => localStorage.getItem('aman_theme') || 'auto';
-  const applyTheme = () => { document.documentElement.dataset.theme = theme(); };
+  // ─── colour skin: UAE-inspired palettes ───
+  const SKINS = ['blue', 'green', 'flag', 'desert', 'mosque', 'burj'];
+  const skin = () => { const s = localStorage.getItem('aman_skin') || 'blue'; return SKINS.includes(s) ? s : 'blue'; };
+  const applyTheme = () => {
+    document.documentElement.dataset.theme = theme();
+    const s = skin();
+    if (s === 'blue') delete document.documentElement.dataset.skin; else document.documentElement.dataset.skin = s;
+  };
   applyTheme();
+  function setSkin(s) { localStorage.setItem('aman_skin', SKINS.includes(s) ? s : 'blue'); applyTheme(); render(); }
   function cycleTheme() { const n = { auto: 'light', light: 'dark', dark: 'auto' }[theme()]; localStorage.setItem('aman_theme', n); applyTheme(); render(); }
 
   // ─── sound alerts: a different tone per danger level, made in the browser (no sound files) ───
@@ -1968,6 +1976,24 @@
   }
 
   // ─── settings ────────────────────────────────────────────────
+  function skinCard() {
+    const defs = [
+      ['blue', t('skin_blue'), t('skin_blue_sub'), 'linear-gradient(135deg,#1E63C8,#2E7CF6)'],
+      ['green', t('skin_green'), t('skin_green_sub'), 'linear-gradient(135deg,#0f766e,#14b8a6)'],
+      ['flag', t('skin_flag'), t('skin_flag_sub'), 'linear-gradient(135deg,#00843D,#00A651)'],
+      ['desert', t('skin_desert'), t('skin_desert_sub'), 'linear-gradient(135deg,#B4731F,#E0A33A)'],
+      ['mosque', t('skin_mosque'), t('skin_mosque_sub'), 'linear-gradient(135deg,#0E6E78,#B8923A)'],
+      ['burj', t('skin_burj'), t('skin_burj_sub'), 'linear-gradient(135deg,#2746B8,#4F79FF)'],
+    ];
+    const cur = skin();
+    return icard('sparkles', t('skin_title'),
+      el('p', { class: 'muted small' }, t('skin_help')),
+      el('div', { class: 'skin-grid' }, defs.map(([id, name, sub, sw]) =>
+        el('button', { type: 'button', class: 'skin-opt' + (cur === id ? ' on' : ''), onclick: () => setSkin(id) },
+          el('span', { class: 'skin-sw', style: 'background:' + sw }),
+          el('span', {}, el('b', {}, name), el('span', {}, sub))))));
+  }
+
   async function viewSettings() {
     const P = (ar, en) => (S.lang === 'ar' ? ar : en);
     const [sys, audit, parents, me] = await Promise.all([api('GET', '/api/system'), api('GET', '/api/audit'), api('GET', '/api/parents'), api('GET', '/api/me')]);
@@ -2047,6 +2073,7 @@
         }, 'btn btn-primary', 'scan')),
       el('div', { class: 'selftest-out small' }));
     return el('div', { class: 'stack' },
+      skinCard(),
       card(t('admit_title'), admitChoice(portalNow, false)),
       el('div', { class: 'grid-2' }, soundCard(), escCard),
       el('div', { class: 'grid-2' }, guestCard, travelCard),
