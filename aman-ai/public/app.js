@@ -36,6 +36,10 @@
     return e;
   }
 
+  // native replaceChildren()/append() stringify null/undefined/false into "null"/"false" text
+  // nodes; el() filters them, these calls must filter too. Spread K(...) into such a call.
+  const K = (...kids) => kids.flat(Infinity).filter((c) => c !== null && c !== undefined && c !== false);
+
   // '' when served at /, '/aman' when served at /aman/ (Tailscale Serve / reverse proxy)
   const BASE = location.pathname.replace(/\/[^/]*$/, '');
 
@@ -1188,8 +1192,8 @@
       audioOut.replaceChildren(el('p', { class: 'muted' }, t('loading')));
       try {
         const r = await api('POST', `/api/audio/analyze?child_id=${audioChild.value}&consent=yes`, f, { type: f.type || 'application/octet-stream' });
-        audioOut.replaceChildren(el('h4', {}, t('transcript')), el('div', { class: 'bubble' }, r.transcript || '—'), el('p', {}, `${t('alerts')}: ${r.alerts.length}`), r.results[0] ? sevBadge(r.results[0].severity) : null,
-          r.deepfake ? el('p', { class: r.deepfake.synthetic ? 'df-warn' : 'muted small' }, r.deepfake.synthetic ? '⚠ ' + t('df_synthetic').replace('{p}', Math.round(r.deepfake.score * 100)) : t('df_real').replace('{p}', Math.round((1 - r.deepfake.score) * 100))) : null);
+        audioOut.replaceChildren(...K(el('h4', {}, t('transcript')), el('div', { class: 'bubble' }, r.transcript || '—'), el('p', {}, `${t('alerts')}: ${r.alerts.length}`), r.results[0] ? sevBadge(r.results[0].severity) : null,
+          r.deepfake ? el('p', { class: r.deepfake.synthetic ? 'df-warn' : 'muted small' }, r.deepfake.synthetic ? '⚠ ' + t('df_synthetic').replace('{p}', Math.round(r.deepfake.score * 100)) : t('df_real').replace('{p}', Math.round((1 - r.deepfake.score) * 100))) : null));
       } catch (e) { audioOut.replaceChildren(el('p', { class: 'error' }, e.status === 503 ? `${t('whisper')}: ${t('not_configured')} (AMAN_WHISPER_CMD)` : errMsg(e))); }
     };
     return el('div', { class: 'stack' },
@@ -1286,7 +1290,7 @@
         } catch (e) { toast(errMsg(e), 'warn'); }
       };
       detail.hidden = false;
-      detail.replaceChildren(
+      detail.replaceChildren(...K(
         el('div', { class: 'row gap center' }, el('span', { class: 'map-big-ic ' + (c.protected ? 'ok' : 'warn') }, ic(deviceKind(c), 28)), el('div', {}, el('h3', {}, label(c)), protBadge(c))),
         el('div', { class: 'kv-grid' },
           el('div', { class: 'kv' }, el('span', { class: 'muted' }, 'IP'), el('strong', { dir: 'ltr' }, c.ip)),
@@ -1295,7 +1299,7 @@
           el('div', { class: 'kv' }, el('span', { class: 'muted' }, t('last_seen')), el('strong', {}, c.last_seen ? ago(c.last_seen) : '—'))),
         c.risks?.length ? el('ul', { class: 'check-list' }, c.risks.map((r) => el('li', { class: 'todo' }, ic('alert', 16), ' ', t('risk_' + r)))) : null,
         el('div', { class: 'row gap wrap' }, field(t('device'), nm), field(t('child'), kid), field(t('map_room'), room), field(t('grp_label'), grp), dl),
-        el('div', { class: 'row gap' }, btn(t('save'), save, 'btn btn-primary', 'check'), btn(t('close'), () => { detail.hidden = true; }, 'btn btn-ghost')));
+        el('div', { class: 'row gap' }, btn(t('save'), save, 'btn btn-primary', 'check'), btn(t('close'), () => { detail.hidden = true; }, 'btn btn-ghost'))));
       detail.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
     };
 
