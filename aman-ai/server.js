@@ -24,7 +24,7 @@ const portal = require('./src/portal');
 const coach = require('./src/coach');
 const crypto = require('node:crypto');
 
-const VERSION = '4.16.0';
+const VERSION = '4.17.0';
 const MAX_JSON = 1024 * 1024;
 const MAX_AUDIO = 25 * 1024 * 1024;
 
@@ -1222,6 +1222,15 @@ route('GET', '/api/iot-report', { auth: 'parent' }, () => {
 });
 // ─── Family rules per child: bedtime, blocked apps/games, daily game limit; time online ───
 route('GET', '/api/apps', { auth: 'parent' }, () => apps.view());
+// Whole-home app block: switch an app off for EVERY device at home, straight from AMAN.
+route('GET', '/api/home-block', { auth: 'parent' }, () => ({ blocked: [...controls.homeBlocked()], apps: apps.view() }));
+route('PUT', '/api/home-block', { auth: 'parent' }, async (req, res, ctx) => {
+  const b = await readJson(req);
+  const blocked = controls.setHomeBlocked(b.blocked);
+  S.audit(ctx.user.family_id, ctx.user.id, 'home_block', blocked.join(',') || '(none)', ctx.ip);
+  return { blocked };
+});
+
 route('GET', '/api/controls', { auth: 'parent' }, (req, res, ctx) => {
   const kids = db.all("SELECT id, name, age FROM users WHERE family_id = ? AND role = 'child' ORDER BY id", ctx.user.family_id);
   const rules = controls.all();

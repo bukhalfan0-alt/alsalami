@@ -1099,3 +1099,18 @@ a.alert-row:hover { box-shadow: var(--elev-1); }
 }
 /* belt-and-suspenders: never allow sideways scroll on phones (content is laid out to fit) */
 @media (max-width: 560px) { html, body { overflow-x: hidden; max-width: 100%; } }
+
+/* ===== whole-home app block toggles (v4.16.1) ===== */
+.hb-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: .55rem; }
+.hb-chip { display: flex; align-items: center; gap: .5rem; padding: .6rem .7rem; border-radius: .7rem;
+  border: 1.5px solid var(--border); background: var(--card-2, #f3f4f6); color: var(--text); cursor: pointer;
+  font: inherit; text-align: start; transition: border-color .12s, background .12s; }
+.hb-chip:hover { border-color: var(--accent); }
+.hb-chip .hb-name { flex: 1 1 auto; font-weight: 600; min-width: 0; }
+.hb-chip .hb-state { font-size: .72rem; color: var(--text-2); }
+.hb-chip svg { flex: none; color: #15803d; }
+.hb-chip.on { background: #fef2f2; border-color: #ef4444; }
+.hb-chip.on svg { color: #dc2626; }
+.hb-chip.on .hb-state { color: #dc2626; font-weight: 700; }
+.hb-chip:disabled { opacity: .55; cursor: wait; }
+:root[data-theme="dark"] .hb-chip.on { background: #450a0a; }

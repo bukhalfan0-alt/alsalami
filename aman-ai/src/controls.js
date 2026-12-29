@@ -41,6 +41,21 @@ function setRule(key, r) {
   return rule;
 }
 const groupRule = (id) => all()[id] || ages.preset(id);
+
+// ── whole-home app block: block an app for EVERY device at home (independent of child/age) ──
+let hbCache = null;
+function homeBlocked() {
+  if (hbCache) return hbCache;
+  const row = db.get("SELECT value FROM settings WHERE key = 'home_block'");
+  hbCache = new Set(row ? JSON.parse(row.value) : []);
+  return hbCache;
+}
+function setHomeBlocked(ids) {
+  const clean = [...new Set((Array.isArray(ids) ? ids : []).filter((id) => apps.byId(id)))];
+  db.run("INSERT INTO settings (key, value) VALUES ('home_block', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value", JSON.stringify(clean));
+  hbCache = new Set(clean);
+  return clean;
+}
 function clearRule(key) {
   const next = { ...all() }; delete next[key];
   db.run("INSERT INTO settings (key, value) VALUES ('controls', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value", JSON.stringify(next));
@@ -158,6 +173,9 @@ const EXAM_TYPES = new Set(['game', 'social', 'video', 'music', 'stream', 'shopp
 function verdict(domain, ip, now = Date.now()) {
   const child = childOfIp(ip);
   if (isInfra(ip)) return null;
+  // whole-home block: parent switched this app off for the entire house, every device
+  const hb = homeBlocked();
+  if (hb.size) { const ha = apps.appOf(domain); if (ha && hb.has(ha.id)) return { blocked: true, category: 'app_blocked', app: ha.id }; }
   const pz = activePause(ip, now);
   if (pz?.mode === 'pause') return { blocked: true, category: 'paused' };
   if (pz?.mode === 'focus') { const a = apps.appOf(domain); if (a && FOCUS_TYPES.has(a.type)) return { blocked: true, category: 'focus', app: a.id }; }
@@ -200,6 +218,6 @@ function usage(days = 7) {
 function prune(keepDays = 90) { db.run('DELETE FROM usage WHERE day < ?', dayOf(Date.now() - keepDays * 86400000)); }
 
 const effectiveLimit = (r, now = Date.now()) => (fam.dayType(now) !== 'school' && r?.game_limit_weekend > 0 ? r.game_limit_weekend : r?.game_limit || 0);
-module.exports = { effectiveLimit, pauses, setPause, activePause, all, setRule, clearRule, groupRule, ruleFor, ruleForIp, isInfra, whoIs, verdict, noteUsage, flush, usage, gameMinutesToday, childOfIp, forgetIp, ipsOfChild, inWindow, dayOf, prune, DEFAULT_RULE };
+module.exports = { effectiveLimit, pauses, setPause, activePause, all, setRule, clearRule, groupRule, ruleFor, ruleForIp, isInfra, whoIs, verdict, noteUsage, flush, usage, gameMinutesToday, childOfIp, forgetIp, ipsOfChild, inWindow, dayOf, prune, homeBlocked, setHomeBlocked, DEFAULT_RULE };
 /** Save the last minute even when no new lookups arrive (called every minute). */
 module.exports.tick = (now = Date.now()) => { if (Math.floor(now / 60000) !== minute) flush(now); };

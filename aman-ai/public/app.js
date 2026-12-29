@@ -1456,8 +1456,27 @@
         el('span', { class: 'chip' }, P('كاميرات', 'Cameras') + ': ' + r.summary.cameras)),
       el('ul', { class: 'iot-list' }, r.devices.map(row)));
   }
+  function homeBlockCard(hb) {
+    const blocked = new Set(hb.blocked);
+    const POP = ['youtube', 'tiktok', 'snapchat', 'instagram', 'netflix', 'discord', 'twitch', 'facebook', 'x', 'roblox', 'whatsapp', 'telegram'];
+    const nameOf = (id) => { const a = hb.apps.find((x) => x.id === id); return a ? (S.lang === 'ar' ? a.ar : a.en) : id; };
+    const wrap = el('div', { class: 'hb-grid' });
+    const draw = () => wrap.replaceChildren(...POP.map((id) => {
+      const on = blocked.has(id);
+      return el('button', { type: 'button', class: 'hb-chip' + (on ? ' on' : ''), onclick: async (ev) => {
+        const b = ev.currentTarget; b.disabled = true;
+        if (on) blocked.delete(id); else blocked.add(id);
+        try { const r = await api('PUT', '/api/home-block', { blocked: [...blocked] }); blocked.clear(); r.blocked.forEach((x) => blocked.add(x)); toast(on ? t('allow') : t('blocked'), 'ok'); }
+        catch (e) { if (on) blocked.add(id); else blocked.delete(id); toast(errMsg(e), 'warn'); }
+        draw();
+      } }, ic(on ? 'ban' : 'check', 18), el('span', { class: 'hb-name' }, nameOf(id)), el('span', { class: 'hb-state' }, on ? t('blocked') : t('allow')));
+    }));
+    draw();
+    return icard('ban', t('home_block_title'), el('p', { class: 'muted small' }, t('home_block_help')), wrap);
+  }
+
   async function viewNetwork() {
-    const [n, cons, ngd, iot] = await Promise.all([api('GET', '/api/network'), api('GET', '/api/consents'), api('GET', '/api/netguard').catch(() => null), iotCard()]);
+    const [n, cons, ngd, iot, hb] = await Promise.all([api('GET', '/api/network'), api('GET', '/api/consents'), api('GET', '/api/netguard').catch(() => null), iotCard(), api('GET', '/api/home-block')]);
     const domain = el('input', { placeholder: 'example.com', dir: 'ltr' });
     const checkOut = el('span');
     const ruleDomain = el('input', { placeholder: 'example.com', dir: 'ltr' });
@@ -1465,6 +1484,7 @@
     const kv = (k, v) => el('div', { class: 'kv' }, el('span', { class: 'muted' }, k), el('strong', {}, v));
     return el('div', { class: 'stack' },
       protectCard(n.protect),
+      homeBlockCard(hb),
       routerCard(n.protect),
       ngd ? netguardCard(ngd) : null,
       iot,
